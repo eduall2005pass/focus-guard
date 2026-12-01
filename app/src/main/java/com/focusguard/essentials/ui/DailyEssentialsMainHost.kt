@@ -228,7 +228,7 @@ fun DailyEssentialsMainHost(
                     onClick = { showSettingsSheet = false },
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald)
                 ) {
-                    Text("Close", color = WarmIvorySurface)
+                    Text("Close", color = Color(0xFFF3F7F5))
                 }
             },
             containerColor = WarmIvorySurface,
@@ -453,7 +453,7 @@ private fun EssentialsProfileScreen(
                             color = DarkForestText
                         )
                         Text(
-                            text = "ডিভাইস ওনার সুরক্ষা, প্রাইভেট ডিএনএস ও এক্সেসিবিলিটি সক্রিয়",
+                            text = "Device Owner protection, Private DNS & Accessibility active",
                             fontFamily = IslamicSansFont,
                             fontSize = 11.sp,
                             color = MutedSlateText
@@ -466,7 +466,7 @@ private fun EssentialsProfileScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Open Focus Guard Status", color = WarmIvorySurface, fontWeight = FontWeight.SemiBold)
+                    Text("Open Focus Guard Status", color = Color(0xFFF3F7F5), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -502,7 +502,7 @@ private fun EssentialsProfileScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Configure Qaza Balances", color = WarmIvorySurface)
+                    Text("Configure Qaza Balances", color = Color(0xFFF3F7F5))
                 }
             }
         }

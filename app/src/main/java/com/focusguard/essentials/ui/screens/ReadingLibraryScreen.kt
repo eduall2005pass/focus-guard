@@ -97,7 +97,7 @@ fun ReadingLibraryScreen(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Add Book", color = WarmIvorySurface)
+                Text("Add Book", color = Color(0xFFF3F7F5))
             }
         }
 
@@ -354,7 +354,7 @@ fun ReadingLibraryScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald)
                 ) {
-                    Text("Add Book", color = WarmIvorySurface)
+                    Text("Add Book", color = Color(0xFFF3F7F5))
                 }
             },
             dismissButton = {

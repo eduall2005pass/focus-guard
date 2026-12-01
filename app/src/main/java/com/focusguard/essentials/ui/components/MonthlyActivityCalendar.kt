@@ -65,9 +65,9 @@ fun MonthlyActivityCalendar(
                 ) {
                     Text("Less", fontFamily = IslamicSansFont, fontSize = 10.sp, color = MutedSlateText)
                     Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(InputPillBackground))
-                    Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFD3E2D7)))
-                    Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF6B9F7D)))
-                    Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(DeepEmerald))
+                    Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF1E3F2F)))
+                    Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF2B6A4A)))
+                    Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(EmeraldMedium))
                     Text("More", fontFamily = IslamicSansFont, fontSize = 10.sp, color = MutedSlateText)
                 }
             }
@@ -114,9 +114,9 @@ fun MonthlyActivityCalendar(
 
                                 val cellBg = when {
                                     intensity <= 0f -> InputPillBackground
-                                    intensity <= 0.3f -> Color(0xFFD3E2D7)
-                                    intensity <= 0.65f -> Color(0xFF6B9F7D)
-                                    else -> DeepEmerald
+                                    intensity <= 0.3f -> Color(0xFF1E3F2F)
+                                    intensity <= 0.65f -> Color(0xFF2B6A4A)
+                                    else -> EmeraldMedium
                                 }
 
                                 val textCol = when {

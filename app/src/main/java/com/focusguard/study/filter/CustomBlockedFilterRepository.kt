@@ -1,6 +1,7 @@
 package com.focusguard.study.filter
 
 import android.content.Context
+import android.os.UserManager
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,31 +14,25 @@ sealed class AddFilterResult {
 }
 
 /**
- * Manages append-only blocked keywords and domains added by the administrator.
- *
- * Privacy & Trigger-Free Design:
- * - NEVER exposes the raw list of blocked keywords or domains to the UI.
- * - Only exposes counts (e.g. total blocked keywords, total blocked domains).
- * - Detects duplicates and informs the user if an item is already added.
- * - Has no remove or clear operation: accepted additions remain blocked across app restarts.
- * - Persists state in app-private custom_blocked_filters.json.
- * - Automatically registers custom filters with FocusInputFilter and StudyNavigationGuard.
+ * Manages blocked keywords and domains added by the administrator.
+ * Persists state in device-protected custom_blocked_filters.json with CE-to-DE migration,
+ * and automatically synchronizes custom filters with FocusInputFilter and StudyNavigationGuard.
  */
 class CustomBlockedFilterRepository(
     private val context: Context? = null,
     private val customStorageDir: File? = null
 ) {
 
-    private val storageFile = File(
-        customStorageDir ?: context?.filesDir ?: File("."),
-        "custom_blocked_filters.json"
-    )
+    private val storageFile: File by lazy {
+        File(resolveStorageDir(), FILE_NAME)
+    }
 
     private val customKeywords = mutableSetOf<String>()
     private val customDomains = mutableSetOf<String>()
 
     companion object {
         private const val TAG = "FocusGuard_CustomFilter"
+        private const val FILE_NAME = "custom_blocked_filters.json"
     }
 
     init {
@@ -45,17 +40,51 @@ class CustomBlockedFilterRepository(
         syncToEngine()
     }
 
+    private fun resolveStorageDir(): File {
+        if (customStorageDir != null) return customStorageDir
+        val appCtx = context?.applicationContext ?: context ?: return File(".")
+        val deDir = try {
+            appCtx.createDeviceProtectedStorageContext().filesDir
+        } catch (_: Exception) {
+            appCtx.filesDir
+        }
+        migrateFromCeIfNeeded(appCtx, deDir)
+        return deDir
+    }
+
+    private fun migrateFromCeIfNeeded(appCtx: Context, deDir: File) {
+        try {
+            val um = appCtx.getSystemService(UserManager::class.java)
+            if (um != null && um.isUserUnlocked) {
+                val ceFile = File(appCtx.filesDir, FILE_NAME)
+                val deFile = File(deDir, FILE_NAME)
+                if (!deFile.exists() && ceFile.exists() && ceFile.canonicalPath != deFile.canonicalPath) {
+                    deDir.mkdirs()
+                    val tempFile = File(deDir, "custom_blocked_filters.json.migrate.tmp")
+                    ceFile.copyTo(tempFile, overwrite = true)
+                    if (!tempFile.renameTo(deFile)) {
+                        ceFile.copyTo(deFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    Log.i(TAG, "Migrated custom blocked filters from CE storage to DE storage.")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "CE-to-DE custom filter migration notice: ${e.message}")
+        }
+    }
+
     @Synchronized
     fun addKeyword(rawKeyword: String): AddFilterResult {
         val trimmed = rawKeyword.trim()
         if (trimmed.isEmpty()) {
-            return AddFilterResult.Error("কি-ওয়ার্ড ফাঁকা রাখা যাবে না (Keyword cannot be empty)")
+            return AddFilterResult.Error("Keyword cannot be empty")
         }
         if (trimmed.length < 3) {
-            return AddFilterResult.Error("কি-ওয়ার্ড কমপক্ষে ৩ অক্ষরের হতে হবে (Keyword must be at least 3 characters)")
+            return AddFilterResult.Error("Keyword must be at least 3 characters")
         }
         if (trimmed.all { it == 'x' }) {
-            return AddFilterResult.Error("অকার্যকর কি-ওয়ার্ড (Invalid keyword)")
+            return AddFilterResult.Error("Invalid keyword")
         }
 
         val lower = trimmed.lowercase()
@@ -66,7 +95,7 @@ class CustomBlockedFilterRepository(
             it.equals(lower, ignoreCase = true) || FocusInputFilter.inputNorm(it) == normalized
         } || FocusInputFilter.isBlocked(lower)
         if (alreadyInPredefined) {
-            return AddFilterResult.AlreadyExists("এই কি-ওয়ার্ডটি ইতিমধ্যে তালিকায় যুক্ত রয়েছে (Already added)")
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
         }
 
         // 2. Check if already in custom list
@@ -74,7 +103,7 @@ class CustomBlockedFilterRepository(
             it.equals(lower, ignoreCase = true) || FocusInputFilter.inputNorm(it) == normalized
         }
         if (alreadyInCustom) {
-            return AddFilterResult.AlreadyExists("এই কি-ওয়ার্ডটি ইতিমধ্যে তালিকায় যুক্ত রয়েছে (Already added)")
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
         }
 
         // 3. Add to custom list & persist
@@ -82,13 +111,13 @@ class CustomBlockedFilterRepository(
         if (!saveFilters()) {
             customKeywords.remove(lower)
             syncToEngine()
-            return AddFilterResult.Error("স্থায়ীভাবে সংরক্ষণ করা যায়নি; keyword blocklist-এ যোগ হয়নি")
+            return AddFilterResult.Error("Could not save permanently; keyword was not added")
         }
         FocusInputFilter.addCustomKeyword(lower)
         Log.i(TAG, "Added new custom blocked keyword. Total custom: ${customKeywords.size}")
 
         return AddFilterResult.Success(
-            "কি-ওয়ার্ড সফলভাবে ব্লকলিস্টে যুক্ত করা হয়েছে",
+            "Keyword added to blocklist",
             getTotalKeywordCount()
         )
     }
@@ -97,7 +126,7 @@ class CustomBlockedFilterRepository(
     fun addDomain(rawDomainOrUrl: String): AddFilterResult {
         val trimmed = rawDomainOrUrl.trim()
         if (trimmed.isEmpty()) {
-            return AddFilterResult.Error("ডোমেইন বা ওয়েবসাইট ফাঁকা রাখা যাবে না (Domain cannot be empty)")
+            return AddFilterResult.Error("Domain cannot be empty")
         }
 
         // Clean domain: strip scheme, path, query parameters, port
@@ -106,13 +135,14 @@ class CustomBlockedFilterRepository(
         cleanDomain = cleanDomain.split("/")[0].split("?")[0].split("#")[0].split(":")[0].trim()
 
         if (cleanDomain.isEmpty()) {
-            return AddFilterResult.Error("সঠিক ডোমেইন বা ওয়েবসাইটের ঠিকানা দিন (Invalid domain)")
+            return AddFilterResult.Error("Please enter a valid domain")
         }
 
         // 1. Check predefined blocked hosts
         if (StudyNavigationGuard.STUDY_BLOCKED_HOSTS.contains(cleanDomain) ||
-            StudyNavigationGuard.CATEGORICAL_BLOCKED_HOSTS.contains(cleanDomain)) {
-            return AddFilterResult.AlreadyExists("এই ওয়েবসাইট/ডোমেইনটি ইতিমধ্যে ব্লকলিস্টে যুক্ত রয়েছে (Already added)")
+            StudyNavigationGuard.CATEGORICAL_BLOCKED_HOSTS.contains(cleanDomain)
+        ) {
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
         }
 
         // 2. Check predefined wildcards
@@ -121,12 +151,12 @@ class CustomBlockedFilterRepository(
             cleanDomain == base || cleanDomain.endsWith(".$base")
         }
         if (matchesWildcard) {
-            return AddFilterResult.AlreadyExists("এই ওয়েবসাইট/ডোমেইনটি ইতিমধ্যে ব্লকলিস্টে যুক্ত রয়েছে (Already added)")
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
         }
 
         // 3. Check custom domains
         if (customDomains.contains(cleanDomain)) {
-            return AddFilterResult.AlreadyExists("এই ওয়েবসাইট/ডোমেইনটি ইতিমধ্যে ব্লকলিস্টে যুক্ত রয়েছে (Already added)")
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
         }
 
         // 4. Add to custom list & persist
@@ -134,13 +164,13 @@ class CustomBlockedFilterRepository(
         if (!saveFilters()) {
             customDomains.remove(cleanDomain)
             syncToEngine()
-            return AddFilterResult.Error("স্থায়ীভাবে সংরক্ষণ করা যায়নি; domain blocklist-এ যোগ হয়নি")
+            return AddFilterResult.Error("Could not save permanently; domain was not added")
         }
         StudyNavigationGuard.addCustomDomain(cleanDomain)
         Log.i(TAG, "Added new custom blocked domain: $cleanDomain. Total custom: ${customDomains.size}")
 
         return AddFilterResult.Success(
-            "ডোমেইন সফলভাবে ব্লকলিস্টে যুক্ত করা হয়েছে",
+            "Domain added to blocklist",
             getTotalDomainCount()
         )
     }
@@ -165,15 +195,32 @@ class CustomBlockedFilterRepository(
         return customDomains.size
     }
 
-    // Internal access for engine synchronization (NEVER exposed to user UI)
     @Synchronized
-    internal fun getCustomKeywords(): Set<String> {
+    fun getCustomKeywords(): Set<String> {
         return customKeywords.toSet()
     }
 
     @Synchronized
-    internal fun getCustomDomains(): Set<String> {
+    fun getCustomDomains(): Set<String> {
         return customDomains.toSet()
+    }
+
+    @Synchronized
+    fun removeKeyword(keyword: String): Boolean {
+        val norm = keyword.trim().lowercase()
+        if (!customKeywords.remove(norm)) return false
+        saveFilters()
+        syncToEngine()
+        return true
+    }
+
+    @Synchronized
+    fun removeDomain(domain: String): Boolean {
+        val norm = domain.trim().lowercase()
+        if (!customDomains.remove(norm)) return false
+        saveFilters()
+        syncToEngine()
+        return true
     }
 
     private fun syncToEngine() {
@@ -200,9 +247,6 @@ class CustomBlockedFilterRepository(
                     }
                 }
             }
-            if (hadInvalid) {
-                saveFilters()
-            }
 
             customDomains.clear()
             val dmArray = json.optJSONArray("domains")
@@ -211,6 +255,10 @@ class CustomBlockedFilterRepository(
                     val dm = dmArray.optString(i, "").trim().lowercase()
                     if (dm.isNotEmpty()) customDomains.add(dm)
                 }
+            }
+
+            if (hadInvalid) {
+                saveFilters()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load custom blocked filters: ${e.message}", e)

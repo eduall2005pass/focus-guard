@@ -1,10 +1,12 @@
 package com.focusguard.ui
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -85,7 +87,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
 
         controller = DevicePolicyController(this)
         repository = AllowlistRepository(this)
@@ -98,10 +103,10 @@ class MainActivity : ComponentActivity() {
         handleScreenModeIntent(intent)
 
         try {
-            com.focusguard.accessibility.AccessibilityServiceWatcher(
-                this,
-                android.os.Handler(android.os.Looper.getMainLooper())
-            ).startWatching()
+            com.focusguard.accessibility.AccessibilityServiceWatcher.startGlobal(applicationContext)
+            com.focusguard.accessibility.AccessibilityWatchdogService.scheduleAlarm(applicationContext)
+            com.focusguard.accessibility.AccessibilityWatchdogService.start(applicationContext)
+            com.focusguard.policy.DowntimeScheduler.scheduleNextTransitions(applicationContext)
         } catch (_: Exception) {}
 
         // Observe custom allowed packages and automatically enforce policies on launch
@@ -132,13 +137,16 @@ class MainActivity : ComponentActivity() {
             var isPinSet by remember { mutableStateOf(pinManager.isPinSet()) }
 
             if (!isPinSet) {
-                SetSecurityPinDialog(
-                    pinManager = pinManager,
-                    onPinSetSuccess = {
-                        isPinSet = true
-                    },
-                    onDismiss = {}
-                )
+                FocusGuardTheme {
+                    SetSecurityPinDialog(
+                        pinManager = pinManager,
+                        allowDismiss = false,
+                        onPinSetSuccess = {
+                            isPinSet = true
+                        },
+                        onDismiss = {}
+                    )
+                }
             }
 
             // When a website is open, show True Fullscreen Browser

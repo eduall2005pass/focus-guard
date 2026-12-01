@@ -8,7 +8,7 @@ import com.focusguard.study.model.ApprovedWebsite
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.URI
+import java.util.Locale
 
 class StudyWebsiteRegistry(
     private val context: Context? = null,
@@ -126,15 +126,7 @@ class StudyWebsiteRegistry(
             }
 
             // Purge removed legacy/duplicate entries
-            var modified = list.removeAll { it.id == "booimate" || it.id == "notebooklm" }
-
-            // Ensure predefined websites remain present by ID
-            for (pre in PREDEFINED_WEBSITES) {
-                if (list.none { it.id == pre.id }) {
-                    list.add(pre)
-                    modified = true
-                }
-            }
+            val modified = list.removeAll { it.id == "booimate" || it.id == "notebooklm" }
             if (modified) {
                 saveWebsites(list)
             }
@@ -185,9 +177,9 @@ class StudyWebsiteRegistry(
         val sites = loadWebsites()
         val hosts = mutableSetOf<String>()
         for (site in sites) {
-            val d = site.domain.lowercase()
+            val d = site.domain.trim().lowercase(Locale.US).trimEnd('.')
             // HARD BLOCK: Never allow any domain that is categorically forbidden or in blocklist
-            if (StudyNavigationGuard.isHostBlocked(d) || StudyNavigationGuard.isCategoricallyForbidden(d)) {
+            if (d.isEmpty() || StudyNavigationGuard.isHostBlocked(d) || StudyNavigationGuard.isCategoricallyForbidden(d)) {
                 continue
             }
             hosts.add(d)
@@ -212,8 +204,6 @@ class StudyWebsiteRegistry(
         hosts.add("*.boimatebd.workers.dev")
         hosts.add("medical-contents.abdursakib.workers.dev")
         hosts.add("*.medical-contents.abdursakib.workers.dev")
-        hosts.add("workers.dev")
-        hosts.add("*.workers.dev")
 
         // Dhaka University Academic Services & DU subdomains
         hosts.add("du.ac.bd")
@@ -249,8 +239,16 @@ class StudyWebsiteRegistry(
         if (cleanTitle.isEmpty()) {
             return Result.failure(IllegalArgumentException("Title cannot be empty"))
         }
+        if (cleanUrl.isEmpty()) {
+            return Result.failure(IllegalArgumentException("URL cannot be empty"))
+        }
 
         val targetUrl = if (cleanUrl.contains("://")) cleanUrl else "https://$cleanUrl"
+        val scheme = targetUrl.substringBefore("://", "").lowercase(Locale.US)
+        if (scheme != "http" && scheme != "https") {
+            return Result.failure(IllegalArgumentException("Only http and https URLs are allowed"))
+        }
+
         val (host, _) = StudyNavigationGuard.parseUriHostAndPath(targetUrl)
 
         if (host.isNullOrEmpty()) {
@@ -261,7 +259,10 @@ class StudyWebsiteRegistry(
             return Result.failure(IllegalArgumentException("Blocked explicit terminology detected"))
         }
 
-        if (StudyNavigationGuard.isHostBlocked(host) || StudyNavigationGuard.isCategoricallyForbidden(host)) {
+        if (StudyNavigationGuard.isHostBlocked(host) ||
+            StudyNavigationGuard.isCategoricallyForbidden(host) ||
+            StudyNavigationGuard.isYoutubeHost(host)
+        ) {
             return Result.failure(IllegalArgumentException("Host '$host' is permanently blocked and cannot be approved under any condition"))
         }
 
@@ -292,12 +293,59 @@ class StudyWebsiteRegistry(
     fun removeWebsite(id: String): Boolean {
         val currentList = loadWebsites().toMutableList()
         val item = currentList.find { it.id == id } ?: return false
-        if (item.isPredefined) {
-            // Predefined educational websites cannot be removed to prevent breaking study workflow
-            return false
-        }
         currentList.remove(item)
         saveWebsites(currentList)
         return true
+    }
+
+    @Synchronized
+    fun updateWebsite(id: String, newTitle: String, newRawUrl: String): Result<ApprovedWebsite> {
+        val cleanTitle = newTitle.trim()
+        val cleanUrl = newRawUrl.trim()
+
+        if (cleanTitle.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Title cannot be empty"))
+        }
+        if (cleanUrl.isEmpty()) {
+            return Result.failure(IllegalArgumentException("URL cannot be empty"))
+        }
+
+        val targetUrl = if (cleanUrl.contains("://")) cleanUrl else "https://$cleanUrl"
+        val scheme = targetUrl.substringBefore("://", "").lowercase(Locale.US)
+        if (scheme != "http" && scheme != "https") {
+            return Result.failure(IllegalArgumentException("Only http and https URLs are allowed"))
+        }
+
+        val (rawHost, _) = StudyNavigationGuard.parseUriHostAndPath(targetUrl)
+        val host = rawHost?.lowercase(Locale.US)?.trim()?.trimEnd('.') ?: ""
+        if (host.isBlank() || !host.contains(".")) {
+            return Result.failure(IllegalArgumentException("Please enter a valid website URL"))
+        }
+
+        if (FocusInputFilter.explicitHit(targetUrl) != null || FocusInputFilter.explicitHit(cleanTitle) != null) {
+            return Result.failure(IllegalArgumentException("Blocked explicit terminology detected"))
+        }
+
+        if (StudyNavigationGuard.isHostBlocked(host) ||
+            StudyNavigationGuard.isCategoricallyForbidden(host) ||
+            StudyNavigationGuard.isYoutubeHost(host)
+        ) {
+            return Result.failure(IllegalArgumentException("Restricted or non-study domain is not allowed"))
+        }
+
+        val currentList = loadWebsites().toMutableList()
+        val idx = currentList.indexOfFirst { it.id == id }
+        if (idx == -1) {
+            return Result.failure(IllegalArgumentException("Website not found"))
+        }
+
+        val updated = currentList[idx].copy(
+            title = cleanTitle,
+            url = targetUrl,
+            domain = host
+        )
+        currentList[idx] = updated
+        saveWebsites(currentList)
+        return Result.success(updated)
     }
 }

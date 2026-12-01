@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.UserManager
 import android.util.Log
 import com.focusguard.data.model.BaselineAppRecord
 import org.json.JSONArray
@@ -14,7 +15,19 @@ import java.security.MessageDigest
 
 class BaselineInventoryManager(private val context: Context) {
 
-    private val baselineFile = File(context.filesDir, "baseline_inventory.json")
+    private val baselineFile: File by lazy {
+        val dir = try {
+            val um = context.getSystemService(UserManager::class.java)
+            if (um != null && !um.isUserUnlocked) {
+                context.createDeviceProtectedStorageContext().filesDir
+            } else {
+                context.filesDir
+            }
+        } catch (_: Exception) {
+            context.createDeviceProtectedStorageContext().filesDir
+        }
+        File(dir, "baseline_inventory.json")
+    }
 
     companion object {
         private const val TAG = "FocusGuard_Baseline"

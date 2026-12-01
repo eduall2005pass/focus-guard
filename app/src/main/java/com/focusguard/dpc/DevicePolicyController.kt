@@ -1,30 +1,74 @@
 package com.focusguard.dpc
 
 import android.app.admin.DevicePolicyManager
+import android.app.admin.SystemUpdatePolicy
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+import com.focusguard.accessibility.AccessibilityWatchdogService
 import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
 import com.focusguard.data.repository.AllowlistRepository
+import com.focusguard.data.repository.ApprovedAppRegistry
+import com.focusguard.data.repository.BaselineInventoryManager
+import com.focusguard.policy.AppUsageLimitManager
+import com.focusguard.policy.DowntimeManager
+import com.focusguard.policy.DowntimeScheduler
+import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.receiver.FocusGuardDeviceAdminReceiver
+import com.focusguard.study.filter.StudyCoolingOffManager
 
 class DevicePolicyController(private val context: Context) {
 
     private val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
     private val adminComponent = ComponentName(context, FocusGuardDeviceAdminReceiver::class.java)
-    private val repository = AllowlistRepository(context)
-    val baselineManager = com.focusguard.data.repository.BaselineInventoryManager(context)
-    val approvedAppRegistry = com.focusguard.data.repository.ApprovedAppRegistry(context)
-    private val parentalControlPrefs = context.getSharedPreferences(PREFS_PARENTAL_CONTROL, Context.MODE_PRIVATE)
+
+    @Volatile
+    private var _repository: AllowlistRepository? = null
+
+    val baselineManager = BaselineInventoryManager(context)
+    val approvedAppRegistry = ApprovedAppRegistry(context)
+
+    private val parentalControlPrefs: SharedPreferences = run {
+        val appCtx = context.applicationContext
+        val dpCtx = appCtx.createDeviceProtectedStorageContext()
+        try {
+            dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_PARENTAL_CONTROL)
+        } catch (_: Exception) {
+        }
+        dpCtx.getSharedPreferences(PREFS_PARENTAL_CONTROL, Context.MODE_PRIVATE)
+    }
+
+    fun isUserUnlocked(): Boolean {
+        return try {
+            userManager.isUserUnlocked
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun getRepositoryIfUnlocked(): AllowlistRepository? {
+        if (!isUserUnlocked()) return null
+        return _repository ?: synchronized(this) {
+            _repository ?: AllowlistRepository(context.applicationContext).also {
+                _repository = it
+            }
+        }
+    }
 
     companion object {
         private const val TAG = "FocusGuard_DPC"
@@ -51,6 +95,9 @@ class DevicePolicyController(private val context: Context) {
             // Webview & Google Play Services Framework
             "com.google.android.webview",
             "com.android.webview",
+            "com.google.android.trichromelibrary",
+            "com.google.android.webview.beta",
+            "com.google.android.webview.dev",
             "com.google.android.gms",
             "com.google.android.gsf",
             "com.android.vending",
@@ -68,6 +115,9 @@ class DevicePolicyController(private val context: Context) {
             "com.android.phone",
             "com.android.server.telecom",
             "com.samsung.android.incallui",
+            "com.samsung.android.dialer",
+            "com.google.android.dialer",
+            "com.android.dialer",
             "com.android.emergency",
             "com.samsung.android.emergency",
             "com.sec.android.emergencymode.service",
@@ -86,48 +136,48 @@ class DevicePolicyController(private val context: Context) {
             "net.ridmik.keyboard",
 
             // Samsung Pass, Autofill, Biometrics, Credentials & Account components
-            "com.samsung.android.samsungpass",            // Samsung Pass Framework
-            "com.samsung.android.samsungpassautofill",    // Samsung Pass Autofill
-            "com.samsung.android.authfw",                 // Samsung Authentication Framework
-            "com.samsung.android.biometrics.app.setting", // Samsung Biometrics & Passkeys Setting
-            "com.samsung.android.spay",                   // Samsung Wallet / Samsung Pay
-            "com.samsung.android.spaymini",               // Samsung Pay Mini
-            "com.samsung.android.mobileservice",          // Samsung Experience Service / Account Login
-            "com.osp.app.signin",                         // Samsung Account Sign-in
+            "com.samsung.android.samsungpass",
+            "com.samsung.android.samsungpassautofill",
+            "com.samsung.android.authfw",
+            "com.samsung.android.biometrics.app.setting",
+            "com.samsung.android.spay",
+            "com.samsung.android.spaymini",
+            "com.samsung.android.mobileservice",
+            "com.osp.app.signin",
 
             // Samsung essential update & firmware maintenance components
-            "com.sec.android.app.samsungapps.una2",       // Samsung In-App Update Agent
-            "com.wssyncmldm",                             // Samsung FOTA / OS Firmware Update
-            "com.sec.android.soagent",                    // Samsung System Update Agent
-            "com.samsung.android.app.omcagent",           // Samsung OMC / Carrier Update Agent
-            "com.sec.android.provider.badge",             // Samsung Badge Provider
-            "com.samsung.android.app.smartcapture",       // Samsung Screenshot / Smart Capture
+            "com.sec.android.app.samsungapps.una2",
+            "com.wssyncmldm",
+            "com.sec.android.soagent",
+            "com.samsung.android.app.omcagent",
+            "com.sec.android.provider.badge",
+            "com.samsung.android.app.smartcapture",
 
             // Samsung Cloud, Smart Switch & Backup Services (Must NEVER be restricted)
-            "com.samsung.android.scloud",                 // Samsung Cloud Core
-            "com.samsung.android.scloud.backup",          // Samsung Cloud Backup
-            "com.samsung.android.scloud.sync",            // Samsung Cloud Sync
-            "com.samsung.android.scloud.developer",       // Samsung Cloud Dev
-            "com.samsung.android.scloud.auth",            // Samsung Cloud Auth
-            "com.samsung.android.shortcutbackupservice",  // Samsung Shortcut Backup Service
-            "com.samsung.android.brightnessbackupservice",// Samsung Brightness Backup Service
-            "com.samsung.android.visual.cloudcore",       // Samsung Cloud Core Visual
-            "com.samsung.android.messageguardsync",       // Samsung Message Guard Sync
-            "com.samsung.android.smartswitchassistant",   // Samsung Smart Switch Assistant
-            "com.sec.android.easyMover",                  // Samsung Smart Switch
-            "com.sec.android.easyMover.Agent",            // Smart Switch Agent
-            "com.samsung.android.rubin.app",              // Samsung Customization Service
-            "com.samsung.android.fmm",                    // Samsung Find My Mobile / SmartThings Find
-            "com.android.calllogbackup",                  // Android Call Log Backup
-            "com.android.wallpaperbackup",                // Android Wallpaper Backup
-            "com.google.android.health.connect.backuprestore", // Health Connect Backup & Restore
-            "com.google.android.syncadapters.calendar",   // Calendar Sync Adapter
-            "com.google.android.apps.restore",            // Google Cloud Restore
-            "com.wssyncmldm",                             // Device Sync ML DM
-            "com.google.android.backuptransport",         // Google Backup Transport
-            "com.android.backupconfirm",                  // Android Backup Confirm
-            "com.android.sharedstoragebackup",            // Android Shared Storage Backup
-            "com.samsung.android.knox.ksp",               // Knox Service Plugin
+            "com.samsung.android.scloud",
+            "com.samsung.android.scloud.backup",
+            "com.samsung.android.scloud.sync",
+            "com.samsung.android.scloud.developer",
+            "com.samsung.android.scloud.auth",
+            "com.samsung.android.shortcutbackupservice",
+            "com.samsung.android.brightnessbackupservice",
+            "com.samsung.android.visual.cloudcore",
+            "com.samsung.android.messageguardsync",
+            "com.samsung.android.smartswitchassistant",
+            "com.sec.android.easyMover",
+            "com.sec.android.easyMover.Agent",
+            "com.samsung.android.rubin.app",
+            "com.samsung.android.fmm",
+            "com.android.calllogbackup",
+            "com.android.wallpaperbackup",
+            "com.google.android.health.connect.backuprestore",
+            "com.google.android.syncadapters.calendar",
+            "com.google.android.apps.restore",
+            "com.wssyncmldm",
+            "com.google.android.backuptransport",
+            "com.android.backupconfirm",
+            "com.android.sharedstoragebackup",
+            "com.samsung.android.knox.ksp",
 
             // Accessibility / Screen Reader Services
             "com.samsung.android.accessibility.talkback",
@@ -185,7 +235,7 @@ class DevicePolicyController(private val context: Context) {
             "com.vivo.browser",
             "com.transsion.phoenix",
 
-            // Google Apps & Assistants (Note: com.google.android.googlequicksearchbox is isolated specifically to power Gemini)
+            // Google Apps & Assistants
             "com.google.android.apps.googleassistant",
             "com.google.android.apps.tachyon",
 
@@ -216,7 +266,7 @@ class DevicePolicyController(private val context: Context) {
             "com.microsoft.skydrive",
             "com.amazon.appmanager",
 
-            // Telegram Native Apps (Study Telegram is Web K only inside Focus Guard)
+            // Telegram Native Apps
             "org.telegram.messenger",
             "org.telegram.messenger.web",
             "org.thunderdog.challegram",
@@ -231,7 +281,7 @@ class DevicePolicyController(private val context: Context) {
             "com.sec.android.app.chromecustomizations"
         )
 
-        // Emergency Allowed Packages during 1-Hour Cooling-Off (Phone, SMS, Maps, Notes, File Manager)
+        // Emergency Allowed Packages during 1-Hour Cooling-Off
         val EMERGENCY_ALLOWED_PACKAGES = setOf(
             // 1. Phone
             "com.samsung.android.dialer",
@@ -262,12 +312,12 @@ class DevicePolicyController(private val context: Context) {
             "com.sec.android.app.music",
 
             // 7. Islamic & Quran/Hadith Spiritual Apps
-            "com.tos.namajtime",                     // Muslim Bangla
-            "com.muslimbangla",                      // Muslim Bangla (Alt)
-            "com.ihadis.ihadis",                     // iHadis (Authentic Hadith)
-            "com.hadithbd",                          // Hadith BD
-            "com.greentech.quran",                   // Al Quran (Tafsir & by Word)
-            "com.quran.labs.androidquran"            // Quran for Android
+            "com.tos.namajtime",
+            "com.muslimbangla",
+            "com.ihadis.ihadis",
+            "com.hadithbd",
+            "com.greentech.quran",
+            "com.quran.labs.androidquran"
         )
     }
 
@@ -305,18 +355,10 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Checks if Factory Reset is blocked via DPC restriction.
-     * When blocked, Android Settings displays native "Action not allowed by your admin".
-     */
     fun isFactoryResetBlocked(): Boolean {
         return parentalControlPrefs.getBoolean(KEY_FACTORY_RESET_BLOCKED, false)
     }
 
-    /**
-     * Toggles Factory Reset restriction directly via DevicePolicyManager.
-     * Does not use accessibility service; enforces UserManager.DISALLOW_FACTORY_RESET natively.
-     */
     fun setFactoryResetBlocked(blocked: Boolean): Boolean {
         parentalControlPrefs.edit().putBoolean(KEY_FACTORY_RESET_BLOCKED, blocked).apply()
         if (!isDeviceOwner()) return false
@@ -333,16 +375,10 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Checks if ADB USB debugging is blocked via DPC restriction.
-     */
     fun isAdbDebuggingBlocked(): Boolean {
         return parentalControlPrefs.getBoolean(KEY_ADB_DEBUGGING_BLOCKED, true)
     }
 
-    /**
-     * Toggles ADB USB debugging restriction directly via DevicePolicyManager.
-     */
     fun setAdbDebuggingBlocked(blocked: Boolean): Boolean {
         parentalControlPrefs.edit().putBoolean(KEY_ADB_DEBUGGING_BLOCKED, blocked).apply()
         if (!isDeviceOwner()) return false
@@ -350,8 +386,9 @@ class DevicePolicyController(private val context: Context) {
             if (blocked) {
                 dpm.addUserRestriction(adminComponent, UserManager.DISALLOW_DEBUGGING_FEATURES)
                 try {
-                    android.provider.Settings.Global.putInt(context.contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0)
-                } catch (_: Exception) {}
+                    Settings.Global.putInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0)
+                } catch (_: Exception) {
+                }
             } else {
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_DEBUGGING_FEATURES)
             }
@@ -363,10 +400,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Checks if the device was booted into Safe Mode.
-     * If Safe Mode is detected, automatically forces an immediate reboot back to normal mode.
-     */
     fun checkAndRemediateSafeMode(): Boolean {
         if (context.packageManager.isSafeMode) {
             Log.e(TAG, "CRITICAL: Safe Mode detected on device! Forcing reboot back to normal mode.")
@@ -376,9 +409,6 @@ class DevicePolicyController(private val context: Context) {
         return false
     }
 
-    /**
-     * Forces immediate reboot of the device back to normal mode using Device Owner privilege.
-     */
     fun rebootToNormalMode() {
         if (!isDeviceOwner()) return
         try {
@@ -389,10 +419,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Immediately turns off and locks the device screen via Device Admin / Device Owner.
-     * Used for instant physical cutoff when intense explicit attempt spikes are detected.
-     */
     fun lockDeviceNow() {
         if (!isDeviceAdmin() && !isDeviceOwner()) return
         try {
@@ -403,10 +429,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Temporarily clears DISALLOW_INSTALL_APPS and DISALLOW_INSTALL_UNKNOWN_SOURCES
-     * to allow development/maintenance updates via ADB without factory resetting.
-     */
     fun clearInstallRestrictionForUpdate(): Boolean {
         if (!isDeviceOwner()) return false
         return try {
@@ -423,11 +445,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Dynamically queries all installed home launcher packages.
-     * Guarantees that whatever launcher the device uses (Samsung One UI Home,
-     * Pixel Launcher, AOSP Launcher, etc.), it is NEVER hidden or suspended.
-     */
     fun getHomeLauncherPackages(): Set<String> {
         return try {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -446,11 +463,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Dynamically queries all enabled keyboard and input method packages.
-     * Guarantees that Samsung Keyboard, Gboard, SwiftKey, or any other user-enabled
-     * IME will NEVER be hidden or suspended, keeping typing and password input fully functional.
-     */
     fun getInputMethodPackages(): Set<String> {
         return try {
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -462,25 +474,29 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Returns true if the package is Focus Guard itself, an essential critical system package,
-     * the active/default home launcher, or an enabled keyboard input method.
-     */
     fun isCriticalOrProtectedPackage(pkgName: String): Boolean {
-        if (pkgName == PARENTAL_CARE_PACKAGE) {
+        if (pkgName == PARENTAL_CARE_PACKAGE || pkgName == GEMINI_BARD_PACKAGE) {
             return false
         }
-        if (pkgName == context.packageName || CRITICAL_SYSTEM_PACKAGES.contains(pkgName)) {
-            return true
-        }
-        if (getHomeLauncherPackages().contains(pkgName)) {
-            return true
-        }
-        if (getInputMethodPackages().contains(pkgName)) {
+        if (pkgName == context.packageName ||
+            CRITICAL_SYSTEM_PACKAGES.contains(pkgName) ||
+            pkgName.startsWith("com.google.android.trichromelibrary") ||
+            pkgName.startsWith("com.google.android.webview") ||
+            pkgName == "com.android.webview" ||
+            getHomeLauncherPackages().contains(pkgName) ||
+            getInputMethodPackages().contains(pkgName)
+        ) {
             return true
         }
 
-        // Essential system services, HALs, drivers, and framework providers
+        val policyCfg = PolicyConfigRepository.cachedConfig
+        if (RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) ||
+            policyCfg.blockedOverrides.contains(pkgName) ||
+            AppUsageLimitManager.isMonitoredPackage(pkgName)
+        ) {
+            return false
+        }
+
         try {
             val pm = context.packageManager
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -491,11 +507,32 @@ class DevicePolicyController(private val context: Context) {
             }
             val appInfo = pm.getApplicationInfo(pkgName, flags)
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-                    (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-            if (isSystem && !RESTRICTED_SYSTEM_PACKAGES.contains(pkgName)) {
-                return true
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            if (isSystem) {
+                val isCoreOsPrefix = pkgName.startsWith("android.") ||
+                    pkgName.startsWith("com.android.internal") ||
+                    pkgName.startsWith("com.android.server") ||
+                    pkgName.startsWith("com.android.providers.") ||
+                    pkgName.startsWith("com.android.networkstack") ||
+                    pkgName.startsWith("com.google.android.networkstack") ||
+                    pkgName.startsWith("com.android.telephony") ||
+                    pkgName.startsWith("com.android.phone") ||
+                    pkgName == "com.android.dialer" ||
+                    pkgName == "com.google.android.dialer" ||
+                    pkgName == "com.samsung.android.dialer" ||
+                    pkgName.startsWith("com.android.settings") ||
+                    pkgName == "com.android.packageinstaller" ||
+                    pkgName == "com.google.android.packageinstaller" ||
+                    pkgName == "com.samsung.android.packageinstaller" ||
+                    pkgName == "com.android.permissioncontroller" ||
+                    pkgName == "com.google.android.permissioncontroller" ||
+                    pkgName == "com.samsung.android.permissioncontroller"
+                if (isCoreOsPrefix || pm.getLaunchIntentForPackage(pkgName) == null) {
+                    return true
+                }
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
         return false
     }
@@ -533,7 +570,8 @@ class DevicePolicyController(private val context: Context) {
                 if (privateDnsMode == 0 && sysMode == "hostname") {
                     privateDnsMode = 3
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
 
             try {
                 val bundle = dpm.getUserRestrictions(adminComponent)
@@ -582,27 +620,19 @@ class DevicePolicyController(private val context: Context) {
         )
     }
 
-    /**
-     * Configures Samsung Knox Service Plugin (KSP) via Android Enterprise Managed Configurations (OEMConfig)
-     * if KSP is present on the device.
-     */
     fun configureKnoxServicePlugin(): Boolean {
         if (!isDeviceOwner()) return false
         return try {
-            // Check if Knox Service Plugin is installed
             context.packageManager.getPackageInfo(KNOX_SERVICE_PLUGIN_PACKAGE, 0)
 
-            val kspRestrictions = android.os.Bundle().apply {
-                val appPolicies = android.os.Bundle().apply {
+            val kspRestrictions = Bundle().apply {
+                val appPolicies = Bundle().apply {
                     putBoolean("enableApplicationManagementPolicies", true)
-                    // On One UI 8.0/Knox 3.13, setting showGalaxyStoreApp to "Hide"
-                    // conceals the Galaxy Store UI while preserving underlying Samsung update daemons
                     putString("showGalaxyStoreApp", "Hide")
                 }
                 putBundle("applicationManagementPolicies", appPolicies)
 
-                // Explicitly allow backup and reset in KSP
-                val deviceSettings = android.os.Bundle().apply {
+                val deviceSettings = Bundle().apply {
                     putBoolean("enableDeviceSettingsPolicy", true)
                     putBoolean("hideSettingsBackupAndReset", false)
                 }
@@ -621,9 +651,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Ensures Focus Guard's Accessibility Service is enabled in Secure Settings.
-     */
     fun ensureAccessibilityServiceEnabled() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isDeviceOwner()) {
             try {
@@ -633,39 +660,30 @@ class DevicePolicyController(private val context: Context) {
                     android.Manifest.permission.POST_NOTIFICATIONS,
                     DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
                 )
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         try {
-            // Disable Circle to Search (touch_and_hold_to_search = 0)
-            android.provider.Settings.Secure.putInt(
-                context.contentResolver,
-                "touch_and_hold_to_search",
-                0
-            )
-            // Remove floating onscreen accessibility shortcut buttons
-            android.provider.Settings.Secure.putString(
-                context.contentResolver,
-                "accessibility_button_targets",
-                ""
-            )
-        } catch (_: Exception) {}
+            Settings.Secure.putInt(context.contentResolver, "touch_and_hold_to_search", 0)
+            Settings.Secure.putString(context.contentResolver, "accessibility_button_targets", "")
+        } catch (_: Exception) {
+        }
 
         try {
             val serviceComponent = "${context.packageName}/com.focusguard.accessibility.WhatsAppCommunityAccessibilityService"
             val shortServiceComponent = "${context.packageName}/.accessibility.WhatsAppCommunityAccessibilityService"
-            val enabledServices = android.provider.Settings.Secure.getString(
+            val enabledServices = Settings.Secure.getString(
                 context.contentResolver,
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: ""
 
-            // Remove TextSpotlightService, AssistantMenuService, SelectToSpeakService (floating buttons)
             val filteredServices = enabledServices.split(":")
                 .filter {
                     it.isNotBlank() &&
-                            !it.contains("TextSpotlightService") &&
-                            !it.contains("AssistantMenuService") &&
-                            !it.contains("SelectToSpeakService")
+                        !it.contains("TextSpotlightService") &&
+                        !it.contains("AssistantMenuService") &&
+                        !it.contains("SelectToSpeakService")
                 }
             val hasOurService = filteredServices.any { it == serviceComponent || it == shortServiceComponent }
             val finalServices = if (hasOurService) {
@@ -675,64 +693,81 @@ class DevicePolicyController(private val context: Context) {
             }
             val updated = finalServices.joinToString(":")
             if (updated != enabledServices) {
-                android.provider.Settings.Secure.putString(
+                Settings.Secure.putString(
                     context.contentResolver,
-                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                     updated
                 )
             }
-            android.provider.Settings.Secure.putInt(
+            Settings.Secure.putInt(
                 context.contentResolver,
-                android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+                Settings.Secure.ACCESSIBILITY_ENABLED,
                 1
             )
             Log.i(TAG, "Focus Guard Accessibility Service enabled & floating buttons disabled via Secure Settings.")
         } catch (e: Exception) {
             Log.w(TAG, "Notice setting accessibility service: ${e.message}")
         }
+
+        if (isDeviceOwner()) {
+            try {
+                dpm.setPermittedAccessibilityServices(adminComponent, listOf(context.packageName))
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not set permitted accessibility services: ${e.message}")
+            }
+        }
+
+        try {
+            val appCtx = context.applicationContext
+            AccessibilityWatchdogService.scheduleAlarm(appCtx)
+            AccessibilityWatchdogService.start(appCtx)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not start accessibility watchdog: ${e.message}")
+        }
     }
 
-    /**
-     * Enforces Private DNS (DoT) to high.kahfguard.com and locks the setting.
-     * 1. Temporarily clears DISALLOW_CONFIG_PRIVATE_DNS so modifications are accepted by the OS.
-     * 2. Sets hostname & specifier via ContentResolver Settings.Global and DPM global settings.
-     * 3. On Android 10+ (Q), calls dpm.setGlobalPrivateDnsModeSpecifiedHost.
-     * 4. Re-applies DISALLOW_CONFIG_PRIVATE_DNS restriction to lock Private DNS.
-     */
     fun enforcePrivateDns(): String {
         if (!isDeviceOwner()) return "Requires Device Owner"
 
-        // 1. Temporarily clear restriction so modification is permitted
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
-        // 2. Set via DPM Global Settings
+        val policyCfg = PolicyConfigRepository.getInstance(context).getConfig()
+        if (!policyCfg.privateDnsEnabled) {
+            try {
+                dpm.setGlobalSetting(adminComponent, "private_dns_mode", "opportunistic")
+            } catch (_: Exception) {
+            }
+            return "Disabled by Admin"
+        }
+
+        val activeDnsHost = policyCfg.privateDnsHost.ifBlank { KAHF_GUARD_DNS_HOST }
+
         try {
             dpm.setGlobalSetting(adminComponent, "private_dns_mode", "hostname")
-            dpm.setGlobalSetting(adminComponent, "private_dns_specifier", KAHF_GUARD_DNS_HOST)
+            dpm.setGlobalSetting(adminComponent, "private_dns_specifier", activeDnsHost)
         } catch (e: Exception) {
             Log.w(TAG, "Failed setGlobalSetting for Private DNS: ${e.message}")
         }
 
-        // 3. Set via ContentResolver Settings.Global
         try {
             Settings.Global.putString(context.contentResolver, "private_dns_mode", "hostname")
-            Settings.Global.putString(context.contentResolver, "private_dns_specifier", KAHF_GUARD_DNS_HOST)
+            Settings.Global.putString(context.contentResolver, "private_dns_specifier", activeDnsHost)
         } catch (e: Exception) {
             Log.w(TAG, "Failed Settings.Global.putString for Private DNS: ${e.message}")
         }
 
-        // 4. Set via official DevicePolicyManager API (Android 10+)
-        var status = "Enforced via Global Settings ($KAHF_GUARD_DNS_HOST)"
+        var status = "Enforced via Global Settings ($activeDnsHost)"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                val dnsResult = dpm.setGlobalPrivateDnsModeSpecifiedHost(adminComponent, KAHF_GUARD_DNS_HOST)
+                val dnsResult = dpm.setGlobalPrivateDnsModeSpecifiedHost(adminComponent, activeDnsHost)
                 status = when (dnsResult) {
-                    DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR -> "Enforced ($KAHF_GUARD_DNS_HOST)"
-                    DevicePolicyManager.PRIVATE_DNS_SET_ERROR_HOST_NOT_SERVING -> "Warning: Host not serving TLS on 853 ($KAHF_GUARD_DNS_HOST) - Enforced via Global Settings"
+                    DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR -> "Enforced ($activeDnsHost)"
+                    DevicePolicyManager.PRIVATE_DNS_SET_ERROR_HOST_NOT_SERVING -> "Warning: Host not serving TLS on 853 ($activeDnsHost) - Enforced via Global Settings"
                     DevicePolicyManager.PRIVATE_DNS_SET_ERROR_FAILURE_SETTING -> "Error: Failure applying Private DNS setting - Enforced via Global Settings"
                     else -> "Status code: $dnsResult (Enforced via Global Settings)"
                 }
@@ -740,7 +775,6 @@ class DevicePolicyController(private val context: Context) {
                 Log.w(TAG, "Failed setGlobalPrivateDnsModeSpecifiedHost: ${e.message}")
             }
 
-            // 5. Re-lock Private DNS configuration
             try {
                 dpm.addUserRestriction(adminComponent, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
             } catch (e: Exception) {
@@ -751,10 +785,6 @@ class DevicePolicyController(private val context: Context) {
         return status
     }
 
-    /**
-     * Enforces the complete Focus Guard policy suite.
-     * Must be run when DO is active.
-     */
     fun enforceAllPolicies(
         customAllowed: Set<String>,
         blockNewAppInstalls: Boolean = false
@@ -771,12 +801,29 @@ class DevicePolicyController(private val context: Context) {
         var suspendedCount = 0
         var protectedCount = 0
 
-        // 1. Enforce Focus Guard Self-Protection (Prevent Uninstall)
+        // 1. Enforce Focus Guard Self-Protection (Prevent Uninstall & User Control)
         try {
             dpm.setUninstallBlocked(adminComponent, context.packageName, true)
             protectedCount++
         } catch (e: Exception) {
             errors.add("Failed to lock uninstall for Focus Guard: ${e.message}")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                dpm.setUserControlDisabledPackages(adminComponent, listOf(context.packageName))
+                Log.i(TAG, "User control disabled for Focus Guard (Force Stop & Clear Data locked).")
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not lock user control for Focus Guard: ${e.message}")
+            }
+        }
+
+        try {
+            dpm.setShortSupportMessage(
+                adminComponent,
+                "Action not allowed. Focus Guard protection is managed by your device administrator."
+            )
+        } catch (_: Exception) {
         }
 
         // 2. Initialize Permanent Approved App Registry & Baseline Inventory
@@ -792,68 +839,93 @@ class DevicePolicyController(private val context: Context) {
         try {
             dpm.setSystemUpdatePolicy(
                 adminComponent,
-                android.app.admin.SystemUpdatePolicy.createAutomaticInstallPolicy()
+                SystemUpdatePolicy.createAutomaticInstallPolicy()
             )
             Log.i(TAG, "Automatic Samsung OTA update policy enforced.")
         } catch (e: Exception) {
             Log.w(TAG, "Could not set automatic system update policy: ${e.message}")
         }
 
-        // 4. Configure Knox Service Plugin (OEMConfig) for Galaxy Store Isolation
+        // 4. Configure Knox Service Plugin (OEMConfig)
         configureKnoxServicePlugin()
 
-        // 4.5. Ensure Device Input & Safety Accessibility Service is active
-        ensureAccessibilityServiceEnabled()
+        // 4.5. Ensure Accessibility Service is active if configured
+        val config = PolicyConfigRepository.getInstance(context).getConfig()
+        if (config.lockAccessibilityService) {
+            ensureAccessibilityServiceEnabled()
+        }
 
         // 5. Enforce System User Restrictions
         val standardRestrictions = mutableListOf(
-            UserManager.DISALLOW_CONFIG_VPN,
             UserManager.DISALLOW_NETWORK_RESET,
-            UserManager.DISALLOW_SAFE_BOOT,
-            UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
             UserManager.DISALLOW_ADD_USER,
+            UserManager.DISALLOW_USER_SWITCH,
             UserManager.DISALLOW_CONFIG_DATE_TIME
         )
 
-        // Enforce DISALLOW_FACTORY_RESET if factory reset is blocked via DPC
+        fun toggleRest(enabled: Boolean, key: String) {
+            if (enabled) {
+                standardRestrictions.add(key)
+            } else {
+                try {
+                    dpm.clearUserRestriction(adminComponent, key)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        toggleRest(config.blockVpnConfig, UserManager.DISALLOW_CONFIG_VPN)
+        toggleRest(config.blockSafeBoot, UserManager.DISALLOW_SAFE_BOOT)
+        toggleRest(config.blockSideloading, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+        toggleRest(config.blockSideloading, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
+        if (Build.VERSION.SDK_INT >= 35) {
+            toggleRest(config.blockPrivateSpace, "no_add_private_profile")
+        }
+
+        try {
+            dpm.setPackagesSuspended(
+                adminComponent,
+                arrayOf("com.samsung.knox.securefolder"),
+                config.blockSecureFolder
+            )
+        } catch (_: Exception) {
+        }
+
         if (isFactoryResetBlocked()) {
             standardRestrictions.add(UserManager.DISALLOW_FACTORY_RESET)
         } else {
             try {
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_FACTORY_RESET)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
-        // Enforce DISALLOW_INSTALL_APPS when blockNewAppInstalls is enabled
         if (blockNewAppInstalls) {
             standardRestrictions.add(UserManager.DISALLOW_INSTALL_APPS)
         } else {
             try {
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_INSTALL_APPS)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
-        // CRITICAL: Ensure DISALLOW_APPS_CONTROL is NOT set system-wide!
-        // Clearing DISALLOW_APPS_CONTROL allows user to disable or force-stop unwanted bloatware apps in Settings without "Not allowed by admin".
         try {
             dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_APPS_CONTROL)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
-        // CRITICAL: Ensure DISALLOW_UNINSTALL_APPS is NOT set system-wide!
-        // Focus Guard self-protection is enforced specifically via setUninstallBlocked(context.packageName, true).
-        // Clearing DISALLOW_UNINSTALL_APPS ensures that unapproved or unwanted apps can be uninstalled.
         try {
             dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_UNINSTALL_APPS)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
-        // Enforce DISALLOW_DEBUGGING_FEATURES only when ADB debugging block is explicitly enabled
-        // Default is false so developer/user can continue debugging/testing on device safely!
         if (isAdbDebuggingBlocked()) {
             standardRestrictions.add(UserManager.DISALLOW_DEBUGGING_FEATURES)
         } else {
             try {
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_DEBUGGING_FEATURES)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         for (restriction in standardRestrictions) {
@@ -865,21 +937,21 @@ class DevicePolicyController(private val context: Context) {
             }
         }
 
-        // 6. Configure Private DNS to high.kahfguard.com (DNS-over-TLS) and lock configuration
+        // 6. Configure Private DNS
         val dnsStatus = enforcePrivateDns()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             appliedRestrictions.add(UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
         }
 
-        // 6.5. Controlled Google App Policy (Discover Feed Off, Search Widget Off, Circle to Search & Lens Allowed)
+        // 6.5. Controlled Google App Policy
         disableGoogleDiscoverFeed()
         disableGoogleSearchWidgetComponents()
 
-        // 6.6. Register RestrictedAuthWebViewActivity as Persistent Preferred Web Handler for In-App Logins / OAuth
+        // 6.6. Register RestrictedAuthWebViewActivity as Persistent Preferred Web Handler
         try {
-            val filter = android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply {
-                addCategory(android.content.Intent.CATEGORY_DEFAULT)
-                addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            val filter = IntentFilter(Intent.ACTION_VIEW).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addCategory(Intent.CATEGORY_BROWSABLE)
                 addDataScheme("http")
                 addDataScheme("https")
             }
@@ -899,71 +971,66 @@ class DevicePolicyController(private val context: Context) {
             PackageManager.GET_META_DATA or PackageManager.GET_UNINSTALLED_PACKAGES
         }
         val installedPackages = pm.getInstalledPackages(packageFlags)
-        val homeLaunchers = getHomeLauncherPackages()
-        val inputMethods = getInputMethodPackages()
+        getHomeLauncherPackages()
+        getInputMethodPackages()
 
         for (pkgInfo in installedPackages) {
             val pkgName = pkgInfo.packageName
 
-            // Special handling for Samsung Parental Care (Parental Controls in Settings)
             if (pkgName == PARENTAL_CARE_PACKAGE) {
                 if (isParentalControlAccessBlocked()) {
                     try {
                         dpm.setApplicationHidden(adminComponent, pkgName, false)
                         val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), true)
                         if (failed.isEmpty()) suspendedCount++
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                    }
                 } else {
                     try {
                         dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
                         dpm.setApplicationHidden(adminComponent, pkgName, false)
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                    }
                 }
                 continue
             }
 
-            // Safety guard: Never touch Focus Guard itself, critical system services, launchers, keyboards, or protected system infrastructure
             if (isCriticalOrProtectedPackage(pkgName)) {
                 try {
-                    // Ensure critical packages are unhidden and unsuspended
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
                     dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
                     dpm.setUninstallBlocked(adminComponent, pkgName, pkgName == context.packageName)
                     if (pkgName == context.packageName) protectedCount++
-                } catch (ignored: Exception) {
+                } catch (_: Exception) {
                 }
                 continue
             }
 
-            // Special handling for Samsung Galaxy Store on One UI 8.0:
-            // Do NOT hide the package, because doing so halts background Samsung app and service updates.
-            // The UI is isolated via Knox KSP OEMConfig and the Focus Guard foreground presentation interceptor.
             if (pkgName == GALAXY_STORE_PACKAGE) {
                 try {
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
                     dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
-                } catch (ignored: Exception) {
+                } catch (_: Exception) {
                 }
                 continue
             }
 
-            // Special handling for Google App (com.google.android.googlequicksearchbox):
-            // Gemini (com.google.android.apps.bard) runs on top of Google App as its AI host.
-            // Google App MUST NOT be hidden or suspended, otherwise Gemini crashes/fails to open.
-            // Google Discover and Search entry points are strictly isolated via One UI settings,
-            // network DNS guard, and presentation interception.
             if (pkgName == GOOGLE_APP_PACKAGE || pkgName == GEMINI_BARD_PACKAGE) {
                 try {
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
-                    dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
+                    val shouldSuspendGemini = pkgName == GEMINI_BARD_PACKAGE &&
+                        (PolicyConfigRepository.cachedConfig.blockedOverrides.contains(pkgName) ||
+                            AppUsageLimitManager(context).isPackageLimitExceeded(pkgName))
+                    dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), shouldSuspendGemini)
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
-                } catch (ignored: Exception) {
+                } catch (_: Exception) {
                 }
                 continue
             }
 
-            // If it is an explicitly restricted system app (Chrome, YouTube, etc.)
-            if (RESTRICTED_SYSTEM_PACKAGES.contains(pkgName)) {
+            if (RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) &&
+                !PolicyConfigRepository.cachedConfig.allowedOverrides.contains(pkgName)
+            ) {
                 try {
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
                     dpm.setApplicationHidden(adminComponent, pkgName, true)
@@ -980,37 +1047,41 @@ class DevicePolicyController(private val context: Context) {
                 continue
             }
 
-            // Third-party (user-installed) applications
+            val repo = getRepositoryIfUnlocked()
             val isApproved = approvedAppRegistry.isApproved(pkgName)
-            val isAllowed = repository.isExplicitlyAllowed(pkgName, customAllowed)
-            val isExplicitlyBlocked = repository.isExplicitlyBlocked(pkgName)
-            val isEssential = repository.isEssential(pkgName)
+            val isAllowed = repo?.isExplicitlyAllowed(pkgName, customAllowed) ?: customAllowed.contains(pkgName)
+            val isExplicitlyBlocked = repo?.isExplicitlyBlocked(pkgName) ?: false
+            val isEssential = repo?.isEssential(pkgName) ?: (pkgName == context.packageName)
+            val cachedConfig = PolicyConfigRepository.cachedConfig
 
-            // Determine if app should be accessible
-            val shouldAllow = (isApproved || isAllowed || isEssential) && !isExplicitlyBlocked
+            val shouldAllow = when {
+                cachedConfig.blockedOverrides.contains(pkgName) -> false
+                cachedConfig.allowedOverrides.contains(pkgName) -> true
+                cachedConfig.autoSuspendNewInstalls || isExplicitlyBlocked ->
+                    (isApproved || isAllowed || isEssential) && !isExplicitlyBlocked
+                else -> true
+            }
 
             if (shouldAllow) {
-                // Unhide and unsuspend if previously restricted
                 try {
-                    val isHidden = dpm.isApplicationHidden(adminComponent, pkgName)
-                    if (isHidden) {
+                    if (dpm.isApplicationHidden(adminComponent, pkgName)) {
                         dpm.setApplicationHidden(adminComponent, pkgName, false)
                     }
-                    dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
+                    val limitExceeded = AppUsageLimitManager(context).isPackageLimitExceeded(pkgName)
+                    dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), limitExceeded)
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not unhide allowed app $pkgName: ${e.message}")
                 }
             } else {
-                // Third-party app is not allowed:
-                // Plan 1: Keep visible on launcher and unblock uninstall so the user can manually uninstall it.
-                // Suspend the package so it cannot open or run in background.
                 try {
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
                 try {
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
                 try {
                     val suspendResult = dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), true)
                     if (suspendResult.isEmpty()) {
@@ -1024,6 +1095,18 @@ class DevicePolicyController(private val context: Context) {
             }
         }
 
+        // 8. Schedule downtime transitions and enforce active downtime / cooling-off
+        try {
+            DowntimeScheduler.scheduleNextTransitions(context.applicationContext)
+            if (DowntimeManager.isDowntimeActive()) {
+                enforceNightlyDowntimePolicy(customAllowed)
+            } else if (StudyCoolingOffManager(context).isCoolingOffActive()) {
+                enforceEmergencyRestrictedPolicy(true, customAllowed)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Downtime/CoolingOff enforcement notice: ${e.message}")
+        }
+
         return PolicyEnforcementResult(
             totalPackagesScanned = installedPackages.size,
             packagesHidden = hiddenCount,
@@ -1035,20 +1118,137 @@ class DevicePolicyController(private val context: Context) {
         )
     }
 
-    /**
-     * Enforces the 1-hour Emergency Restricted Mode when 10/10 explicit detections occur.
-     * In this mode, ONLY Phone, SMS, Maps, Notes, File Manager, and critical system framework
-     * services are permitted. All other non-essential/AI/distraction apps are suspended.
-     * When disabled, reverts cleanly to the standard allowlist policy.
-     */
+    fun enforceNightlyDowntimePolicy(customAllowed: Set<String> = emptySet()) {
+        if (!isDeviceOwner()) return
+        val active = DowntimeManager.isDowntimeActive()
+        Log.i(TAG, "enforceNightlyDowntimePolicy(active=$active)")
+        if (!active) {
+            enforceAllPolicies(customAllowed)
+            return
+        }
+
+        try {
+            val pm = context.packageManager
+            val packageFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                PackageManager.MATCH_UNINSTALLED_PACKAGES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_UNINSTALLED_PACKAGES
+            }
+            val installedPackages = pm.getInstalledPackages(packageFlags)
+            val homeLaunchers = getHomeLauncherPackages()
+            val inputMethods = getInputMethodPackages()
+            val toSuspend = mutableListOf<String>()
+            val toUnsuspend = mutableListOf<String>()
+            val cachedConfig = PolicyConfigRepository.cachedConfig
+            val appUsageLimitManager = AppUsageLimitManager(context)
+            val isCoolingOff = try {
+                StudyCoolingOffManager(context).isCoolingOffActive()
+            } catch (_: Exception) {
+                false
+            }
+            val repo = getRepositoryIfUnlocked()
+
+            for (pkgInfo in installedPackages) {
+                val pkgName = pkgInfo.packageName
+                if (pkgName == PARENTAL_CARE_PACKAGE && isParentalControlAccessBlocked()) {
+                    toSuspend.add(pkgName)
+                    continue
+                }
+                if ((pkgName == "com.google.android.gm" || pkgName == "com.android.vending") &&
+                    !cachedConfig.downtimeAllowedPackages.contains(pkgName)
+                ) {
+                    toSuspend.add(pkgName)
+                    continue
+                }
+                if (isCriticalOrProtectedPackage(pkgName) ||
+                    homeLaunchers.contains(pkgName) ||
+                    inputMethods.contains(pkgName)
+                ) {
+                    toUnsuspend.add(pkgName)
+                    continue
+                }
+
+                val flags = pkgInfo.applicationInfo?.flags ?: 0
+                val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                    (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                if (DowntimeManager.isPackageAllowedDuringDowntime(pkgName, isSystem)) {
+                    val isBlockedOverride = cachedConfig.blockedOverrides.contains(pkgName)
+                    val isRestrictedSystem = RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) &&
+                        !cachedConfig.allowedOverrides.contains(pkgName)
+                    val isExplicitlyBlocked = (repo?.isExplicitlyBlocked(pkgName) == true) &&
+                        !cachedConfig.allowedOverrides.contains(pkgName)
+                    val isUnapprovedNew = repo != null && !isSystem &&
+                        !cachedConfig.allowedOverrides.contains(pkgName) &&
+                        cachedConfig.autoSuspendNewInstalls &&
+                        !(approvedAppRegistry.isApproved(pkgName) ||
+                            repo.isExplicitlyAllowed(pkgName, customAllowed) ||
+                            repo.isEssential(pkgName))
+                    val isLimitExceeded = try {
+                        appUsageLimitManager.isPackageLimitExceeded(pkgName)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    val isBlockedByCoolingOff = isCoolingOff && !EMERGENCY_ALLOWED_PACKAGES.contains(pkgName)
+
+                    if (isBlockedOverride || isRestrictedSystem || isExplicitlyBlocked ||
+                        isUnapprovedNew || isLimitExceeded || isBlockedByCoolingOff
+                    ) {
+                        toSuspend.add(pkgName)
+                    } else {
+                        toUnsuspend.add(pkgName)
+                    }
+                } else {
+                    toSuspend.add(pkgName)
+                }
+            }
+
+            if (toUnsuspend.isNotEmpty()) {
+                try {
+                    dpm.setPackagesSuspended(adminComponent, toUnsuspend.toTypedArray(), false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error unsuspending downtime-allowed packages: ${e.message}")
+                }
+            }
+
+            if (toSuspend.isNotEmpty()) {
+                try {
+                    dpm.setPackagesSuspended(adminComponent, toSuspend.toTypedArray(), true)
+                    Log.i(TAG, "Nightly Downtime OS-suspended ${toSuspend.size} packages until 6:00 AM.")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error suspending downtime packages: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in enforceNightlyDowntimePolicy", e)
+        }
+    }
+
+    fun suspendPackageForDailyLimit(packageName: String): Boolean {
+        if (!isDeviceOwner() ||
+            packageName.isBlank() ||
+            isCriticalOrProtectedPackage(packageName) ||
+            packageName == GOOGLE_APP_PACKAGE ||
+            packageName == context.packageName
+        ) {
+            return false
+        }
+        return try {
+            dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
+            Log.i(TAG, "Daily limit OS-suspended $packageName until next day.")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not OS-suspend $packageName for daily limit: ${e.message}")
+            false
+        }
+    }
+
     fun enforceEmergencyRestrictedPolicy(enabled: Boolean, customAllowed: Set<String> = emptySet()) {
         if (!isDeviceOwner()) return
         Log.i(TAG, "enforceEmergencyRestrictedPolicy(enabled=$enabled)")
 
         try {
             val pm = context.packageManager
-            // Package metadata is not needed for suspension decisions. Avoid
-            // materializing it for every Samsung/system package on lockout resume.
             val packageFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 PackageManager.MATCH_UNINSTALLED_PACKAGES
             } else {
@@ -1060,36 +1260,34 @@ class DevicePolicyController(private val context: Context) {
             if (enabled) {
                 val toSuspend = mutableListOf<String>()
                 val toUnsuspend = mutableListOf<String>()
-                val homeLaunchers = getHomeLauncherPackages()
-                val inputMethods = getInputMethodPackages()
+                getHomeLauncherPackages()
+                getInputMethodPackages()
 
                 for (pkgInfo in installedPackages) {
                     val pkgName = pkgInfo.packageName
 
-                    // 1. Always unhide & unsuspend Focus Guard itself, critical system packages, launchers, keyboards and system infrastructure
                     if (isCriticalOrProtectedPackage(pkgName)) {
                         toUnsuspend.add(pkgName)
                         try {
                             dpm.setApplicationHidden(adminComponent, pkgName, false)
-                        } catch (_: Exception) {}
+                        } catch (_: Exception) {
+                        }
                         continue
                     }
 
-                    // 2. Emergency Allowed Packages: Phone, SMS, Maps, Notes, File Manager
                     if (EMERGENCY_ALLOWED_PACKAGES.contains(pkgName)) {
                         toUnsuspend.add(pkgName)
                         try {
                             dpm.setApplicationHidden(adminComponent, pkgName, false)
-                        } catch (_: Exception) {}
+                        } catch (_: Exception) {
+                        }
                         continue
                     }
 
-                    // 3. Samsung Galaxy Store update agent isolation
                     if (pkgName == GALAXY_STORE_PACKAGE) {
                         continue
                     }
 
-                    // 4. All other installed applications must be suspended for 1 hour
                     toSuspend.add(pkgName)
                 }
 
@@ -1110,7 +1308,6 @@ class DevicePolicyController(private val context: Context) {
                 }
                 Log.w(TAG, "Emergency Restricted Mode ENFORCED: ${toUnsuspend.size} emergency packages allowed, ${toSuspend.size} packages suspended.")
             } else {
-                // Revert back to normal policy
                 enforceAllPolicies(customAllowed)
                 Log.i(TAG, "Emergency Restricted Mode REVERTED: Standard policy restored.")
             }
@@ -1119,29 +1316,22 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Enforces the Google Discover Feed to be turned off on Samsung One UI Launcher.
-     * Setting page_minus_one_type = 0 completely removes the -1 Google Discover screen.
-     */
     fun disableGoogleDiscoverFeed() {
         try {
-            android.provider.Settings.System.putInt(context.contentResolver, "page_minus_one_type", 0)
-            android.provider.Settings.Secure.putInt(context.contentResolver, "assistant_screen_type", 0)
-            android.provider.Settings.Secure.putInt(context.contentResolver, "assistant_screen_type_left_enable", 0)
-            android.provider.Settings.Secure.putInt(context.contentResolver, "touch_and_hold_to_search", 0)
+            Settings.System.putInt(context.contentResolver, "page_minus_one_type", 0)
+            Settings.Secure.putInt(context.contentResolver, "assistant_screen_type", 0)
+            Settings.Secure.putInt(context.contentResolver, "assistant_screen_type_left_enable", 0)
+            Settings.Secure.putInt(context.contentResolver, "touch_and_hold_to_search", 0)
             try {
-                android.provider.Settings.Secure.putString(context.contentResolver, "contextual_search_package", "")
-            } catch (_: Exception) {}
+                Settings.Secure.putString(context.contentResolver, "contextual_search_package", "")
+            } catch (_: Exception) {
+            }
             Log.i(TAG, "Enforced Samsung One UI: page_minus_one_type = 0 (Discover Feed Off), touch_and_hold_to_search = 0 (CTS Off)")
         } catch (e: Exception) {
             Log.d(TAG, "Notice setting page_minus_one_type / assistant screens: ${e.message}")
         }
     }
 
-    /**
-     * Disables Google Search Widget Provider components in com.google.android.googlequicksearchbox
-     * so that the home screen search widget is disabled.
-     */
     fun disableGoogleSearchWidgetComponents() {
         val widgetProviders = listOf(
             "com.google.android.googlequicksearchbox.SearchWidgetProvider",
@@ -1152,7 +1342,7 @@ class DevicePolicyController(private val context: Context) {
         val pm = context.packageManager
         for (provider in widgetProviders) {
             try {
-                val component = ComponentName("com.google.android.googlequicksearchbox", provider)
+                val component = ComponentName(GOOGLE_APP_PACKAGE, provider)
                 pm.setComponentEnabledSetting(
                     component,
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
@@ -1165,11 +1355,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Event-driven evaluation when a package is added or replaced.
-     * Uses cryptographic baseline validation to permit updates to pre-existing apps
-     * while intercepting unauthorized new apps and keeping blocked preinstalled apps hidden.
-     */
     fun evaluatePackage(packageName: String, customAllowed: Set<String>) {
         if (!isDeviceOwner()) return
         if (packageName == PARENTAL_CARE_PACKAGE) {
@@ -1181,7 +1366,8 @@ class DevicePolicyController(private val context: Context) {
                     dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), false)
                     dpm.setApplicationHidden(adminComponent, packageName, false)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
             return
         }
         if (packageName == context.packageName ||
@@ -1190,23 +1376,46 @@ class DevicePolicyController(private val context: Context) {
             isCriticalOrProtectedPackage(packageName)
         ) return
 
+        val repo = getRepositoryIfUnlocked()
         val isApproved = approvedAppRegistry.isApproved(packageName)
-        val isAllowed = repository.isExplicitlyAllowed(packageName, customAllowed)
-        val isExplicitlyBlocked = repository.isExplicitlyBlocked(packageName)
-        val isEssential = repository.isEssential(packageName)
+        val isAllowed = repo?.isExplicitlyAllowed(packageName, customAllowed) ?: customAllowed.contains(packageName)
+        val isExplicitlyBlocked = repo?.isExplicitlyBlocked(packageName) ?: false
+        val isEssential = repo?.isEssential(packageName) ?: (packageName == context.packageName)
+        val cachedConfig = PolicyConfigRepository.cachedConfig
+        val isRestrictedSystem = RESTRICTED_SYSTEM_PACKAGES.contains(packageName)
 
-        val shouldAllow = (isApproved || isAllowed || isEssential) && !isExplicitlyBlocked
+        val shouldAllow = when {
+            cachedConfig.blockedOverrides.contains(packageName) -> false
+            cachedConfig.allowedOverrides.contains(packageName) -> true
+            isRestrictedSystem || isExplicitlyBlocked -> false
+            else -> !cachedConfig.autoSuspendNewInstalls || isApproved || isAllowed || isEssential
+        }
 
-        // 1. If package is approved, allowed or essential: permit install, update or reinstallation
         if (shouldAllow) {
             val certSha256 = baselineManager.getInstalledCertificateSha256(packageName)
             if (isApproved) {
                 approvedAppRegistry.markInstalledState(packageName, isInstalled = true, certSha256 = certSha256)
             }
-            Log.i(TAG, "Approved/allowed application $packageName verified (install/update permitted).")
+            val limitExceeded = try {
+                AppUsageLimitManager(context).isPackageLimitExceeded(packageName)
+            } catch (_: Exception) {
+                false
+            }
+            val downtimeBlocked = try {
+                DowntimeManager.isDowntimeActive() && !DowntimeManager.isPackageAllowedDuringDowntime(context, packageName)
+            } catch (_: Exception) {
+                false
+            }
+            val coolingOffBlocked = try {
+                StudyCoolingOffManager(context).isCoolingOffActive() && !EMERGENCY_ALLOWED_PACKAGES.contains(packageName)
+            } catch (_: Exception) {
+                false
+            }
+            val mustRemainSuspended = limitExceeded || downtimeBlocked || coolingOffBlocked
+            Log.i(TAG, "Approved/allowed application $packageName verified (install/update permitted, mustRemainSuspended=$mustRemainSuspended).")
             try {
                 dpm.setApplicationHidden(adminComponent, packageName, false)
-                dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), false)
+                dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), mustRemainSuspended)
                 dpm.setUninstallBlocked(adminComponent, packageName, false)
             } catch (e: Exception) {
                 Log.w(TAG, "Error ensuring unhidden state for allowed package $packageName: ${e.message}")
@@ -1214,10 +1423,7 @@ class DevicePolicyController(private val context: Context) {
             return
         }
 
-        // 2. If package is NOT allowed, check if this is an update to an unapproved baseline package
-        // (e.g. preinstalled Chrome, YouTube, or system bloatware updating in background).
-        // It must NOT be unhidden! It must remain strictly hidden and suspended!
-        if (baselineManager.isLegitimateBaselineUpdate(packageName)) {
+        if (isRestrictedSystem || baselineManager.isLegitimateBaselineUpdate(packageName)) {
             Log.i(TAG, "Update to unapproved baseline package $packageName detected. Keeping hidden and suspended.")
             try {
                 dpm.setApplicationHidden(adminComponent, packageName, true)
@@ -1228,17 +1434,16 @@ class DevicePolicyController(private val context: Context) {
             return
         }
 
-        // 3. Unauthorized new application:
-        // Plan 1: Suspend immediately so it cannot open or run, while keeping it visible on launcher
-        // and uninstall-unblocked so the user can manually uninstall it from Home Screen or Settings.
         Log.w(TAG, "UNAUTHORIZED APPLICATION DETECTED: $packageName! Immediate suspension initiated (manual uninstall allowed).")
         try {
             dpm.setUninstallBlocked(adminComponent, packageName, false)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
         try {
             dpm.setApplicationHidden(adminComponent, packageName, false)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
         try {
             dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
@@ -1247,27 +1452,24 @@ class DevicePolicyController(private val context: Context) {
             Log.e(TAG, "Failed to suspend unauthorized package $packageName", e)
         }
 
-        // Show immediate warning Toast
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        Handler(Looper.getMainLooper()).post {
+            val appLabel = try {
+                val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+                context.packageManager.getApplicationLabel(appInfo).toString()
+            } catch (_: Exception) {
+                packageName
+            }
             try {
-                val appLabel = try {
-                    val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
-                    context.packageManager.getApplicationLabel(appInfo).toString()
-                } catch (_: Exception) { packageName }
-
-                android.widget.Toast.makeText(
+                Toast.makeText(
                     context,
-                    "⚠️ Focus Guard: '$appLabel' অনুমোদিত নয় এবং লক করা হয়েছে। আপনি চাইলে এটি আনইনস্টল করে দিতে পারেন।",
-                    android.widget.Toast.LENGTH_LONG
+                    "Focus Guard: '$appLabel' is not allowed and has been suspended. You can uninstall it anytime.",
+                    Toast.LENGTH_LONG
                 ).show()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 
-    /**
-     * Called when an application is uninstalled by the user.
-     * Preserves the approved record in the registry so the user can reinstall it at any time.
-     */
     fun onPackageUninstalled(packageName: String) {
         if (!isDeviceOwner()) return
         if (approvedAppRegistry.isApproved(packageName)) {
@@ -1276,9 +1478,6 @@ class DevicePolicyController(private val context: Context) {
         }
     }
 
-    /**
-     * Fast in-memory check to determine if a package is allowed without any blocking I/O.
-     */
     fun isPackageAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return true
         if (packageName == PARENTAL_CARE_PACKAGE) {
@@ -1288,20 +1487,32 @@ class DevicePolicyController(private val context: Context) {
             CRITICAL_SYSTEM_PACKAGES.contains(packageName) ||
             packageName == GALAXY_STORE_PACKAGE ||
             packageName == GOOGLE_APP_PACKAGE ||
-            packageName == GEMINI_BARD_PACKAGE ||
             isCriticalOrProtectedPackage(packageName)
         ) {
             return true
         }
 
-        if (repository.isExplicitlyBlocked(packageName) || RESTRICTED_SYSTEM_PACKAGES.contains(packageName)) {
+        val policyCfg = PolicyConfigRepository.cachedConfig
+        if (policyCfg.blockedOverrides.contains(packageName)) {
+            return false
+        }
+        if (packageName == GEMINI_BARD_PACKAGE || policyCfg.allowedOverrides.contains(packageName)) {
+            return true
+        }
+
+        val repo = getRepositoryIfUnlocked()
+        val isExplicitlyBlocked = repo?.isExplicitlyBlocked(packageName) ?: false
+        if (!policyCfg.autoSuspendNewInstalls && !isExplicitlyBlocked && !RESTRICTED_SYSTEM_PACKAGES.contains(packageName)) {
+            return true
+        }
+        if (isExplicitlyBlocked || RESTRICTED_SYSTEM_PACKAGES.contains(packageName)) {
             return false
         }
 
         if (approvedAppRegistry.isApproved(packageName) ||
-            repository.isPredefinedAllowed(packageName) ||
-            repository.isCustomAllowedCached(packageName) ||
-            repository.isEssential(packageName)
+            (repo != null && repo.isPredefinedAllowed(packageName)) ||
+            (repo != null && repo.isCustomAllowedCached(packageName)) ||
+            (repo != null && repo.isEssential(packageName))
         ) {
             return true
         }
@@ -1309,10 +1520,6 @@ class DevicePolicyController(private val context: Context) {
         return false
     }
 
-    /**
-     * Instantly suspends an unauthorized package in < 2ms without waiting for
-     * coroutines, DataStore disk reads, or cryptographic hashing.
-     */
     fun suspendImmediatelyIfUnauthorized(packageName: String): Boolean {
         if (!isDeviceOwner() || packageName.isBlank()) return false
         if (isPackageAllowed(packageName)) return false
@@ -1322,14 +1529,17 @@ class DevicePolicyController(private val context: Context) {
             if (isRestrictedSystem) {
                 try {
                     dpm.setApplicationHidden(adminComponent, packageName, true)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
             } else {
                 try {
                     dpm.setUninstallBlocked(adminComponent, packageName, false)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
                 try {
                     dpm.setApplicationHidden(adminComponent, packageName, false)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
             }
 
             dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)

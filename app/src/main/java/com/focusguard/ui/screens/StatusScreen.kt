@@ -5,34 +5,39 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.runtime.*
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
+import com.focusguard.policy.AppUsageLimitManager
+import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 @Composable
 fun StatusScreen(
@@ -45,22 +50,37 @@ fun StatusScreen(
     val scrollState = rememberScrollState()
     var showIrreversibleConfirmationDialog by remember { mutableStateOf(false) }
 
-    val coolingOffManager = remember { StudyCoolingOffManager(context) }
-    var recentAttempts by remember { mutableIntStateOf(coolingOffManager.getRecentAttemptsCount()) }
-    var totalViolations by remember { mutableIntStateOf(coolingOffManager.getTotalViolationsCount()) }
-    var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
-    var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
+    remember(context) { PolicyConfigRepository.getInstance(context) }
+    val livePolicyConfig by PolicyConfigRepository.configFlow.collectAsState()
+    val coolingOffThreshold = livePolicyConfig.coolingOffThreshold.coerceAtLeast(1)
+    val coolingOffDurationMinutes = livePolicyConfig.coolingOffDurationMinutes.coerceAtLeast(1)
 
-    // Real-time live attempt tracker updating every second
-    LaunchedEffect(Unit) {
+    var recentAttempts by remember { mutableIntStateOf(0) }
+    var totalViolations by remember { mutableIntStateOf(0) }
+    var isCoolingOffActive by remember { mutableStateOf(false) }
+    var remainingMillis by remember { mutableLongStateOf(0L) }
+
+    // Real-time live attempt tracker updating every second off the main thread
+    LaunchedEffect(context) {
         while (isActive) {
-            recentAttempts = coolingOffManager.getRecentAttemptsCount()
-            totalViolations = coolingOffManager.getTotalViolationsCount()
-            isCoolingOffActive = coolingOffManager.isCoolingOffActive()
-            remainingMillis = coolingOffManager.getRemainingMillis()
+            val snapshot = withContext(Dispatchers.IO) {
+                val mgr = StudyCoolingOffManager(context)
+                arrayOf<Any>(
+                    mgr.getRecentAttemptsCount(),
+                    mgr.getTotalViolationsCount(),
+                    mgr.isCoolingOffActive(),
+                    mgr.getRemainingMillis()
+                )
+            }
+            recentAttempts = snapshot[0] as Int
+            totalViolations = snapshot[1] as Int
+            isCoolingOffActive = snapshot[2] as Boolean
+            remainingMillis = snapshot[3] as Long
             delay(1000L)
         }
     }
+
+    val remainingBeforeLock = (coolingOffThreshold - recentAttempts).coerceAtLeast(0)
 
     Column(
         modifier = Modifier
@@ -78,7 +98,7 @@ fun StatusScreen(
             ),
             shape = RoundedCornerShape(16.dp),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = androidx.compose.ui.graphics.SolidColor(
+                brush = SolidColor(
                     if (status.isPolicyPermanentlyLocked) GuardGreen.copy(alpha = 0.8f)
                     else if (status.isDeviceOwner) AccentBlue.copy(alpha = 0.5f)
                     else GuardRed.copy(alpha = 0.5f)
@@ -244,15 +264,13 @@ fun StatusScreen(
             }
         }
 
-        // ========================================================
         // Live Input Filter & Explicit Block Attempts Card
-        // ========================================================
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
             shape = RoundedCornerShape(14.dp),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = androidx.compose.ui.graphics.SolidColor(
+                brush = SolidColor(
                     if (isCoolingOffActive) GuardRed.copy(alpha = 0.7f)
                     else if (recentAttempts > 0) GuardAmber.copy(alpha = 0.7f)
                     else GuardGreen.copy(alpha = 0.3f)
@@ -265,7 +283,6 @@ fun StatusScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header Row: Icon + Title + Live Pulsing Indicator
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -315,7 +332,7 @@ fun StatusScreen(
                             )
                         }
                         Text(
-                            text = "রিয়েল-টাইম আপত্তিকর শব্দ ব্লক ট্র্যাকার (১০ মিনিটের উইন্ডো)",
+                            text = "Real-time input safety monitor (10-minute window)",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = TextMuted
@@ -329,7 +346,6 @@ fun StatusScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Box 1: Recent Attempts in 10-Minute Window
                     Card(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = DarkBackground),
@@ -340,22 +356,21 @@ fun StatusScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "১০ মিনিটে চেষ্টা",
+                                text = "10m Triggers",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "$recentAttempts / 10",
+                                text = "$recentAttempts / $coolingOffThreshold",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isCoolingOffActive) GuardRedText
-                                    else if (recentAttempts >= 5) GuardRedText
+                                    color = if (isCoolingOffActive || recentAttempts >= (coolingOffThreshold / 2).coerceAtLeast(1)) GuardRedText
                                     else if (recentAttempts > 0) GuardAmberText
                                     else GuardGreenText
                                 )
                             )
                             Text(
-                                text = if (recentAttempts == 0) "সব পরিষ্কার" else "আর ${10 - recentAttempts} বার হলে লক",
+                                text = if (recentAttempts == 0) "All Clear" else "$remainingBeforeLock left before lock",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 10.sp,
                                     color = TextMuted
@@ -364,7 +379,6 @@ fun StatusScreen(
                         }
                     }
 
-                    // Box 2: Total Blocked All-Time
                     Card(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = DarkBackground),
@@ -375,19 +389,19 @@ fun StatusScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "সর্বমোট ব্লকড",
+                                text = "Total Blocked",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "$totalViolations বার",
+                                text = "$totalViolations",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF60A5FA)
                                 )
                             )
                             Text(
-                                text = "সার্বক্ষণিক সুরক্ষা রেকর্ড",
+                                text = "All-time filter log",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 10.sp,
                                     color = TextMuted
@@ -397,16 +411,16 @@ fun StatusScreen(
                     }
                 }
 
-                // Progress Bar toward 10 attempts limit
+                // Progress Bar toward cooling-off threshold
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LinearProgressIndicator(
-                        progress = { (recentAttempts / 10f).coerceIn(0f, 1f) },
+                        progress = { (recentAttempts / coolingOffThreshold.toFloat()).coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(3.dp)),
-                        color = if (isCoolingOffActive || recentAttempts >= 7) GuardRed
-                        else if (recentAttempts >= 3) GuardAmber
+                        color = if (isCoolingOffActive || recentAttempts >= ((coolingOffThreshold * 7) / 10).coerceAtLeast(1)) GuardRed
+                        else if (recentAttempts >= ((coolingOffThreshold * 3) / 10).coerceAtLeast(1)) GuardAmber
                         else GuardGreen,
                         trackColor = DarkBorder
                     )
@@ -422,7 +436,7 @@ fun StatusScreen(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "🚨 ১০ মিনিটে ১০ বার সীমা অতিক্রম করায় ১ ঘণ্টার জরুরি মোড চলছে (অবশিষ্ট: $remainingMinutes মিনিট)। শুধুমাত্র ফোন, এসএমএস, ম্যাপস, নোটস ও ফাইলস সচল।",
+                            text = "Cooling-off mode active ($remainingMinutes min remaining). Only essential apps are available.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = GuardRedText,
@@ -438,7 +452,7 @@ fun StatusScreen(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "⚠️ সতর্কতা: গত ১০ মিনিটে $recentAttempts বার আপত্তিকর শব্দ শনাক্ত ও মুছে ফেলা হয়েছে। ১০ বার পূর্ণ হলে স্বয়ংক্রিয়ভাবে ১ ঘণ্টার জরুরি সীমাবদ্ধ মোড চালু হবে।",
+                            text = "Warning: $recentAttempts blocked inputs in the last 10 minutes. Reaching $coolingOffThreshold triggers a $coolingOffDurationMinutes-minute cooling-off lock.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = GuardAmberText
@@ -453,7 +467,7 @@ fun StatusScreen(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "🛡️ ডিভাইস ফিল্টার সক্রিয় ও নিরাপদ: গত ১০ মিনিটে কোনো আপত্তিকর চেষ্টা শনাক্ত হয়নি। যেকোনো অ্যাপে টাইপিং রিয়েল-টাইমে ফিল্টার হচ্ছে।",
+                            text = "Device input filter active & clear: no blocked inputs in the last 10 minutes.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = GuardGreenText
@@ -464,97 +478,163 @@ fun StatusScreen(
             }
         }
 
-        // Subsystems Status Section
-        Text(
-            text = "Protection Subsystems",
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                color = TextSecondary
-            )
-        )
+        // Daily App Usage Limits Card
+        DailyAppLimitsStatusCard(context = context)
 
-        SubsystemStatusItem(
-            icon = Icons.Default.AdminPanelSettings,
-            title = "Device Policy Controller (DPC)",
-            subtitle = if (status.isDeviceOwner) "Fully Managed Device Owner" else "Inactive (Requires ADB)",
-            isActive = status.isDeviceOwner
-        )
+        // Collapsible Protection Rules Section
+        var rulesExpanded by remember { mutableStateOf(false) }
+        val activeRulesCount = remember(status) {
+            listOf(
+                status.isDeviceOwner,
+                status.isAdbDebuggingBlocked,
+                status.baselinePackageCount > 0,
+                status.isPolicyPermanentlyLocked,
+                status.isPolicyPermanentlyLocked,
+                status.isPrivateDnsLocked || status.privateDnsHost != null,
+                status.isVpnRestricted,
+                status.isUninstallBlocked,
+                status.isUnknownSourcesBlocked,
+                status.isSafeBootDisallowed,
+                isAccessibilityServiceEnabled(context)
+            ).count { it }
+        }
 
-        SubsystemStatusItem(
-            icon = Icons.Default.Terminal,
-            title = "ADB & USB Debugging Access",
-            subtitle = if (status.isAdbDebuggingBlocked) "Permanently Disabled (DISALLOW_DEBUGGING_FEATURES)" else "Active (Will be blocked upon enforcement)",
-            isActive = status.isAdbDebuggingBlocked
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.Fingerprint,
-            title = "Cryptographic App Baseline",
-            subtitle = if (status.baselinePackageCount > 0) "${status.baselinePackageCount} pre-existing packages baseline-verified (SHA-256)" else "Baseline ready to record upon enforcement",
-            isActive = status.baselinePackageCount > 0
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.Shop,
-            title = "Samsung Galaxy Store & Updates",
-            subtitle = "UI Browsing Isolated • Samsung Background Service Updates Active",
-            isActive = status.isPolicyPermanentlyLocked
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.SystemUpdate,
-            title = "Samsung OTA & Security Updates",
-            subtitle = "Automatic OTA Updates Enforced (System services preserved)",
-            isActive = status.isPolicyPermanentlyLocked
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.Dns,
-            title = "Global Private DNS (DoT)",
-            subtitle = if (status.privateDnsHost != null) "Locked to ${status.privateDnsHost}" else "high.kahfguard.com",
-            isActive = status.isPrivateDnsLocked || status.privateDnsHost != null
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.VpnKeyOff,
-            title = "VPN & Proxy Restrictions",
-            subtitle = if (status.isVpnRestricted) "VPN bypass blocked (DISALLOW_CONFIG_VPN)" else "Configurable",
-            isActive = status.isVpnRestricted
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.Lock,
-            title = "App Tamper Protection",
-            subtitle = if (status.isUninstallBlocked) "Focus Guard uninstall locked & protected" else "Unlocked",
-            isActive = status.isUninstallBlocked
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.InstallMobile,
-            title = "Sideloading Block",
-            subtitle = if (status.isUnknownSourcesBlocked) "Unknown APK install disallowed" else "Allowed",
-            isActive = status.isUnknownSourcesBlocked
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.Default.RestartAlt,
-            title = "Safe Boot Restriction",
-            subtitle = if (status.isSafeBootDisallowed) "Safe Mode bypass blocked" else "Allowed",
-            isActive = status.isSafeBootDisallowed
-        )
-
-        SubsystemStatusItem(
-            icon = Icons.AutoMirrored.Filled.Chat,
-            title = "Device Input & Safety Guard",
-            subtitle = if (isAccessibilityServiceEnabled(context))
-                "Active • $recentAttempts/10 attempts in 10m • $totalViolations total blocked"
-            else "Inactive (Enable in Accessibility Settings)",
-            isActive = isAccessibilityServiceEnabled(context),
-            actionText = if (!isAccessibilityServiceEnabled(context)) "Enable in Settings" else null,
-            onAction = {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { rulesExpanded = !rulesExpanded },
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            border = BorderStroke(1.dp, DarkBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = GuardGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Protection Rules",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        )
+                        Text(
+                            text = "$activeRulesCount / 11 Active • Tap to ${if (rulesExpanded) "hide" else "expand"}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                color = TextSecondary
+                            )
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (rulesExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (rulesExpanded) "Collapse" else "Expand",
+                    tint = TextSecondary
+                )
             }
-        )
+        }
+
+        AnimatedVisibility(visible = rulesExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SubsystemStatusItem(
+                    icon = Icons.Default.AdminPanelSettings,
+                    title = "Device Policy Controller (DPC)",
+                    subtitle = if (status.isDeviceOwner) "Fully Managed Device Owner" else "Inactive (Requires ADB)",
+                    isActive = status.isDeviceOwner
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.Terminal,
+                    title = "ADB & USB Debugging Access",
+                    subtitle = if (status.isAdbDebuggingBlocked) "Permanently Disabled (DISALLOW_DEBUGGING_FEATURES)" else "Active (Will be blocked upon enforcement)",
+                    isActive = status.isAdbDebuggingBlocked
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.Fingerprint,
+                    title = "Cryptographic App Baseline",
+                    subtitle = if (status.baselinePackageCount > 0) "${status.baselinePackageCount} pre-existing packages baseline-verified (SHA-256)" else "Baseline ready to record upon enforcement",
+                    isActive = status.baselinePackageCount > 0
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.Shop,
+                    title = "Samsung Galaxy Store & Updates",
+                    subtitle = "UI Browsing Isolated • Samsung Background Service Updates Active",
+                    isActive = status.isPolicyPermanentlyLocked
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.SystemUpdate,
+                    title = "Samsung OTA & Security Updates",
+                    subtitle = "Automatic OTA Updates Enforced (System services preserved)",
+                    isActive = status.isPolicyPermanentlyLocked
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.Dns,
+                    title = "Global Private DNS (DoT)",
+                    subtitle = if (status.privateDnsHost != null) "Locked to ${status.privateDnsHost}" else PolicyConfigRepository.cachedConfig.privateDnsHost,
+                    isActive = status.isPrivateDnsLocked || status.privateDnsHost != null
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.VpnKeyOff,
+                    title = "VPN & Proxy Restrictions",
+                    subtitle = if (status.isVpnRestricted) "VPN bypass blocked (DISALLOW_CONFIG_VPN)" else "Configurable",
+                    isActive = status.isVpnRestricted
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.Lock,
+                    title = "App Tamper Protection",
+                    subtitle = if (status.isUninstallBlocked) "Focus Guard uninstall locked & protected" else "Unlocked",
+                    isActive = status.isUninstallBlocked
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.InstallMobile,
+                    title = "Sideloading Block",
+                    subtitle = if (status.isUnknownSourcesBlocked) "Unknown APK install disallowed" else "Allowed",
+                    isActive = status.isUnknownSourcesBlocked
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.Default.RestartAlt,
+                    title = "Safe Boot Restriction",
+                    subtitle = if (status.isSafeBootDisallowed) "Safe Mode bypass blocked" else "Allowed",
+                    isActive = status.isSafeBootDisallowed
+                )
+
+                SubsystemStatusItem(
+                    icon = Icons.AutoMirrored.Filled.Chat,
+                    title = "Device Input & Safety Guard",
+                    subtitle = if (isAccessibilityServiceEnabled(context))
+                        "Active • $recentAttempts/$coolingOffThreshold attempts in 10m • $totalViolations total blocked"
+                    else "Inactive (Enable in Accessibility Settings)",
+                    isActive = isAccessibilityServiceEnabled(context),
+                    actionText = if (!isAccessibilityServiceEnabled(context)) "Enable in Settings" else null,
+                    onAction = {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                )
+            }
+        }
     }
 
     if (showIrreversibleConfirmationDialog) {
@@ -617,6 +697,149 @@ fun StatusScreen(
 }
 
 @Composable
+private fun DailyAppLimitsStatusCard(context: Context) {
+    val usageManager = remember(context) { AppUsageLimitManager(context) }
+    val liveConfig by PolicyConfigRepository.configFlow.collectAsState()
+
+    val appEntries = remember(liveConfig.dailyLimitsMinutes) {
+        liveConfig.dailyLimitsMinutes.keys
+            .filter { it != "com.whatsapp.w4b" }
+            .map { pkg ->
+                val label = try {
+                    val info = context.packageManager.getApplicationInfo(pkg, 0)
+                    context.packageManager.getApplicationLabel(info).toString()
+                } catch (_: Exception) {
+                    AppUsageLimitManager.getDisplayName(pkg)
+                }
+                pkg to label
+            }
+    }
+
+    var usageByPackage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+
+    LaunchedEffect(appEntries) {
+        while (isActive) {
+            val freshUsage = withContext(Dispatchers.IO) {
+                appEntries.associate { (pkg, _) ->
+                    val usage = try {
+                        usageManager.getTodayUsageMillis(pkg)
+                    } catch (_: Exception) {
+                        0L
+                    }
+                    pkg to usage
+                }
+            }
+            usageByPackage = freshUsage
+            delay(15_000L)
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        border = BorderStroke(1.dp, DarkBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Daily App Limits",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                )
+                Text(
+                    text = "Resets at 12:00 AM",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp,
+                        color = TextSecondary
+                    )
+                )
+            }
+
+            appEntries.forEach { (pkg, name) ->
+                val limitMins = AppUsageLimitManager.getLimitMinutes(pkg)
+                val limitMillis = AppUsageLimitManager.getLimitMillis(pkg).coerceAtLeast(1L)
+                val usedMillis = usageByPackage[pkg] ?: 0L
+                val remainingMillis = (limitMillis - usedMillis).coerceAtLeast(0L)
+                val remainingMins = (remainingMillis / 60000L).toInt()
+                val usedFraction = (usedMillis.toFloat() / limitMillis.toFloat()).coerceIn(0f, 1f)
+                val isExceeded = remainingMillis <= 0L
+
+                val limitFormatted = if (limitMins >= 60) {
+                    val h = limitMins / 60
+                    val m = limitMins % 60
+                    if (m > 0) "${h}h ${m}m" else "${h}h"
+                } else {
+                    "${limitMins}m"
+                }
+
+                val remainingFormatted = when {
+                    isExceeded -> "Limit reached"
+                    remainingMins >= 60 -> {
+                        val h = remainingMins / 60
+                        val m = remainingMins % 60
+                        if (m > 0) "${h}h ${m}m left" else "${h}h left"
+                    }
+                    else -> "${remainingMins}m left"
+                }
+
+                val barColor = when {
+                    isExceeded -> GuardRed
+                    remainingMins <= 15 -> Color(0xFFF59E0B)
+                    else -> GuardGreen
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                        )
+                        Text(
+                            text = "$remainingFormatted  /  $limitFormatted",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isExceeded) GuardRedText else TextSecondary
+                            )
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { 1f - usedFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = barColor,
+                        trackColor = DarkBackground
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatItem(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -647,7 +870,7 @@ private fun SubsystemStatusItem(
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         shape = RoundedCornerShape(12.dp),
         border = CardDefaults.outlinedCardBorder().copy(
-            brush = androidx.compose.ui.graphics.SolidColor(DarkBorder)
+            brush = SolidColor(DarkBorder)
         )
     ) {
         Row(

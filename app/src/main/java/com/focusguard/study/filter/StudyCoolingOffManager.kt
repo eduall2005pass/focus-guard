@@ -1,11 +1,19 @@
 package com.focusguard.study.filter
 
 import android.content.Context
+import android.os.UserManager
 import android.util.Log
+import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.policy.PolicyConfigRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 sealed class CoolingOffEvent {
     data class Warning(val currentAttempts: Int, val remainingUntilLock: Int) : CoolingOffEvent()
@@ -17,31 +25,52 @@ sealed class CoolingOffEvent {
  *
  * Rule:
  * - Window: 10 minutes (600,000 ms)
- * - Threshold: 10 explicit attempts
- * - Consequence: 1-hour Emergency Restricted Mode (instead of complete lockout)
- * - Permitted apps during 1 hour: Phone, SMS, Maps, Notes, and File Manager ONLY
+ * - Threshold: configurable via PolicyConfigRepository (default 10 violations)
+ * - Consequence: Emergency Restricted Mode (default 1 hour)
+ * - Permitted apps during restriction: Phone, SMS, Maps, Notes, Files, Music, Islamic apps
  * - All other distraction and AI apps suspended via Device Policy Manager
- * - Non-dismissible in-app countdown with spiritual & calming reminders
- * - Persisted across app restarts and phone reboots
+ * - Persisted in device-protected storage across app restarts and reboots
  */
 class StudyCoolingOffManager(
     private val context: Context? = null,
     private val customStorageDir: File? = null
 ) {
 
-    private val storageFile = File(
-        customStorageDir ?: context?.filesDir ?: File("."),
-        "study_cooling_off.json"
-    )
+    private val storageFile: File by lazy {
+        File(resolveStorageDir(), FILE_NAME)
+    }
+
+    private val storageKey: String by lazy {
+        try {
+            storageFile.canonicalPath
+        } catch (_: Exception) {
+            storageFile.absolutePath
+        }
+    }
 
     companion object {
         private const val TAG = "FocusGuard_CoolingOff"
+        private const val FILE_NAME = "study_cooling_off.json"
 
         const val WINDOW_MILLIS = 10 * 60 * 1000L       // 10 minutes sliding window
         const val THRESHOLD_ATTEMPTS = 10                // 10 violations threshold
         const val EMERGENCY_RESTRICTION_MINUTES = 60    // 1 hour
         const val BASE_LOCKOUT_MINUTES = 60              // 1 hour
         const val ESCALATED_LOCKOUT_MINUTES = 60         // 1 hour
+
+        private val STORAGE_LOCK = Any()
+        private val pathVersions = ConcurrentHashMap<String, AtomicLong>()
+
+        @Volatile
+        private var sharedInstance: StudyCoolingOffManager? = null
+
+        fun getInstance(context: Context): StudyCoolingOffManager {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: StudyCoolingOffManager(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
+        }
     }
 
     private val violationTimestamps = mutableListOf<Long>()
@@ -50,73 +79,132 @@ class StudyCoolingOffManager(
     private var triggerCountToday: Int = 0
     private var lastTriggerDay: Long = 0L
     private var totalViolationsCount: Int = 0
+    private var lastLoadedVersion: Long = -1L
+    private var lastLoadedModified: Long = -1L
 
     init {
-        loadState()
+        synchronized(STORAGE_LOCK) {
+            syncFromDiskIfNeeded()
+            pruneExpired()
+        }
     }
 
-    @Synchronized
-    fun isCoolingOffActive(): Boolean {
+    private fun resolveStorageDir(): File {
+        if (customStorageDir != null) return customStorageDir
+        val appCtx = context?.applicationContext ?: context ?: return File(".")
+        val deDir = try {
+            appCtx.createDeviceProtectedStorageContext().filesDir
+        } catch (_: Exception) {
+            appCtx.filesDir
+        }
+        migrateFromCeIfNeeded(appCtx, deDir)
+        return deDir
+    }
+
+    private fun migrateFromCeIfNeeded(appCtx: Context, deDir: File) {
+        try {
+            val um = appCtx.getSystemService(UserManager::class.java)
+            if (um != null && um.isUserUnlocked) {
+                val ceFile = File(appCtx.filesDir, FILE_NAME)
+                val deFile = File(deDir, FILE_NAME)
+                if (!deFile.exists() && ceFile.exists() && ceFile.canonicalPath != deFile.canonicalPath) {
+                    deDir.mkdirs()
+                    val tempFile = File(deDir, "study_cooling_off.json.migrate.tmp")
+                    ceFile.copyTo(tempFile, overwrite = true)
+                    if (!tempFile.renameTo(deFile)) {
+                        ceFile.copyTo(deFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    Log.i(TAG, "Migrated cooling-off state from CE storage to DE storage.")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "CE-to-DE cooling-off migration notice: ${e.message}")
+        }
+    }
+
+    private fun getCustomAllowedPackages(ctx: Context): Set<String> {
+        return try {
+            val repo = AllowlistRepository(ctx.applicationContext)
+            runBlocking {
+                withTimeoutOrNull(2000L) {
+                    repo.customAllowedPackagesFlow.first()
+                }
+            } ?: emptySet()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not load custom allowlist packages: ${e.message}")
+            emptySet()
+        }
+    }
+
+    fun isCoolingOffActive(): Boolean = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
         pruneExpired()
-        return System.currentTimeMillis() < lockoutUntil
+        System.currentTimeMillis() < lockoutUntil
     }
 
-    @Synchronized
-    fun getRemainingMillis(): Long {
+    fun getRemainingMillis(): Long = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
+        pruneExpired()
         val now = System.currentTimeMillis()
-        return if (now < lockoutUntil) lockoutUntil - now else 0L
+        if (now < lockoutUntil) lockoutUntil - now else 0L
     }
 
-    @Synchronized
-    fun getLockoutReason(): String {
-        return lockoutReason
-    }
-
-    @Synchronized
-    fun getRecentAttemptsCount(): Int {
+    fun getLockoutReason(): String = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
         pruneExpired()
-        return violationTimestamps.size
+        lockoutReason
     }
 
-    @Synchronized
-    fun getTotalViolationsCount(): Int {
-        return totalViolationsCount
-    }
-
-    @Synchronized
-    fun getRemainingUntilLock(): Int {
+    fun getRecentAttemptsCount(): Int = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
         pruneExpired()
-        return (THRESHOLD_ATTEMPTS - violationTimestamps.size).coerceAtLeast(0)
+        violationTimestamps.size
+    }
+
+    fun getTotalViolationsCount(): Int = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
+        totalViolationsCount
+    }
+
+    fun getRemainingUntilLock(): Int = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
+        pruneExpired()
+        (THRESHOLD_ATTEMPTS - violationTimestamps.size).coerceAtLeast(0)
     }
 
     /**
      * Records an explicit detection attempt.
-     * Evaluates the 10-minute sliding window and triggers 1-hour Emergency Restricted Mode if >= 10 attempts occur.
+     * Evaluates the 10-minute sliding window and triggers Emergency Restricted Mode if threshold is reached.
      */
-    @Synchronized
-    fun recordViolation(detectedWord: String): CoolingOffEvent {
+    fun recordViolation(detectedWord: String): CoolingOffEvent = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
         val now = System.currentTimeMillis()
         pruneExpired()
 
         // If already in emergency restricted mode, keep active
         if (now < lockoutUntil) {
             val remainingMin = ((lockoutUntil - now) / 60000L).toInt() + 1
-            return CoolingOffEvent.Triggered(lockoutUntil, remainingMin)
+            return@synchronized CoolingOffEvent.Triggered(lockoutUntil, remainingMin)
         }
 
         violationTimestamps.add(now)
         totalViolationsCount++
 
-        if (violationTimestamps.size >= THRESHOLD_ATTEMPTS) {
-            val durationMinutes = EMERGENCY_RESTRICTION_MINUTES // 1 hour
+        val activeThreshold = context?.let {
+            PolicyConfigRepository.getInstance(it).getConfig().coolingOffThreshold
+        } ?: THRESHOLD_ATTEMPTS
+
+        if (violationTimestamps.size >= activeThreshold) {
+            val durationMinutes = context?.let {
+                PolicyConfigRepository.getInstance(it).getConfig().coolingOffDurationMinutes
+            } ?: EMERGENCY_RESTRICTION_MINUTES
 
             lockoutUntil = now + (durationMinutes * 60 * 1000L)
-            lockoutReason = "১০ মিনিটে ১০ বার আপত্তিকর শব্দ শনাক্ত হওয়ায় পরবর্তী ১ ঘণ্টার জন্য শুধুমাত্র ফোন, এসএমএস, ম্যাপস, নোটস, ফাইল ম্যানেজার, মিউজিক ও ইসলামিক অ্যাপস ব্যবহারের অনুমতি দেওয়া হয়েছে।"
+            lockoutReason = "1-hour cooling-off mode is active. Only Phone, SMS, Maps, Notes, Files, Music, and Islamic apps are available."
             violationTimestamps.clear()
             saveState()
 
-            // Enforce Emergency Restricted Mode via Device Owner (Phone, SMS, Maps, Notes, Files, Music, Quran, Hadith)
-            // No complete phone lockout; selective restriction active for 1 hour.
             context?.let { ctx ->
                 try {
                     val dpc = DevicePolicyController(ctx)
@@ -127,49 +215,54 @@ class StudyCoolingOffManager(
             }
 
             Log.w(TAG, "Emergency Restricted Mode triggered: active for $durationMinutes minutes until $lockoutUntil")
-            return CoolingOffEvent.Triggered(lockoutUntil, durationMinutes)
+            CoolingOffEvent.Triggered(lockoutUntil, durationMinutes)
         } else {
             saveState()
-            val remaining = THRESHOLD_ATTEMPTS - violationTimestamps.size
-            return CoolingOffEvent.Warning(violationTimestamps.size, remaining)
+            val remaining = (activeThreshold - violationTimestamps.size).coerceAtLeast(0)
+            CoolingOffEvent.Warning(violationTimestamps.size, remaining)
         }
     }
 
     /**
      * Allows Admin to clear the lockout using secure device credentials in an emergency.
      */
-    @Synchronized
     fun adminClearLockout() {
-        val wasActive = System.currentTimeMillis() < lockoutUntil
-        lockoutUntil = 0L
-        lockoutReason = ""
-        violationTimestamps.clear()
-        saveState()
+        synchronized(STORAGE_LOCK) {
+            syncFromDiskIfNeeded()
+            val wasActive = System.currentTimeMillis() < lockoutUntil
+            lockoutUntil = 0L
+            lockoutReason = ""
+            violationTimestamps.clear()
+            saveState()
 
-        if (wasActive) {
-            context?.let { ctx ->
-                try {
-                    val dpc = DevicePolicyController(ctx)
-                    dpc.enforceEmergencyRestrictedPolicy(false)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error reverting emergency policy: ${e.message}")
+            if (wasActive) {
+                context?.let { ctx ->
+                    try {
+                        val customAllowedPackages = getCustomAllowedPackages(ctx)
+                        val dpc = DevicePolicyController(ctx)
+                        dpc.enforceEmergencyRestrictedPolicy(false, customAllowedPackages)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error reverting emergency policy: ${e.message}")
+                    }
                 }
             }
+            Log.i(TAG, "Admin cleared emergency cooling-off lockout.")
         }
-        Log.i(TAG, "Admin cleared emergency cooling-off lockout.")
     }
 
-    @Synchronized
     fun forceTriggerLockout(durationMinutes: Int = EMERGENCY_RESTRICTION_MINUTES) {
-        val now = System.currentTimeMillis()
-        lockoutUntil = now + (durationMinutes * 60 * 1000L)
-        lockoutReason = "১০ মিনিটে ১০ বার আপত্তিকর শব্দ শনাক্ত হওয়ায় পরবর্তী $durationMinutes মিনিটের জন্য শুধুমাত্র ফোন, এসএমএস, ম্যাপস, নোটস এবং ফাইল ম্যানেজার ব্যবহারের অনুমতি দেওয়া হয়েছে।"
-        violationTimestamps.clear()
-        saveState()
-        context?.let { ctx ->
-            try {
-                DevicePolicyController(ctx).enforceEmergencyRestrictedPolicy(true)
-            } catch (_: Exception) {}
+        synchronized(STORAGE_LOCK) {
+            syncFromDiskIfNeeded()
+            val now = System.currentTimeMillis()
+            lockoutUntil = now + (durationMinutes * 60 * 1000L)
+            lockoutReason = "Cooling-off mode is active for $durationMinutes minutes. Only essential apps are available."
+            violationTimestamps.clear()
+            saveState()
+            context?.let { ctx ->
+                try {
+                    DevicePolicyController(ctx).enforceEmergencyRestrictedPolicy(true)
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -182,8 +275,9 @@ class StudyCoolingOffManager(
             saveState()
             context?.let { ctx ->
                 try {
+                    val customAllowedPackages = getCustomAllowedPackages(ctx)
                     val dpc = DevicePolicyController(ctx)
-                    dpc.enforceEmergencyRestrictedPolicy(false)
+                    dpc.enforceEmergencyRestrictedPolicy(false, customAllowedPackages)
                 } catch (e: Exception) {
                     Log.w(TAG, "Error reverting emergency policy after expiry: ${e.message}")
                 }
@@ -191,8 +285,28 @@ class StudyCoolingOffManager(
         }
     }
 
-    private fun loadState() {
-        if (!storageFile.exists()) return
+    private fun syncFromDiskIfNeeded() {
+        val versionCounter = pathVersions.computeIfAbsent(storageKey) { AtomicLong(0L) }
+        val currentVersion = versionCounter.get()
+        val fileExists = storageFile.exists()
+        val fileModified = if (fileExists) storageFile.lastModified() else 0L
+
+        if (lastLoadedVersion == currentVersion && lastLoadedModified == fileModified) {
+            return
+        }
+
+        if (!fileExists) {
+            violationTimestamps.clear()
+            lockoutUntil = 0L
+            lockoutReason = ""
+            triggerCountToday = 0
+            lastTriggerDay = 0L
+            totalViolationsCount = 0
+            lastLoadedVersion = currentVersion
+            lastLoadedModified = 0L
+            return
+        }
+
         try {
             val content = storageFile.readText()
             val json = JSONObject(content)
@@ -209,7 +323,8 @@ class StudyCoolingOffManager(
                     violationTimestamps.add(array.getLong(i))
                 }
             }
-            pruneExpired()
+            lastLoadedVersion = currentVersion
+            lastLoadedModified = fileModified
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load cooling-off state: ${e.message}", e)
         }
@@ -217,6 +332,7 @@ class StudyCoolingOffManager(
 
     private fun saveState() {
         try {
+            storageFile.parentFile?.mkdirs()
             val json = JSONObject()
             json.put("lockoutUntil", lockoutUntil)
             json.put("lockoutReason", lockoutReason)
@@ -236,6 +352,10 @@ class StudyCoolingOffManager(
                 storageFile.writeText(json.toString(2))
                 tempFile.delete()
             }
+
+            val newVersion = pathVersions.computeIfAbsent(storageKey) { AtomicLong(0L) }.incrementAndGet()
+            lastLoadedVersion = newVersion
+            lastLoadedModified = storageFile.lastModified()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save cooling-off state: ${e.message}", e)
         }

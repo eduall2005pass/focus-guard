@@ -75,7 +75,7 @@ fun StudyResourcesCard(
                         color = DarkForestText
                     )
                     Text(
-                        text = "${websitesList.size}টি অনুমোদিত অধ্যয়ন পোর্টাল · DU Services, BoiMate, GTC",
+                        text = "${websitesList.size} approved study portals · DU Services, BoiMate, GTC",
                         fontFamily = IslamicSansFont,
                         fontSize = 11.sp,
                         color = MutedSlateText
@@ -153,7 +153,7 @@ fun StudyResourcesCard(
                 ) {
                     Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("সকল সাইট দেখুন", color = WarmIvorySurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("View All Sites", color = Color(0xFFF3F7F5), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 OutlinedButton(
@@ -166,7 +166,7 @@ fun StudyResourcesCard(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = DeepEmerald)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("+ সাইট যোগ", fontSize = 12.sp)
+                    Text("Add Site", fontSize = 12.sp)
                 }
             }
         }
@@ -180,9 +180,9 @@ fun StudyResourcesCard(
                 if (result.isSuccess) {
                     websitesList = actualRegistry.loadWebsites()
                     showAddDialog = false
-                    Toast.makeText(context, "$title সাইটটি সফলভাবে যুক্ত হয়েছে", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "$title added successfully", Toast.LENGTH_SHORT).show()
                 } else {
-                    val errMsg = result.exceptionOrNull()?.message ?: "সাইটটি যুক্ত করা সম্ভব হয়নি"
+                    val errMsg = result.exceptionOrNull()?.message ?: "Could not add site"
                     Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -212,7 +212,7 @@ private fun AddStudySiteDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "অনুমোদিত নতুন স্টাডি ওয়েবসাইট যুক্ত করুন। সোশ্যাল মিডিয়া বা ক্ষতিকর সাইট স্বয়ংক্রিয়ভাবে ব্লক থাকবে।",
+                    text = "Add an approved study website. Social media and restricted sites remain automatically blocked.",
                     fontFamily = IslamicSansFont,
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSlateText
@@ -256,12 +256,12 @@ private fun AddStudySiteDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                 shape = RoundedCornerShape(8.dp)
             ) {
-                Text("যুক্ত করুন", color = WarmIvorySurface)
+                Text("Add", color = Color(0xFFF3F7F5))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("বাতিল", color = MutedSlateText)
+                Text("Cancel", color = MutedSlateText)
             }
         },
         containerColor = WarmIvorySurface,

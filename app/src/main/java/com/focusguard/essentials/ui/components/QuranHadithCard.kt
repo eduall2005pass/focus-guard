@@ -37,51 +37,69 @@ import com.focusguard.essentials.ui.theme.*
 fun QuranHadithCard(
     record: QuranHadithRecord,
     onUpdateRecord: (QuranHadithRecord) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
 
-    // If there is already saved data for this date, default to Saved view; otherwise start in Edit view
     var isEditing by remember(record.date) {
         mutableStateOf(!record.hasData)
     }
 
-    // Local state for the 6 fields, synced when date or editing state changes
-    var qStudyPages by remember(record.date, isEditing) {
-        mutableStateOf(if (record.quranStudyPages > 0) record.quranStudyPages.toString() else "")
-    }
-    var qStudyAyahs by remember(record.date, isEditing) {
+    var qTilawatAyahs by remember(record.date) {
         mutableStateOf(if (record.quranStudyAyahs > 0) record.quranStudyAyahs.toString() else "")
     }
-    var qMemoPages by remember(record.date, isEditing) {
-        mutableStateOf(if (record.quranMemoPages > 0) record.quranMemoPages.toString() else "")
-    }
-    var qMemoAyahs by remember(record.date, isEditing) {
+    var qMemoAyahs by remember(record.date) {
         mutableStateOf(if (record.quranMemoAyahs > 0) record.quranMemoAyahs.toString() else "")
     }
-    var hStudyQty by remember(record.date, isEditing) {
+    var hReadCount by remember(record.date) {
         mutableStateOf(if (record.hadithStudyCount > 0) record.hadithStudyCount.toString() else "")
     }
-    var hMemoQty by remember(record.date, isEditing) {
+    var hMemoCount by remember(record.date) {
         mutableStateOf(if (record.hadithMemoCount > 0) record.hadithMemoCount.toString() else "")
+    }
+    var tPages by remember(record.date) {
+        mutableStateOf(if (record.quranStudyPages > 0) record.quranStudyPages.toString() else "")
+    }
+    var tAyahs by remember(record.date) {
+        mutableStateOf(if (record.quranMemoPages > 0) record.quranMemoPages.toString() else "")
+    }
+
+    fun syncFieldsFromRecord(source: QuranHadithRecord) {
+        qTilawatAyahs = if (source.quranStudyAyahs > 0) source.quranStudyAyahs.toString() else ""
+        qMemoAyahs = if (source.quranMemoAyahs > 0) source.quranMemoAyahs.toString() else ""
+        hReadCount = if (source.hadithStudyCount > 0) source.hadithStudyCount.toString() else ""
+        hMemoCount = if (source.hadithMemoCount > 0) source.hadithMemoCount.toString() else ""
+        tPages = if (source.quranStudyPages > 0) source.quranStudyPages.toString() else ""
+        tAyahs = if (source.quranMemoPages > 0) source.quranMemoPages.toString() else ""
+    }
+
+    LaunchedEffect(record, isLoading) {
+        if (!isLoading) {
+            syncFieldsFromRecord(record)
+            isEditing = !record.hasData
+        }
     }
 
     fun saveAll() {
+        if (isLoading) return
         val updated = record.copy(
-            quranStudyPages = qStudyPages.toIntOrNull() ?: 0,
-            quranStudyAyahs = qStudyAyahs.toIntOrNull() ?: 0,
-            quranMemoPages = qMemoPages.toIntOrNull() ?: 0,
+            quranStudyPages = tPages.toIntOrNull() ?: 0,
+            quranStudyAyahs = qTilawatAyahs.toIntOrNull() ?: 0,
+            quranMemoPages = tAyahs.toIntOrNull() ?: 0,
             quranMemoAyahs = qMemoAyahs.toIntOrNull() ?: 0,
-            hadithStudyCount = hStudyQty.toIntOrNull() ?: 0,
-            hadithMemoCount = hMemoQty.toIntOrNull() ?: 0,
+            hadithStudyCount = hReadCount.toIntOrNull() ?: 0,
+            hadithMemoCount = hMemoCount.toIntOrNull() ?: 0,
             updatedAt = System.currentTimeMillis()
         )
         onUpdateRecord(updated)
         focusManager.clearFocus()
-        Toast.makeText(context, "✓ Quran & Hadith saved!", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show()
         isEditing = false
     }
+
+    val tafsirAccent = Color(0xFF38BDF8)
 
     Box(
         modifier = modifier
@@ -94,14 +112,14 @@ fun QuranHadithCard(
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Quran Icon | Title "Quran & Hadith" | [ Save ] or [ Edit ] on Right
+            // Header Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_quran_rehal),
-                    contentDescription = "Quran & Hadith",
+                    contentDescription = "Quran, Hadith & Tafsir",
                     tint = DeepEmerald,
                     modifier = Modifier.size(26.dp)
                 )
@@ -110,24 +128,28 @@ fun QuranHadithCard(
 
                 Column {
                     Text(
-                        text = "Quran & Hadith",
+                        text = "Quran, Hadith & Tafsir",
                         fontFamily = IslamicSerifFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         color = DarkForestText
                     )
                     Text(
-                        text = if (isEditing) "Enter daily progress" else if (record.hasData) "Saved for today" else "No progress logged",
+                        text = when {
+                            isLoading -> "Loading..."
+                            isEditing -> "Enter daily count"
+                            record.hasData -> "Saved for today"
+                            else -> "No progress logged"
+                        },
                         fontFamily = IslamicSansFont,
                         fontSize = 11.sp,
-                        color = if (!isEditing && record.hasData) DeepEmerald else MutedSlateText
+                        color = if (!isLoading && !isEditing && record.hasData) EmeraldMedium else MutedSlateText
                     )
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Right action button: [ Save ] in edit mode, [ Edit ] in saved mode
-                if (isEditing) {
+                if (isEditing && !isLoading) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -155,13 +177,16 @@ fun QuranHadithCard(
                             )
                         }
                     }
-                } else {
+                } else if (!isLoading) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .background(SageGreenLight)
                             .border(1.dp, SageGreenBorder, RoundedCornerShape(12.dp))
-                            .clickable { isEditing = true }
+                            .clickable {
+                                syncFieldsFromRecord(record)
+                                isEditing = true
+                            }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -172,7 +197,7 @@ fun QuranHadithCard(
                             Icon(
                                 imageVector = Icons.Default.Edit,
                                 contentDescription = "Edit",
-                                tint = DeepEmerald,
+                                tint = EmeraldMedium,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
@@ -180,7 +205,7 @@ fun QuranHadithCard(
                                 fontFamily = IslamicSansFont,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.sp,
-                                color = DeepEmerald
+                                color = EmeraldMedium
                             )
                         }
                     }
@@ -188,176 +213,102 @@ fun QuranHadithCard(
             }
 
             if (isEditing) {
-                // EDIT MODE: 2-Column Grid of editable inputs
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Column 1: Quran Study & Hadith Study
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Quran Study
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Quran Study",
-                                fontFamily = IslamicSansFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                color = DarkCharcoalText
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                NumericPillField(
-                                    value = qStudyPages,
-                                    onValueChange = { qStudyPages = it },
-                                    placeholder = "Pages",
-                                    onDone = { saveAll() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                NumericPillField(
-                                    value = qStudyAyahs,
-                                    onValueChange = { qStudyAyahs = it },
-                                    placeholder = "Ayahs",
-                                    onDone = { saveAll() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StudySectionInputGroup(
+                        title = "QURAN (AYAHS)",
+                        accent = SageGreen,
+                        leftLabel = "Tilawat",
+                        leftValue = qTilawatAyahs,
+                        leftPlaceholder = "Ayahs",
+                        onLeftChange = { qTilawatAyahs = it },
+                        rightLabel = "Memorize",
+                        rightValue = qMemoAyahs,
+                        rightPlaceholder = "Ayahs",
+                        onRightChange = { qMemoAyahs = it },
+                        onDone = { saveAll() }
+                    )
 
-                        // Hadith Study
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Hadith Study",
-                                fontFamily = IslamicSansFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                color = DarkCharcoalText
-                            )
-                            NumericPillField(
-                                value = hStudyQty,
-                                onValueChange = { hStudyQty = it },
-                                placeholder = "Qty (Ahadith)",
-                                onDone = { saveAll() },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
+                    StudySectionInputGroup(
+                        title = "HADITH (COUNT)",
+                        accent = MutedGold,
+                        leftLabel = "Read",
+                        leftValue = hReadCount,
+                        leftPlaceholder = "Hadiths",
+                        onLeftChange = { hReadCount = it },
+                        rightLabel = "Memorize",
+                        rightValue = hMemoCount,
+                        rightPlaceholder = "Hadiths",
+                        onRightChange = { hMemoCount = it },
+                        onDone = { saveAll() }
+                    )
 
-                    // Column 2: Quran Memorization & Hadith Memorization
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Quran Memorization
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Quran Memorization",
-                                fontFamily = IslamicSansFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                color = DarkCharcoalText
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                NumericPillField(
-                                    value = qMemoPages,
-                                    onValueChange = { qMemoPages = it },
-                                    placeholder = "Pages",
-                                    onDone = { saveAll() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                NumericPillField(
-                                    value = qMemoAyahs,
-                                    onValueChange = { qMemoAyahs = it },
-                                    placeholder = "Ayahs",
-                                    onDone = { saveAll() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        // Hadith Memorization
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Hadith Memorization",
-                                fontFamily = IslamicSansFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                color = DarkCharcoalText
-                            )
-                            NumericPillField(
-                                value = hMemoQty,
-                                onValueChange = { hMemoQty = it },
-                                placeholder = "Qty (Ahadith)",
-                                onDone = { saveAll() },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-
-                // Explicit Bottom "Save Progress" Pill for immediate reach
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DeepEmerald)
-                        .clickable { saveAll() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Save",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Save Quran & Hadith",
-                            fontFamily = IslamicSansFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = Color.White
-                        )
-                    }
+                    StudySectionInputGroup(
+                        title = "TAFSIR",
+                        accent = tafsirAccent,
+                        leftLabel = "Pages",
+                        leftValue = tPages,
+                        leftPlaceholder = "Pages",
+                        onLeftChange = { tPages = it },
+                        rightLabel = "Ayahs",
+                        rightValue = tAyahs,
+                        rightPlaceholder = "Ayahs",
+                        onRightChange = { tAyahs = it },
+                        onDone = { saveAll() }
+                    )
                 }
             } else {
-                // SAVED MODE: Clean, elegant summary tiles displaying saved numbers
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Column 1
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SavedSummaryTile(
-                            label = "Quran Study",
-                            valueText = formatPagesAyahs(record.quranStudyPages, record.quranStudyAyahs)
+                        SavedMetricTile(
+                            label = "Quran Tilawat",
+                            value = "${record.quranStudyAyahs} Ayahs",
+                            accent = SageGreen,
+                            modifier = Modifier.weight(1f)
                         )
-                        SavedSummaryTile(
-                            label = "Hadith Study",
-                            valueText = formatCount(record.hadithStudyCount, "Hadith", "Ahadith")
+                        SavedMetricTile(
+                            label = "Quran Memorize",
+                            value = "${record.quranMemoAyahs} Ayahs",
+                            accent = SageGreen,
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
-                    // Column 2
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SavedSummaryTile(
-                            label = "Quran Memorization",
-                            valueText = formatPagesAyahs(record.quranMemoPages, record.quranMemoAyahs)
+                        SavedMetricTile(
+                            label = "Hadith Read",
+                            value = "${record.hadithStudyCount} Hadiths",
+                            accent = MutedGold,
+                            modifier = Modifier.weight(1f)
                         )
-                        SavedSummaryTile(
-                            label = "Hadith Memorization",
-                            valueText = formatCount(record.hadithMemoCount, "Hadith", "Ahadith")
+                        SavedMetricTile(
+                            label = "Hadith Memorize",
+                            value = "${record.hadithMemoCount} Hadiths",
+                            accent = MutedGold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SavedMetricTile(
+                            label = "Tafsir Pages",
+                            value = "${record.quranStudyPages} Pages",
+                            accent = tafsirAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SavedMetricTile(
+                            label = "Tafsir Ayahs",
+                            value = "${record.quranMemoPages} Ayahs",
+                            accent = tafsirAccent,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -367,51 +318,114 @@ fun QuranHadithCard(
 }
 
 @Composable
-private fun SavedSummaryTile(
-    label: String,
-    valueText: String,
-    modifier: Modifier = Modifier
+private fun StudySectionInputGroup(
+    title: String,
+    accent: Color,
+    leftLabel: String,
+    leftValue: String,
+    leftPlaceholder: String,
+    onLeftChange: (String) -> Unit,
+    rightLabel: String,
+    rightValue: String,
+    rightPlaceholder: String,
+    onRightChange: (String) -> Unit,
+    onDone: () -> Unit
 ) {
-    Box(
-        modifier = modifier
+    Column(
+        modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(WarmIvorySubtle)
-            .border(1.dp, WarmCardBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .border(1.dp, WarmCardBorder, RoundedCornerShape(14.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = label,
-                fontFamily = IslamicSansFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                color = MutedSlateText
-            )
-            Text(
-                text = valueText,
-                fontFamily = IslamicSansFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = if (valueText == "—") MutedSlateText else DarkForestText
-            )
+        Text(
+            text = title,
+            fontFamily = IslamicSansFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            letterSpacing = 0.6.sp,
+            color = accent
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = leftLabel,
+                    fontFamily = IslamicSansFont,
+                    fontSize = 11.sp,
+                    color = MutedSlateText
+                )
+                NumericPillField(
+                    value = leftValue,
+                    onValueChange = onLeftChange,
+                    placeholder = leftPlaceholder,
+                    onDone = onDone,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = rightLabel,
+                    fontFamily = IslamicSansFont,
+                    fontSize = 11.sp,
+                    color = MutedSlateText
+                )
+                NumericPillField(
+                    value = rightValue,
+                    onValueChange = onRightChange,
+                    placeholder = rightPlaceholder,
+                    onDone = onDone,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
 
-private fun formatPagesAyahs(pages: Int, ayahs: Int): String {
-    val parts = mutableListOf<String>()
-    if (pages > 0) parts.add("$pages ${if (pages == 1) "Page" else "Pages"}")
-    if (ayahs > 0) parts.add("$ayahs ${if (ayahs == 1) "Ayah" else "Ayahs"}")
-    return if (parts.isEmpty()) "—" else parts.joinToString(" · ")
-}
-
-private fun formatCount(count: Int, singular: String, plural: String): String {
-    return if (count <= 0) "—" else "$count ${if (count == 1) singular else plural}"
+@Composable
+private fun SavedMetricTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(WarmIvorySubtle)
+            .border(1.dp, WarmCardBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+    ) {
+        Text(
+            text = label,
+            fontFamily = IslamicSansFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.5.sp,
+            color = accent
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            fontFamily = IslamicSansFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            color = DarkForestText
+        )
+    }
 }
 
 @Composable
-fun NumericPillField(
+private fun NumericPillField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
@@ -420,40 +434,37 @@ fun NumericPillField(
 ) {
     Box(
         modifier = modifier
-            .height(36.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(InputPillBackground)
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.CenterStart
+            .background(WarmIvoryBackground)
+            .border(1.dp, InputPillBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         if (value.isEmpty()) {
             Text(
                 text = placeholder,
                 fontFamily = IslamicSansFont,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 color = InputPillPlaceholder
             )
         }
         BasicTextField(
             value = value,
-            onValueChange = { text ->
-                if (text.all { it.isDigit() }) {
-                    onValueChange(text)
-                }
+            onValueChange = { input ->
+                onValueChange(input.filter { it.isDigit() })
             },
             textStyle = TextStyle(
                 fontFamily = IslamicSansFont,
-                fontSize = 13.sp,
-                color = DarkForestText,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = DarkForestText
             ),
             singleLine = true,
+            cursorBrush = SolidColor(EmeraldMedium),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Number,
                 imeAction = ImeAction.Done
             ),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
-            cursorBrush = SolidColor(DeepEmerald),
             modifier = Modifier.fillMaxWidth()
         )
     }

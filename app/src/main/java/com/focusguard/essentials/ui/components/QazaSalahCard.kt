@@ -234,7 +234,7 @@ fun QazaSalahCard(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Save", color = WarmIvorySurface)
+                    Text("Save", color = Color(0xFFF3F7F5))
                 }
             },
             dismissButton = {

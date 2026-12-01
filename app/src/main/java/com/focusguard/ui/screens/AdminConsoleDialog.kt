@@ -1,0 +1,1625 @@
+package com.focusguard.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import com.focusguard.accessibility.WhatsAppCommunityAccessibilityService
+import com.focusguard.data.repository.AllowlistRepository
+import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.policy.DowntimeManager
+import com.focusguard.policy.DowntimeScheduler
+import com.focusguard.policy.PolicyConfig
+import com.focusguard.policy.PolicyConfigRepository
+import com.focusguard.study.filter.AddFilterResult
+import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.study.model.ApprovedWebsite
+import com.focusguard.study.repository.StudyWebsiteRegistry
+import com.focusguard.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+private enum class AdminTab(val title: String) {
+    APPS("Apps & Installs"),
+    TIMERS("App Timers"),
+    DOWNTIME("Downtime"),
+    WEBSITES("Websites"),
+    SAFETY("Safety & System")
+}
+
+private data class ScannedApp(
+    val packageName: String,
+    val label: String,
+    val isSystem: Boolean,
+    val isProtected: Boolean
+)
+
+private fun formatMinutesLabel(mins: Int): String {
+    if (mins >= 60) {
+        val h = mins / 60
+        val m = mins % 60
+        return if (m > 0) "${h}h ${m}m" else "${h}h"
+    }
+    return "${mins}m"
+}
+
+private fun formatTime24(hour: Int, minute: Int): String {
+    val amPm = if (hour >= 12) "PM" else "AM"
+    val h12 = when {
+        hour == 0 -> 12
+        hour > 12 -> hour - 12
+        else -> hour
+    }
+    return String.format(Locale.US, "%d:%02d %s", h12, minute, amPm)
+}
+
+@Composable
+fun AdminConsoleDialog(
+    dpcController: DevicePolicyController,
+    onChangePin: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val policyRepo = remember(context) { PolicyConfigRepository.getInstance(context) }
+    val websiteRegistry = remember(context) { StudyWebsiteRegistry(context) }
+
+    var draft by remember { mutableStateOf(policyRepo.getConfig()) }
+    var selectedTab by remember { mutableStateOf(AdminTab.APPS) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    var scannedApps by remember { mutableStateOf<List<ScannedApp>>(emptyList()) }
+    var isScanning by remember { mutableStateOf(true) }
+
+    var isParentalBlocked by remember { mutableStateOf(dpcController.isParentalControlAccessBlocked()) }
+    var isResetBlocked by remember { mutableStateOf(dpcController.isFactoryResetBlocked()) }
+    var isAdbBlocked by remember { mutableStateOf(dpcController.isAdbDebuggingBlocked()) }
+
+    var showTimerAppPicker by remember { mutableStateOf(false) }
+    var showDowntimeAppPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val list = withContext(Dispatchers.IO) {
+            scanInstalledApps(context, dpcController)
+        }
+        scannedApps = list
+        isScanning = false
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { w ->
+                WindowCompat.setDecorFitsSystemWindows(w, false)
+                w.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+                w.setDimAmount(0f)
+            }
+        }
+
+        val density = LocalDensity.current
+        val (safeTopDp, safeBottomDp) = remember(context, density) {
+            var hostActivity: Activity? = null
+            var cur: Context? = context
+            while (cur is ContextWrapper) {
+                if (cur is Activity) {
+                    hostActivity = cur
+                    break
+                }
+                cur = cur.baseContext
+            }
+            val rootInsets = hostActivity?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+            val sysBars = rootInsets?.getInsets(WindowInsetsCompat.Type.systemBars())
+            val topPx = sysBars?.top ?: 0
+            val bottomPx = sysBars?.bottom ?: 0
+            val topDp = with(density) { topPx.toDp() }.coerceAtLeast(16.dp) + 8.dp
+            val bottomDp = with(density) { bottomPx.toDp() }.coerceAtLeast(32.dp) + 16.dp
+            topDp to bottomDp
+        }
+
+        FocusGuardTheme {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = DarkBackground
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding()
+                        .padding(
+                            start = 16.dp,
+                            top = safeTopDp,
+                            end = 16.dp,
+                            bottom = safeBottomDp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = GuardGreenText,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Admin Console",
+                                    color = TextPrimary,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "PIN Unlocked · v3.0.4 · All Policies",
+                                    color = GuardGreenText,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardRedText),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Lock",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Tab bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdminTab.values().forEach { tab ->
+                            val active = tab == selectedTab
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (active) GuardGreenContainer else DarkSurfaceElevated)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) GuardGreen else DarkBorder,
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                    .clickable { selectedTab = tab }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = tab.title,
+                                    color = if (active) GuardGreenText else TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    // Active Tab Body
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (selectedTab) {
+                            AdminTab.APPS -> AppsAndInstallsTab(
+                                draft = draft,
+                                scannedApps = scannedApps,
+                                isScanning = isScanning,
+                                dpcController = dpcController,
+                                onUpdate = { draft = it }
+                            )
+                            AdminTab.TIMERS -> AppTimersTab(
+                                draft = draft,
+                                scannedApps = scannedApps,
+                                onUpdate = { draft = it },
+                                onOpenPicker = { showTimerAppPicker = true }
+                            )
+                            AdminTab.DOWNTIME -> DowntimeTab(
+                                draft = draft,
+                                scannedApps = scannedApps,
+                                onUpdate = { draft = it },
+                                onOpenPicker = { showDowntimeAppPicker = true }
+                            )
+                            AdminTab.WEBSITES -> WebsitesTab(
+                                websiteRegistry = websiteRegistry
+                            )
+                            AdminTab.SAFETY -> SafetyAndSystemTab(
+                                draft = draft,
+                                isParentalBlocked = isParentalBlocked,
+                                isResetBlocked = isResetBlocked,
+                                isAdbBlocked = isAdbBlocked,
+                                onToggleParental = { target ->
+                                    if (dpcController.setParentalControlAccessBlocked(target)) {
+                                        isParentalBlocked = target
+                                    } else {
+                                        Toast.makeText(context, "Device Owner permission required.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onToggleReset = { target ->
+                                    if (dpcController.setFactoryResetBlocked(target)) {
+                                        isResetBlocked = target
+                                    } else {
+                                        Toast.makeText(context, "Device Owner permission required.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onToggleAdb = { target ->
+                                    if (dpcController.setAdbDebuggingBlocked(target)) {
+                                        isAdbBlocked = target
+                                    } else {
+                                        Toast.makeText(context, "Device Owner permission required.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onChangePin = onChangePin,
+                                onUpdate = { draft = it }
+                            )
+                        }
+                    }
+
+                    // Bottom Save & Apply Button
+                    Button(
+                        onClick = {
+                            if (isSaving) return@Button
+                            isSaving = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        policyRepo.saveConfig(draft)
+                                        DowntimeScheduler.scheduleNextTransitions(context)
+                                        if (dpcController.isDeviceOwner()) {
+                                            val customAllowed = try {
+                                                AllowlistRepository(context).customAllowedPackagesFlow.first()
+                                            } catch (_: Exception) {
+                                                emptySet()
+                                            }
+                                            dpcController.enforceAllPolicies(customAllowed)
+                                            if (DowntimeManager.isDowntimeActive()) {
+                                                dpcController.enforceNightlyDowntimePolicy(customAllowed)
+                                            }
+                                        }
+                                    }
+                                    Toast.makeText(context, "All policies saved & applied.", Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        "Failed to apply policies: ${e.message ?: "Unknown error"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } finally {
+                                    isSaving = false
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Applying Policies...",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Save & Apply All Policies",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showTimerAppPicker) {
+        val candidates = scannedApps.filter {
+            !it.isProtected && !draft.dailyLimitsMinutes.containsKey(it.packageName)
+        }
+        InstalledAppPickerDialog(
+            title = "Add Daily App Timer",
+            apps = candidates,
+            onSelect = { app ->
+                val updated = draft.dailyLimitsMinutes.toMutableMap()
+                updated[app.packageName] = 60
+                draft = draft.copy(dailyLimitsMinutes = updated)
+                showTimerAppPicker = false
+            },
+            onDismiss = { showTimerAppPicker = false }
+        )
+    }
+
+    if (showDowntimeAppPicker) {
+        val candidates = scannedApps.filter {
+            !draft.downtimeAllowedPackages.contains(it.packageName)
+        }
+        InstalledAppPickerDialog(
+            title = "Allow App During Downtime",
+            apps = candidates,
+            onSelect = { app ->
+                draft = draft.copy(downtimeAllowedPackages = draft.downtimeAllowedPackages + app.packageName)
+                showDowntimeAppPicker = false
+            },
+            onDismiss = { showDowntimeAppPicker = false }
+        )
+    }
+}
+
+private fun scanInstalledApps(
+    context: Context,
+    controller: DevicePolicyController
+): List<ScannedApp> {
+    val pm = context.packageManager
+    val packages = try {
+        pm.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES)
+    } catch (_: Exception) {
+        emptyList()
+    }
+    val allowlistRepo = AllowlistRepository(context)
+    val policyCfg = PolicyConfigRepository.cachedConfig
+    val result = mutableListOf<ScannedApp>()
+
+    for (pkgInfo in packages) {
+        val appInfo = pkgInfo.applicationInfo ?: continue
+        val packageName = pkgInfo.packageName ?: continue
+        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val hasLauncher = pm.getLaunchIntentForPackage(packageName) != null
+        val isKnownManagedSystem =
+            DevicePolicyController.RESTRICTED_SYSTEM_PACKAGES.contains(packageName) ||
+                allowlistRepo.isExplicitlyBlocked(packageName) ||
+                policyCfg.blockedOverrides.contains(packageName) ||
+                policyCfg.allowedOverrides.contains(packageName)
+
+        if (!isSystem || hasLauncher || isKnownManagedSystem) {
+            val label = try {
+                pm.getApplicationLabel(appInfo).toString()
+            } catch (_: Exception) {
+                packageName
+            }
+            val isProtected = packageName == context.packageName ||
+                packageName.startsWith("com.google.android.webview") ||
+                packageName.startsWith("com.google.android.trichromelibrary") ||
+                packageName == "com.android.systemui" ||
+                packageName == "com.android.settings"
+            result.add(
+                ScannedApp(
+                    packageName = packageName,
+                    label = label,
+                    isSystem = isSystem,
+                    isProtected = isProtected
+                )
+            )
+        }
+    }
+
+    return result.sortedWith(
+        compareBy<ScannedApp> { it.isSystem }.thenBy { it.label.lowercase(Locale.ROOT) }
+    )
+}
+
+@Composable
+private fun AppsAndInstallsTab(
+    draft: PolicyConfig,
+    scannedApps: List<ScannedApp>,
+    isScanning: Boolean,
+    dpcController: DevicePolicyController,
+    onUpdate: (PolicyConfig) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var filterMode by remember { mutableStateOf(0) }
+
+    fun isCurrentlyAllowed(app: ScannedApp): Boolean {
+        if (app.isProtected) return true
+        if (draft.blockedOverrides.contains(app.packageName)) return false
+        if (draft.allowedOverrides.contains(app.packageName)) return true
+        return dpcController.isPackageAllowed(app.packageName)
+    }
+
+    val filtered = remember(scannedApps, search, filterMode, draft.allowedOverrides, draft.blockedOverrides) {
+        scannedApps.filter { app ->
+            val matchesQuery = search.isBlank() ||
+                app.label.contains(search, ignoreCase = true) ||
+                app.packageName.contains(search, ignoreCase = true)
+            val allowed = isCurrentlyAllowed(app)
+            val matchesFilter = when (filterMode) {
+                1 -> allowed
+                2 -> !allowed
+                else -> true
+            }
+            matchesQuery && matchesFilter
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp)
+    ) {
+        item(key = "install_policy_card") {
+            AdminCard(title = "New App Installation Policy") {
+                AdminSwitchRow(
+                    title = "Auto-Suspend New Installs",
+                    subtitle = "Lock unauthorized apps immediately until approved here",
+                    checked = draft.autoSuspendNewInstalls,
+                    onCheckedChange = { onUpdate(draft.copy(autoSuspendNewInstalls = it)) }
+                )
+                AdminSwitchRow(
+                    title = "Block APK Sideloading",
+                    subtitle = "Disallow unknown APK sources globally",
+                    checked = draft.blockSideloading,
+                    onCheckedChange = { onUpdate(draft.copy(blockSideloading = it)) }
+                )
+            }
+        }
+
+        item(key = "app_search_bar") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "Search installed apps (${scannedApps.size})...",
+                            color = TextMuted
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = TextMuted
+                        )
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = GuardGreenText,
+                        unfocusedBorderColor = DarkBorder
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("All", "Allowed", "Blocked").forEachIndexed { idx, label ->
+                        val active = filterMode == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) GuardGreenContainer else DarkSurfaceElevated)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (active) GuardGreen else DarkBorder,
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .clickable { filterMode = idx }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) GuardGreenText else TextSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isScanning) {
+            item(key = "scanning_indicator") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        color = GuardGreenText
+                    )
+                }
+            }
+        } else {
+            items(filtered, key = { it.packageName }) { app ->
+                val allowed = isCurrentlyAllowed(app)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DarkSurface)
+                        .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.label,
+                            color = TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = app.packageName,
+                            color = TextMuted,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (app.isProtected) {
+                        Text(
+                            text = "Protected",
+                            color = GuardGreenText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Switch(
+                            checked = allowed,
+                            onCheckedChange = { nowAllowed ->
+                                val newAllowed = draft.allowedOverrides.toMutableSet()
+                                val newBlocked = draft.blockedOverrides.toMutableSet()
+                                if (nowAllowed) {
+                                    newAllowed.add(app.packageName)
+                                    newBlocked.remove(app.packageName)
+                                } else {
+                                    newBlocked.add(app.packageName)
+                                    newAllowed.remove(app.packageName)
+                                }
+                                onUpdate(
+                                    draft.copy(
+                                        allowedOverrides = newAllowed,
+                                        blockedOverrides = newBlocked
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppTimersTab(
+    draft: PolicyConfig,
+    scannedApps: List<ScannedApp>,
+    onUpdate: (PolicyConfig) -> Unit,
+    onOpenPicker: () -> Unit
+) {
+    val labelMap = remember(scannedApps) {
+        scannedApps.associate { it.packageName to it.label }
+    }
+    val entries = draft.dailyLimitsMinutes.entries.toList()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AdminCard(title = "Daily App Time Limits (Resets at 12:00 AM)") {
+            entries.forEach { (pkg, mins) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = labelMap[pkg] ?: pkg,
+                            color = TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${formatMinutesLabel(mins)} / day",
+                            color = GuardAmberText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val next = (mins - 15).coerceAtLeast(15)
+                                val m = draft.dailyLimitsMinutes.toMutableMap()
+                                m[pkg] = next
+                                onUpdate(draft.copy(dailyLimitsMinutes = m))
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = "Decrease",
+                                tint = TextPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val next = (mins + 15).coerceAtMost(360)
+                                val m = draft.dailyLimitsMinutes.toMutableMap()
+                                m[pkg] = next
+                                onUpdate(draft.copy(dailyLimitsMinutes = m))
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Increase",
+                                tint = GuardGreenText
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val m = draft.dailyLimitsMinutes.toMutableMap()
+                                m.remove(pkg)
+                                onUpdate(draft.copy(dailyLimitsMinutes = m))
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Remove",
+                                tint = GuardRedText
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenPicker,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardGreenText)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Add Timer from Installed Apps",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DowntimeTab(
+    draft: PolicyConfig,
+    scannedApps: List<ScannedApp>,
+    onUpdate: (PolicyConfig) -> Unit,
+    onOpenPicker: () -> Unit
+) {
+    val labelMap = remember(scannedApps) {
+        scannedApps.associate { it.packageName to it.label }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AdminCard(title = "Nightly Downtime Schedule") {
+            AdminSwitchRow(
+                title = "Enable Scheduled Downtime",
+                subtitle = "OS-level suspension during sleep hours",
+                checked = draft.downtimeEnabled,
+                onCheckedChange = { onUpdate(draft.copy(downtimeEnabled = it)) }
+            )
+            TimeAdjustRow(
+                label = "Start Time",
+                hour = draft.downtimeStartHour,
+                minute = draft.downtimeStartMinute,
+                onChange = { h, m ->
+                    onUpdate(draft.copy(downtimeStartHour = h, downtimeStartMinute = m))
+                }
+            )
+            TimeAdjustRow(
+                label = "End Time",
+                hour = draft.downtimeEndHour,
+                minute = draft.downtimeEndMinute,
+                onChange = { h, m ->
+                    onUpdate(draft.copy(downtimeEndHour = h, downtimeEndMinute = m))
+                }
+            )
+        }
+
+        AdminCard(title = "Allowed Apps During Downtime") {
+            Text(
+                text = "Phone, Default Clock, Recents & Focus Guard stay active automatically.",
+                color = TextMuted,
+                fontSize = 11.sp
+            )
+
+            draft.downtimeAllowedPackages.forEach { pkg ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = labelMap[pkg] ?: pkg,
+                        modifier = Modifier.weight(1f),
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(
+                        onClick = {
+                            onUpdate(draft.copy(downtimeAllowedPackages = draft.downtimeAllowedPackages - pkg))
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Remove",
+                            tint = GuardRedText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenPicker,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardGreenText)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Add Allowed Downtime App",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeAdjustRow(
+    label: String,
+    hour: Int,
+    minute: Int,
+    onChange: (Int, Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(DarkSurfaceElevated)
+            .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text(
+                text = label,
+                color = TextMuted,
+                fontSize = 11.sp
+            )
+            Text(
+                text = formatTime24(hour, minute),
+                color = GuardAmberText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(
+                onClick = { onChange((hour + 23) % 24, minute) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(text = "-1h", fontSize = 11.sp)
+            }
+            OutlinedButton(
+                onClick = { onChange((hour + 1) % 24, minute) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(text = "+1h", fontSize = 11.sp)
+            }
+            OutlinedButton(
+                onClick = {
+                    val total = (hour * 60 + minute + 15) % 1440
+                    onChange(total / 60, total % 60)
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(text = "+15m", fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WebsitesTab(websiteRegistry: StudyWebsiteRegistry) {
+    val context = LocalContext.current
+    var siteTitle by remember { mutableStateOf("") }
+    var siteUrl by remember { mutableStateOf("") }
+    var websites by remember { mutableStateOf(websiteRegistry.loadWebsites()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AdminCard(title = "Add Approved Study Website") {
+            OutlinedTextField(
+                value = siteTitle,
+                onValueChange = { siteTitle = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Site Title") },
+                placeholder = { Text("e.g. Khan Academy") }
+            )
+            OutlinedTextField(
+                value = siteUrl,
+                onValueChange = { siteUrl = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Website URL") },
+                placeholder = { Text("https://www.khanacademy.org") }
+            )
+            Button(
+                onClick = {
+                    val t = siteTitle.trim()
+                    val u = siteUrl.trim()
+                    if (t.isNotEmpty() && u.isNotEmpty()) {
+                        val res = websiteRegistry.addWebsite(t, u)
+                        if (res.isSuccess) {
+                            websites = websiteRegistry.loadWebsites()
+                            siteTitle = ""
+                            siteUrl = ""
+                            Toast.makeText(context, "Website added.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                res.exceptionOrNull()?.message ?: "Could not add site",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
+            ) {
+                Text(
+                    text = "Add Website",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        AdminBlockedFiltersCard()
+
+        AdminCard(title = "Approved Study Portals (${websites.size})") {
+            websites.forEach { site ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = site.title,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = site.domain,
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            websiteRegistry.removeWebsite(site.id)
+                            websites = websiteRegistry.loadWebsites()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete",
+                            tint = GuardRedText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafetyAndSystemTab(
+    draft: PolicyConfig,
+    isParentalBlocked: Boolean,
+    isResetBlocked: Boolean,
+    isAdbBlocked: Boolean,
+    onToggleParental: (Boolean) -> Unit,
+    onToggleReset: (Boolean) -> Unit,
+    onToggleAdb: (Boolean) -> Unit,
+    onChangePin: () -> Unit,
+    onUpdate: (PolicyConfig) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AdminCard(title = "Input Filter & Cooling-Off") {
+            AdminSwitchRow(
+                title = "Real-Time Input Filter",
+                subtitle = "Clear restricted keywords across apps",
+                checked = draft.inputFilterEnabled,
+                onCheckedChange = { onUpdate(draft.copy(inputFilterEnabled = it)) }
+            )
+            AdminStepperRow(
+                label = "Trigger Threshold (10m window)",
+                valueText = "${draft.coolingOffThreshold} hits",
+                onDecrement = {
+                    onUpdate(draft.copy(coolingOffThreshold = (draft.coolingOffThreshold - 1).coerceAtLeast(3)))
+                },
+                onIncrement = {
+                    onUpdate(draft.copy(coolingOffThreshold = (draft.coolingOffThreshold + 1).coerceAtMost(30)))
+                }
+            )
+            AdminStepperRow(
+                label = "Cooling-Off Duration",
+                valueText = "${draft.coolingOffDurationMinutes} min",
+                onDecrement = {
+                    onUpdate(draft.copy(coolingOffDurationMinutes = (draft.coolingOffDurationMinutes - 15).coerceAtLeast(15)))
+                },
+                onIncrement = {
+                    onUpdate(draft.copy(coolingOffDurationMinutes = (draft.coolingOffDurationMinutes + 15).coerceAtMost(180)))
+                }
+            )
+            AdminSwitchRow(
+                title = "Block Google Search & Lens",
+                subtitle = "Keep Gemini active while blocking Google Search/Lens",
+                checked = draft.blockGoogleSearchLens,
+                onCheckedChange = { onUpdate(draft.copy(blockGoogleSearchLens = it)) }
+            )
+            AdminSwitchRow(
+                title = "Block WhatsApp Channels & Updates",
+                subtitle = "Keep WhatsApp chats active, block Updates/Channels",
+                checked = draft.blockWhatsAppChannels,
+                onCheckedChange = { onUpdate(draft.copy(blockWhatsAppChannels = it)) }
+            )
+        }
+
+        AdminCard(title = "Private DNS (DNS-over-TLS)") {
+            AdminSwitchRow(
+                title = "Enforce Private DNS",
+                subtitle = "Lock DNS-over-TLS host at OS level",
+                checked = draft.privateDnsEnabled,
+                onCheckedChange = { onUpdate(draft.copy(privateDnsEnabled = it)) }
+            )
+            OutlinedTextField(
+                value = draft.privateDnsHost,
+                onValueChange = { onUpdate(draft.copy(privateDnsHost = it.trim())) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("DNS Hostname") },
+                placeholder = { Text(DevicePolicyController.KAHF_GUARD_DNS_HOST) }
+            )
+        }
+
+        AdminCard(title = "Device & System Protections") {
+            AdminSwitchRow(
+                title = "Block Parental Control Settings",
+                subtitle = "Prevent opening Parental Control",
+                checked = isParentalBlocked,
+                onCheckedChange = onToggleParental
+            )
+            AdminSwitchRow(
+                title = "Block Factory Reset",
+                subtitle = "Disallow device reset from Settings",
+                checked = isResetBlocked,
+                onCheckedChange = onToggleReset
+            )
+            AdminSwitchRow(
+                title = "Block USB Debugging (ADB)",
+                subtitle = "Disallow developer ADB access",
+                checked = isAdbBlocked,
+                onCheckedChange = onToggleAdb
+            )
+            AdminSwitchRow(
+                title = "Block Safe Boot",
+                subtitle = "Prevent booting into Safe Mode",
+                checked = draft.blockSafeBoot,
+                onCheckedChange = { onUpdate(draft.copy(blockSafeBoot = it)) }
+            )
+            AdminSwitchRow(
+                title = "Lock VPN Settings",
+                subtitle = "Disallow unapproved VPN profiles",
+                checked = draft.blockVpnConfig,
+                onCheckedChange = { onUpdate(draft.copy(blockVpnConfig = it)) }
+            )
+            AdminSwitchRow(
+                title = "Block Android 15 Private Space",
+                subtitle = "Disallow creating private profiles",
+                checked = draft.blockPrivateSpace,
+                onCheckedChange = { onUpdate(draft.copy(blockPrivateSpace = it)) }
+            )
+            AdminSwitchRow(
+                title = "Block Samsung Secure Folder",
+                subtitle = "Keep Secure Folder suspended",
+                checked = draft.blockSecureFolder,
+                onCheckedChange = { onUpdate(draft.copy(blockSecureFolder = it)) }
+            )
+            AdminSwitchRow(
+                title = "Lock Accessibility Service",
+                subtitle = "Auto-restore Focus Guard accessibility",
+                checked = draft.lockAccessibilityService,
+                onCheckedChange = { onUpdate(draft.copy(lockAccessibilityService = it)) }
+            )
+            OutlinedButton(
+                onClick = onChangePin,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardGreenText)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Key,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Change Security PIN",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(DarkSurface)
+            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = title,
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+        content()
+    }
+}
+
+@Composable
+private fun AdminSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(DarkSurfaceElevated)
+            .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
+        ) {
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = TextMuted,
+                fontSize = 11.sp
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+@Composable
+private fun AdminStepperRow(
+    label: String,
+    valueText: String,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(DarkSurfaceElevated)
+            .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text(
+                text = label,
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+            Text(
+                text = valueText,
+                color = GuardAmberText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Row {
+            IconButton(
+                onClick = onDecrement,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Remove,
+                    contentDescription = "Decrease",
+                    tint = TextPrimary
+                )
+            }
+            IconButton(
+                onClick = onIncrement,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Increase",
+                    tint = GuardGreenText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledAppPickerDialog(
+    title: String,
+    apps: List<ScannedApp>,
+    onSelect: (ScannedApp) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var q by remember { mutableStateOf("") }
+    val filtered = remember(apps, q) {
+        if (q.isBlank()) {
+            apps
+        } else {
+            apps.filter {
+                it.label.contains(q, ignoreCase = true) ||
+                    it.packageName.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    FocusGuardTheme {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = DarkSurface,
+            title = {
+                Text(
+                    text = title,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = q,
+                        onValueChange = { q = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Search installed apps...") }
+                    )
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { it.packageName }) { app ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(DarkSurfaceElevated)
+                                    .clickable { onSelect(app) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = app.label,
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = app.packageName,
+                                    color = TextMuted,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(text = "Close", color = TextMuted)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminBlockedFiltersCard() {
+    val context = LocalContext.current
+    val filterRepo = remember(context) { CustomBlockedFilterRepository(context) }
+
+    DisposableEffect(Unit) {
+        WhatsAppCommunityAccessibilityService.enterFilterEntryDialog()
+        onDispose {
+            WhatsAppCommunityAccessibilityService.exitFilterEntryDialog()
+        }
+    }
+
+    var revealList by remember { mutableStateOf(false) }
+    var keywords by remember { mutableStateOf(filterRepo.getCustomKeywords().sorted()) }
+    var domains by remember { mutableStateOf(filterRepo.getCustomDomains().sorted()) }
+    var newKeyword by remember { mutableStateOf("") }
+    var newDomain by remember { mutableStateOf("") }
+
+    AdminCard(title = "Blocked Keywords & Domains (Admin)") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "${keywords.size} custom keywords · ${domains.size} custom domains",
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+            OutlinedButton(
+                onClick = { revealList = !revealList },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardAmberText),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (revealList) "Hide List" else "Reveal List",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = newKeyword,
+                onValueChange = { newKeyword = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("Add blocked keyword...", fontSize = 12.sp) }
+            )
+            Button(
+                onClick = {
+                    val res = filterRepo.addKeyword(newKeyword)
+                    if (res is AddFilterResult.Success) {
+                        newKeyword = ""
+                        keywords = filterRepo.getCustomKeywords().sorted()
+                    }
+                    val msg = when (res) {
+                        is AddFilterResult.Success -> res.message
+                        is AddFilterResult.AlreadyExists -> res.message
+                        is AddFilterResult.Error -> res.message
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
+            ) {
+                Text(
+                    text = "Add",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = newDomain,
+                onValueChange = { newDomain = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("Add blocked domain...", fontSize = 12.sp) }
+            )
+            Button(
+                onClick = {
+                    val res = filterRepo.addDomain(newDomain)
+                    if (res is AddFilterResult.Success) {
+                        newDomain = ""
+                        domains = filterRepo.getCustomDomains().sorted()
+                    }
+                    val msg = when (res) {
+                        is AddFilterResult.Success -> res.message
+                        is AddFilterResult.AlreadyExists -> res.message
+                        is AddFilterResult.Error -> res.message
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
+            ) {
+                Text(
+                    text = "Add",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (revealList) {
+            if (keywords.isNotEmpty()) {
+                Text(
+                    text = "Custom Keywords:",
+                    color = TextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                keywords.forEach { kw ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DarkSurfaceElevated)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = kw,
+                            color = TextPrimary,
+                            fontSize = 12.sp
+                        )
+                        IconButton(
+                            onClick = {
+                                filterRepo.removeKeyword(kw)
+                                keywords = filterRepo.getCustomKeywords().sorted()
+                            },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove",
+                                tint = GuardRedText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (domains.isNotEmpty()) {
+                Text(
+                    text = "Custom Blocked Domains:",
+                    color = TextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                domains.forEach { dom ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DarkSurfaceElevated)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = dom,
+                            color = TextPrimary,
+                            fontSize = 12.sp
+                        )
+                        IconButton(
+                            onClick = {
+                                filterRepo.removeDomain(dom)
+                                domains = filterRepo.getCustomDomains().sorted()
+                            },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove",
+                                tint = GuardRedText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (keywords.isEmpty() && domains.isEmpty()) {
+                Text(
+                    text = "No custom keywords or domains added yet.",
+                    color = TextMuted,
+                    fontSize = 11.5.sp
+                )
+            }
+        }
+    }
+}

@@ -18,7 +18,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,12 +31,17 @@ import com.focusguard.R
 import com.focusguard.essentials.data.model.*
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.MonthlyActivityCalendar
+import com.focusguard.essentials.ui.components.MonthlyTuitionOverviewCard
 import com.focusguard.essentials.ui.components.QazaBalanceDialog
 import com.focusguard.essentials.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 @Composable
@@ -44,28 +54,58 @@ fun MonthlyReportScreen(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val currentSelectedYearMonth by rememberUpdatedState(selectedYearMonth)
 
     var reportData by remember { mutableStateOf<MonthlyReportData?>(null) }
     var qazaSettings by remember { mutableStateOf(QazaSettings()) }
     var showQazaDialog by remember { mutableStateOf(false) }
 
-    fun loadMonthData(ym: String) {
-        coroutineScope.launch {
-            val data = repository.getMonthlyReport(ym)
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = LocalDate.now()
+                if (now != today) {
+                    today = now
+                }
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(today) {
+        val now = LocalDateTime.now()
+        val nextMidnight = today.plusDays(1).atStartOfDay().plusSeconds(1)
+        val delayMs = Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1000L)
+        delay(delayMs)
+        today = LocalDate.now()
+    }
+
+    suspend fun fetchMonthData(ym: String) {
+        val data = repository.getMonthlyReport(ym)
+        val settings = repository.getQazaSettings()
+        if (currentSelectedYearMonth == ym) {
             reportData = data
-            qazaSettings = repository.getQazaSettings()
+            qazaSettings = settings
         }
     }
 
     LaunchedEffect(selectedYearMonth) {
-        loadMonthData(selectedYearMonth)
+        fetchMonthData(selectedYearMonth)
     }
 
-    val parsedYm = remember(selectedYearMonth) {
+    val parsedYm = remember(selectedYearMonth, today) {
         try {
             YearMonth.parse(selectedYearMonth)
         } catch (e: Exception) {
-            YearMonth.now()
+            YearMonth.from(today)
         }
     }
 
@@ -74,8 +114,8 @@ fun MonthlyReportScreen(
         parsedYm.format(formatter)
     }
 
-    val isCurrentMonth = remember(parsedYm) {
-        parsedYm == YearMonth.now()
+    val isCurrentMonth = remember(parsedYm, today) {
+        parsedYm == YearMonth.from(today)
     }
 
     Column(
@@ -96,7 +136,7 @@ fun MonthlyReportScreen(
                 .padding(top = 4.dp)
                 .height(46.dp)
                 .clip(RoundedCornerShape(23.dp))
-                .background(Color(0xFFECEAE3))
+                .background(WarmIvorySubtle)
                 .padding(3.dp)
         ) {
             Row(
@@ -119,7 +159,7 @@ fun MonthlyReportScreen(
                         Icon(
                             imageVector = Icons.Default.CalendarMonth,
                             contentDescription = "Today",
-                            tint = Color(0xFF3E5247),
+                            tint = MutedSlateText,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -127,7 +167,7 @@ fun MonthlyReportScreen(
                             fontFamily = IslamicSansFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
-                            color = Color(0xFF3E5247)
+                            color = MutedSlateText
                         )
                     }
                 }
@@ -285,15 +325,15 @@ fun MonthlyReportScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MetricPill(
-                            title = "Quran Study",
-                            value = "${data.quranStudyPages} pgs",
-                            subtitle = "${data.quranStudyAyahs} ayahs",
+                            title = "Quran Tilawat",
+                            value = "${data.quranStudyAyahs} ayahs",
+                            subtitle = "this month",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
-                            title = "Quran Memorization",
-                            value = "${data.quranMemoPages} pgs",
-                            subtitle = "${data.quranMemoAyahs} ayahs",
+                            title = "Quran Memorize",
+                            value = "${data.quranMemoAyahs} ayahs",
+                            subtitle = "this month",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -303,15 +343,33 @@ fun MonthlyReportScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MetricPill(
-                            title = "Hadith Study",
+                            title = "Hadith Read",
                             value = "${data.hadithStudyCount}",
-                            subtitle = "hadith studied",
+                            subtitle = "hadiths read",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
-                            title = "Hadith Memorization",
+                            title = "Hadith Memorize",
                             value = "${data.hadithMemoCount}",
-                            subtitle = "hadith memorized",
+                            subtitle = "hadiths memorized",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricPill(
+                            title = "Tafsir Pages",
+                            value = "${data.quranStudyPages} pgs",
+                            subtitle = "this month",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricPill(
+                            title = "Tafsir Ayahs",
+                            value = "${data.quranMemoPages} ayahs",
+                            subtitle = "this month",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -563,6 +621,24 @@ fun MonthlyReportScreen(
                     onSelectDay(tappedDate)
                 }
             )
+
+            // ========================================================
+            // 6. MONTHLY TUITION OVERVIEW
+            // ========================================================
+            MonthlyTuitionOverviewCard(
+                repository = repository,
+                yearMonth = selectedYearMonth
+            )
+
+            // ========================================================
+            // 7. STREAK REPORT
+            // ========================================================
+            MonthlyStreakReportCard(
+                parsedYm = parsedYm,
+                selectedYearMonth = selectedYearMonth,
+                today = today,
+                refreshKey = resumeTick
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -573,9 +649,10 @@ fun MonthlyReportScreen(
             settings = qazaSettings,
             monthlySummary = reportData?.qazaSummary,
             onSaveSettings = { updated ->
+                val targetYm = selectedYearMonth
                 coroutineScope.launch {
                     repository.saveQazaSettings(updated)
-                    loadMonthData(selectedYearMonth)
+                    fetchMonthData(targetYm)
                 }
             },
             onDismiss = { showQazaDialog = false }
@@ -617,5 +694,144 @@ private fun MetricPill(
             fontSize = 11.sp,
             color = DeepEmerald
         )
+    }
+}
+
+@Composable
+private fun MonthlyStreakReportCard(
+    parsedYm: YearMonth,
+    selectedYearMonth: String,
+    today: LocalDate,
+    refreshKey: Int
+) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("focus_guard_streak_prefs", Context.MODE_PRIVATE)
+    }
+    val startDate = remember(prefs, today, refreshKey) {
+        val iso = prefs.getString("streak_start_date", null)
+        if (iso != null) {
+            try {
+                LocalDate.parse(iso)
+            } catch (_: Exception) {
+                today
+            }
+        } else {
+            today
+        }
+    }
+    val resetDates = remember(prefs, refreshKey) {
+        prefs.getStringSet("reset_dates", emptySet())?.toSet() ?: emptySet()
+    }
+    val originDate = remember(prefs, startDate, resetDates, today, refreshKey) {
+        val originIso = prefs.getString("streak_origin_date", null)
+        if (originIso != null) {
+            try {
+                LocalDate.parse(originIso)
+            } catch (_: Exception) {
+                startDate
+            }
+        } else {
+            val candidates = mutableListOf(startDate)
+            resetDates.forEach { raw ->
+                try {
+                    candidates.add(LocalDate.parse(raw))
+                } catch (_: Exception) {
+                }
+            }
+            candidates.minOrNull() ?: today
+        }
+    }
+    val currentStreak = remember(startDate, today) {
+        ChronoUnit.DAYS.between(startDate, today).toInt().coerceAtLeast(0)
+    }
+    val bestStreak = remember(prefs, currentStreak, refreshKey) {
+        maxOf(prefs.getInt("best_streak", 0), currentStreak)
+    }
+
+    val firstDayOfMonth = remember(parsedYm) { parsedYm.atDay(1) }
+    val lastDayOfMonth = remember(parsedYm) { parsedYm.atEndOfMonth() }
+    val effectiveStart = remember(originDate, firstDayOfMonth) {
+        if (originDate.isAfter(firstDayOfMonth)) originDate else firstDayOfMonth
+    }
+    val effectiveEnd = remember(today, lastDayOfMonth) {
+        if (today.isBefore(lastDayOfMonth)) today else lastDayOfMonth
+    }
+    val elapsedDaysInMonth = remember(effectiveStart, effectiveEnd) {
+        if (effectiveStart.isAfter(effectiveEnd)) {
+            0
+        } else {
+            (ChronoUnit.DAYS.between(effectiveStart, effectiveEnd).toInt() + 1).coerceAtLeast(0)
+        }
+    }
+    val crossedThisMonth = remember(selectedYearMonth, resetDates, effectiveStart, effectiveEnd) {
+        if (effectiveStart.isAfter(effectiveEnd)) {
+            0
+        } else {
+            resetDates.count { raw ->
+                try {
+                    val d = LocalDate.parse(raw)
+                    !d.isBefore(effectiveStart) && !d.isAfter(effectiveEnd)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+    }
+    val cleanDaysInMonth = (elapsedDaysInMonth - crossedThisMonth).coerceAtLeast(0)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(WarmIvorySurface)
+            .border(1.dp, WarmCardBorder, RoundedCornerShape(20.dp))
+            .padding(14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Streak Report",
+                fontFamily = IslamicSerifFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = DarkForestText
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MetricPill(
+                    title = "Current Streak",
+                    value = if (currentStreak == 1) "1 Day" else "$currentStreak Days",
+                    subtitle = "active now",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricPill(
+                    title = "Best Streak",
+                    value = if (bestStreak == 1) "1 Day" else "$bestStreak Days",
+                    subtitle = "all-time record",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MetricPill(
+                    title = "Clean Days",
+                    value = "$cleanDaysInMonth / $elapsedDaysInMonth",
+                    subtitle = "this month",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricPill(
+                    title = "Crossed (✕)",
+                    value = "$crossedThisMonth",
+                    subtitle = if (crossedThisMonth == 1) "reset day" else "reset days",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 }

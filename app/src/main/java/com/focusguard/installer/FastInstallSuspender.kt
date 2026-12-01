@@ -46,17 +46,23 @@ class FastInstallSuspender private constructor(private val context: Context) {
 
             Log.i(TAG, "PackageInstaller session finished: sessionId=$sessionId, pkg=$packageName, success=$success")
             if (success && !packageName.isNullOrBlank()) {
-                mainHandler.post {
-                    val suspended = controller.suspendImmediatelyIfUnauthorized(packageName)
-                    if (suspended) {
+                val suspendedNow = controller.suspendImmediatelyIfUnauthorized(packageName)
+                mainHandler.postDelayed({
+                    controller.suspendImmediatelyIfUnauthorized(packageName)
+                }, 150L)
+                mainHandler.postDelayed({
+                    controller.suspendImmediatelyIfUnauthorized(packageName)
+                }, 500L)
+                if (suspendedNow) {
+                    mainHandler.post {
+                        val appLabel = try {
+                            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+                            context.packageManager.getApplicationLabel(appInfo).toString()
+                        } catch (_: Exception) { packageName }
                         try {
-                            val appLabel = try {
-                                val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
-                                context.packageManager.getApplicationLabel(appInfo).toString()
-                            } catch (_: Exception) { packageName }
                             Toast.makeText(
                                 context,
-                                "⚠️ Focus Guard: '$appLabel' অনুমোদিত নয় এবং সাথে সাথে লক করা হয়েছে।",
+                                "Focus Guard: '$appLabel' is not allowed and has been suspended. You can uninstall it anytime.",
                                 Toast.LENGTH_LONG
                             ).show()
                         } catch (_: Exception) {}

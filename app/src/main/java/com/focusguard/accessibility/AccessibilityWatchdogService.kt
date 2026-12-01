@@ -1,0 +1,263 @@
+package com.focusguard.accessibility
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.focusguard.R
+import com.focusguard.data.repository.AllowlistRepository
+import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.installer.FastInstallSuspender
+import com.focusguard.policy.PolicyConfigRepository
+import com.focusguard.study.filter.StudyCoolingOffManager
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground watchdog service that keeps Focus Guard's Accessibility Service alive,
+ * listens dynamically for PACKAGE_ADDED/PACKAGE_REPLACED events for instant DPC suspension,
+ * and periodically sweeps installed packages for unauthorized or restricted apps.
+ */
+class AccessibilityWatchdogService : Service() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val isSweepRunning = AtomicBoolean(false)
+    private var tickCount = 0
+    private var dynamicPackageReceiver: BroadcastReceiver? = null
+
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            try {
+                AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+                tickCount++
+                if (tickCount % 6 == 0 && isSweepRunning.compareAndSet(false, true)) {
+                    serviceScope.launch {
+                        try {
+                            sweepUnauthorizedApps()
+                        } finally {
+                            isSweepRunning.set(false)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Watchdog heartbeat error: ${e.message}")
+            }
+            handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        if (!startForegroundSafely()) return
+
+        AccessibilityServiceWatcher.startGlobal(applicationContext)
+        AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+        try {
+            FastInstallSuspender.getInstance(applicationContext).startWatching()
+        } catch (e: Exception) {
+            Log.w(TAG, "FastInstallSuspender start notice: ${e.message}")
+        }
+        registerDynamicPackageReceiver()
+        scheduleAlarm(applicationContext)
+        handler.removeCallbacks(heartbeatRunnable)
+        handler.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS)
+        Log.i(TAG, "AccessibilityWatchdogService started with 0ms DPC install guard.")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!startForegroundSafely()) {
+            return START_NOT_STICKY
+        }
+        AccessibilityServiceWatcher.startGlobal(applicationContext)
+        AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+        try {
+            FastInstallSuspender.getInstance(applicationContext).startWatching()
+        } catch (_: Exception) {}
+        registerDynamicPackageReceiver()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(heartbeatRunnable)
+        serviceScope.cancel()
+        try {
+            dynamicPackageReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Exception) {}
+        dynamicPackageReceiver = null
+
+        AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+        scheduleAlarm(applicationContext)
+        super.onDestroy()
+        Log.w(TAG, "AccessibilityWatchdogService destroyed; alarm backup remains active.")
+    }
+
+    private fun registerDynamicPackageReceiver() {
+        if (dynamicPackageReceiver != null) return
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent?) {
+                    val pkg = intent?.data?.schemeSpecificPart ?: return
+                    val controller = DevicePolicyController(applicationContext)
+                    if (controller.isDeviceOwner()) {
+                        controller.suspendImmediatelyIfUnauthorized(pkg)
+                        handler.postDelayed({ controller.suspendImmediatelyIfUnauthorized(pkg) }, 150L)
+                        handler.postDelayed({ controller.suspendImmediatelyIfUnauthorized(pkg) }, 600L)
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            dynamicPackageReceiver = receiver
+            Log.i(TAG, "Dynamic PACKAGE_ADDED DPC receiver registered inside Foreground Service.")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not register dynamic package receiver: ${e.message}")
+        }
+    }
+
+    private fun sweepUnauthorizedApps() {
+        try {
+            StudyCoolingOffManager(applicationContext).isCoolingOffActive()
+        } catch (_: Exception) {}
+
+        try {
+            val controller = DevicePolicyController(applicationContext)
+            if (!controller.isDeviceOwner()) return
+
+            val pm = applicationContext.packageManager
+            val allowlistRepo = AllowlistRepository(applicationContext)
+            val installedApps = pm.getInstalledApplications(0)
+
+            for (appInfo in installedApps) {
+                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val isExplicitlyRestrictedSystem = isSystem && (
+                    DevicePolicyController.RESTRICTED_SYSTEM_PACKAGES.contains(appInfo.packageName) ||
+                        allowlistRepo.isExplicitlyBlocked(appInfo.packageName) ||
+                        PolicyConfigRepository.cachedConfig.blockedOverrides.contains(appInfo.packageName)
+                )
+
+                if ((!isSystem && !controller.isPackageAllowed(appInfo.packageName)) || isExplicitlyRestrictedSystem) {
+                    controller.suspendImmediatelyIfUnauthorized(appInfo.packageName)
+                }
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Unauthorized sweep notice: ${e.message}")
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startForegroundSafely(): Boolean {
+        return try {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Focus Guard Protection",
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    description = "Keeps Focus Guard accessibility protection active."
+                    setShowBadge(false)
+                    enableLights(false)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(channel)
+            }
+
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Focus Guard Active")
+                .setContentText("Accessibility & device safety protection is running.")
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .build()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not elevate watchdog to foreground: ${e.message}")
+            stopSelf()
+            false
+        }
+    }
+
+    companion object {
+        private const val TAG = "FocusGuard_Watchdog"
+        private const val CHANNEL_ID = "focus_guard_watchdog"
+        private const val NOTIFICATION_ID = 4109
+        private const val HEARTBEAT_INTERVAL_MS = 1500L
+        private const val ALARM_INTERVAL_MS = 60_000L
+        private const val ALARM_REQUEST_CODE = 4110
+
+        fun start(context: Context) {
+            val appCtx = context.applicationContext
+            AccessibilityServiceWatcher.startGlobal(appCtx)
+            AccessibilityServiceWatcher.ensureEnabledNow(appCtx)
+            try {
+                val intent = Intent(appCtx, AccessibilityWatchdogService::class.java)
+                appCtx.startForegroundService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Foreground watchdog start deferred: ${e.message}")
+            }
+        }
+
+        fun scheduleAlarm(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val intent = Intent(appCtx, WatchdogAlarmReceiver::class.java).apply {
+                    action = WatchdogAlarmReceiver.ACTION_WATCHDOG_TICK
+                }
+                val pi = PendingIntent.getBroadcast(
+                    appCtx,
+                    ALARM_REQUEST_CODE,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val triggerAt = SystemClock.elapsedRealtime() + ALARM_INTERVAL_MS
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAt,
+                    pi
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not schedule watchdog alarm: ${e.message}")
+            }
+        }
+    }
+}

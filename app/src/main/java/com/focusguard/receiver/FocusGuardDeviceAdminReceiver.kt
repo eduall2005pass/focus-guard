@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class FocusGuardDeviceAdminReceiver : DeviceAdminReceiver() {
 
@@ -19,15 +20,30 @@ class FocusGuardDeviceAdminReceiver : DeviceAdminReceiver() {
         Log.i(TAG, "Device Owner provisioning complete. Triggering initial policy enforcement.")
         Toast.makeText(context, "Focus Guard: Device Owner Provisioned", Toast.LENGTH_LONG).show()
 
-        val controller = DevicePolicyController(context)
-        val repository = AllowlistRepository(context)
+        val appCtx = context.applicationContext
+        val controller = DevicePolicyController(appCtx)
+        val pendingResult = goAsync()
 
-        CoroutineScope(Dispatchers.Default).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
-                val customAllowed = repository.customAllowedPackagesFlow.first()
-                controller.enforceAllPolicies(customAllowed)
+                val result = withTimeoutOrNull(8000L) {
+                    val customAllowed = if (controller.isUserUnlocked()) {
+                        AllowlistRepository(appCtx).customAllowedPackagesFlow.first()
+                    } else {
+                        emptySet()
+                    }
+                    controller.enforceAllPolicies(customAllowed)
+                }
+                if (result == null) {
+                    Log.w(TAG, "Initial provisioning enforcement exceeded time limit; releasing receiver.")
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed initial enforcement after provisioning", e)
+            } finally {
+                try {
+                    pendingResult.finish()
+                } catch (_: Exception) {
+                }
             }
         }
     }

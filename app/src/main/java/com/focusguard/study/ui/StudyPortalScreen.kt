@@ -88,7 +88,7 @@ fun StudyPortalScreen(
             is com.focusguard.study.filter.CoolingOffEvent.Warning -> {
                 Toast.makeText(
                     context,
-                    "⚠️ আপত্তিকর শব্দ ব্লক করা হয়েছে (${event.currentAttempts}/10)। ১০ মিনিটে ১০ বার হলে ১ ঘণ্টার জন্য শুধুমাত্র ফোন, এসএমএস, ম্যাপস, নোটস ও ফাইল ম্যানেজার চলবে।",
+                    "Blocked input (${event.currentAttempts}/10). Reaching 10 in 10 minutes activates 1-hour cooling-off mode.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -98,7 +98,7 @@ fun StudyPortalScreen(
                 activeWebsite = null
                 Toast.makeText(
                     context,
-                    "🚨 সতর্কতা: ১০ মিনিটে ১০ বার আপত্তিকর শব্দ শনাক্ত হওয়ায় ১ ঘণ্টার জন্য জরুরি সীমাবদ্ধ মোড চালু হয়েছে!",
+                    "1-hour cooling-off mode activated due to repeated blocked inputs.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -518,7 +518,7 @@ fun StudyPortalScreen(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "টাইপিং বা সার্চ থেকে নিষিদ্ধ করতে কি-ওয়ার্ড লিখুন। যোগ হলে এটি স্থায়ীভাবে ব্লক হবে এবং অ্যাপ থেকে মুছতে পারবেন না।",
+                                text = "Enter a keyword to block from typing or search. Once added, it is permanently blocked.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted
                             )
@@ -536,7 +536,7 @@ fun StudyPortalScreen(
                             if (keywordError != null) {
                                 Text(
                                     text = keywordError!!,
-                                    color = if (keywordError!!.contains("Already added") || keywordError!!.contains("ইতিমধ্যে")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
+                                    color = if (keywordError!!.contains("Already added")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -590,7 +590,7 @@ fun StudyPortalScreen(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "স্টাডি পোর্টাল থেকে ব্রাউজিং নিষিদ্ধ করতে ডোমেইন লিখুন। যোগ হলে এটি স্থায়ীভাবে ব্লক হবে এবং অ্যাপ থেকে মুছতে পারবেন না।",
+                                text = "Enter a domain to block from the study browser. Once added, it is permanently blocked.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted
                             )
@@ -608,7 +608,7 @@ fun StudyPortalScreen(
                             if (domainError != null) {
                                 Text(
                                     text = domainError!!,
-                                    color = if (domainError!!.contains("Already added") || domainError!!.contains("ইতিমধ্যে")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
+                                    color = if (domainError!!.contains("Already added")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -852,7 +852,7 @@ private fun StudyPortalHomeContent(
                             )
                         )
                         Text(
-                            text = "গোপনীয়তার স্বার্থে ফিল্টারকৃত শব্দের তালিকা লুকায়িত রাখা হয়েছে",
+                            text = "Filtered items are kept hidden for privacy",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = TextMuted
@@ -876,12 +876,12 @@ private fun StudyPortalHomeContent(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "🚫 ব্লকড ডোমেইন",
+                                text = "Blocked Domains",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "$blockedDomainCount টি",
+                                text = "$blockedDomainCount",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = GuardGreenText
@@ -889,7 +889,7 @@ private fun StudyPortalHomeContent(
                             )
                             if (customDomainCount > 0) {
                                 Text(
-                                    text = "কাস্টম: $customDomainCount টি",
+                                    text = "Custom: $customDomainCount",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = TextMuted)
                                 )
                             }
@@ -906,12 +906,12 @@ private fun StudyPortalHomeContent(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "🛑 ব্লকড কি-ওয়ার্ড",
+                                text = "Blocked Keywords",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "$blockedKeywordCount টি",
+                                text = "$blockedKeywordCount",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFFF8A80)
@@ -919,7 +919,7 @@ private fun StudyPortalHomeContent(
                             )
                             if (customKeywordCount > 0) {
                                 Text(
-                                    text = "কাস্টম: $customKeywordCount টি",
+                                    text = "Custom: $customKeywordCount",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = TextMuted)
                                 )
                             }
@@ -940,7 +940,7 @@ private fun StudyPortalHomeContent(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("+ কি-ওয়ার্ড", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Keyword", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
 
                     OutlinedButton(
@@ -951,7 +951,7 @@ private fun StudyPortalHomeContent(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("+ ডোমেইন", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Domain", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -998,7 +998,7 @@ private fun StudyPortalHomeContent(
                             )
                         )
                         Text(
-                            text = "অ্যাপ অনুমোদন নীতি স্থায়ীভাবে লক করা — নতুন অ্যাপ নিষিদ্ধ",
+                            text = "App policy permanently locked — unauthorized apps blocked",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = TextMuted
@@ -1025,7 +1025,7 @@ private fun StudyPortalHomeContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "নীতিমালা লক: নতুন কোনো অ্যাপ এলাও করা যাবে না। সকল আনঅথরাইজড অ্যাপ বা নতুন ইনস্টলেশন সম্পূর্ণ ব্লকড।",
+                            text = "Policy Locked: Only pre-approved apps are permitted. Unauthorized installs are suspended immediately.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.sp,
                                 color = Color(0xFFE2E8F0)
@@ -1049,19 +1049,19 @@ private fun StudyPortalHomeContent(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "🛡️ অনুমোদিত অ্যাপ",
+                                text = "Approved Apps",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "28টি সংরক্ষিত",
+                                text = "Preset Whitelist",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = GuardGreenText
                                 )
                             )
                             Text(
-                                text = "স্টাডি, ব্যাংক ও ইউটিলিটি",
+                                text = "Study, Banking & Utilities",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = TextMuted)
                             )
                         }
@@ -1077,19 +1077,19 @@ private fun StudyPortalHomeContent(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "🚫 নতুন ইনস্টল",
+                                text = "New Installs",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "স্থায়ীভাবে ব্লকড",
+                                text = "Auto-Suspended",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFFF8A80)
                                 )
                             )
                             Text(
-                                text = "প্লে স্টোর / সাইডলোড লক",
+                                text = "Play Store & Sideload Guard",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = TextMuted)
                             )
                         }
@@ -1099,7 +1099,7 @@ private fun StudyPortalHomeContent(
                 // Verified Essential Apps Overview List (Categorized Pills)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "অনুমোদিত ও সক্রিয় অ্যাপসমূহ:",
+                        text = "Approved & Active Apps:",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             color = TextMuted
@@ -1342,7 +1342,7 @@ fun CoolingOffScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "জরুরি সীমাবদ্ধ মোড (Emergency Mode)",
+            text = "Cooling-Off Mode",
             style = MaterialTheme.typography.titleLarge.copy(
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
@@ -1353,7 +1353,7 @@ fun CoolingOffScreen(
 
         Text(
             text = coolingOffManager.getLockoutReason().ifBlank {
-                "১০ মিনিটে ১০ বার আপত্তিকর শব্দ শনাক্ত হওয়ায় ১ ঘণ্টার জন্য শুধুমাত্র ফোন, এসএমএস, ম্যাপস, নোটস এবং ফাইল ম্যানেজার ব্যবহারের অনুমতি দেওয়া হয়েছে।"
+                "1-hour cooling-off mode is active. Only essential apps are available during this window."
             },
             style = MaterialTheme.typography.bodyMedium.copy(
                 color = TextMuted,
@@ -1375,7 +1375,7 @@ fun CoolingOffScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "স্বাভাবিক মোডে ফিরতে অবশিষ্ট সময় (Countdown)",
+                    text = "Time Remaining",
                     style = MaterialTheme.typography.labelMedium.copy(color = TextMuted)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1407,7 +1407,7 @@ fun CoolingOffScreen(
                 ) {
                     Icon(Icons.Default.Phone, contentDescription = null, tint = GuardGreenText, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "অনুমোদিত জরুরি অ্যাপস (Allowed Apps)",
+                        text = "Allowed Essential Apps",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
@@ -1416,7 +1416,7 @@ fun CoolingOffScreen(
                 }
 
                 Text(
-                    text = "পরবর্তী ১ ঘণ্টার জন্য নিচের প্রয়োজনীয় সেবাগুলো সচল রাখা হয়েছে:",
+                    text = "Available during this cooling-off window:",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, color = TextMuted)
                 )
 
@@ -1430,7 +1430,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("📞 ফোন", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Phone", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -1439,7 +1439,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("💬 এসএমএস", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Messages", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -1448,7 +1448,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("🗺️ ম্যাপস", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Maps", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -1462,7 +1462,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("📝 নোটস", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Notes", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -1471,7 +1471,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("📁 ফাইলস", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Files", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -1480,7 +1480,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("🎵 মিউজিক", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Music", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -1494,7 +1494,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("📖 কুরআন", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Al Quran", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -1503,7 +1503,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("📚 হাদিস", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Al Hadith", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -1512,7 +1512,7 @@ fun CoolingOffScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("🕌 মুসলিম বাংলা", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Muslim Bangla", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1532,7 +1532,7 @@ fun CoolingOffScreen(
                 modifier = Modifier.padding(16.dp)
             ) {
                 Text(
-                    text = "শান্ত হোন ও গভীর শ্বাস নিন",
+                    text = "Pause & Take a Deep Breath",
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         color = GuardGreenText
@@ -1540,7 +1540,7 @@ fun CoolingOffScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "“মুমিনদের বলুন, তারা যেন তাদের দৃষ্টিকে সংযত রাখে এবং তাদের লজ্জাস্থানের হেফাজত করে। এটাই তাদের জন্য অধিকতর পবিত্র।”\n— (সূরা আন-নূর: ৩০)",
+                    text = "“Tell the believing men to lower their gaze and guard their modesty. That is purer for them.”\n— Surah An-Nur (24:30)",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = TextPrimary,
                         lineHeight = 18.sp,
@@ -1549,7 +1549,7 @@ fun CoolingOffScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "পরামর্শ: একটু হেঁটে আসুন, চোখে-মুখে ঠান্ডা পানির ঝাপটা দিন বা অযু করে ২ রাকাত নামাজ আদায় করুন। এই ক্ষণস্থায়ী মানসিক প্ররোচনা কিছুক্ষণের মধ্যেই কেটে যাবে ইনশাআল্লাহ।",
+                    text = "Tip: Step away for a short walk, make wudu, or pray two rak'ahs. This passing urge will fade shortly, InshaAllah.",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = TextMuted,
                         lineHeight = 16.sp
@@ -1606,7 +1606,7 @@ private fun launchEmergencyApp(context: Context, appType: String) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                 } else {
-                    Toast.makeText(context, "নোটস অ্যাপ পাওয়া যায়নি (Notes app not found)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Notes app not found", Toast.LENGTH_SHORT).show()
                 }
             }
             "files" -> {
@@ -1634,7 +1634,7 @@ private fun launchEmergencyApp(context: Context, appType: String) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                 } else {
-                    Toast.makeText(context, "আল কুরআন অ্যাপ ইনস্টল নেই", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Al Quran app is not installed", Toast.LENGTH_SHORT).show()
                 }
             }
             "hadith" -> {
@@ -1644,7 +1644,7 @@ private fun launchEmergencyApp(context: Context, appType: String) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                 } else {
-                    Toast.makeText(context, "আল হাদিস অ্যাপ ইনস্টল নেই", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Al Hadith app is not installed", Toast.LENGTH_SHORT).show()
                 }
             }
             "muslimbangla" -> {
@@ -1654,13 +1654,13 @@ private fun launchEmergencyApp(context: Context, appType: String) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                 } else {
-                    Toast.makeText(context, "মুসলিম বাংলা অ্যাপ ইনস্টল নেই", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Muslim Bangla app is not installed", Toast.LENGTH_SHORT).show()
                 }
             }
         }
 
 
     } catch (e: Exception) {
-        Toast.makeText(context, "অ্যাপটি খুলতে ব্যর্থ হয়েছে: ${e.message}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Could not open app: ${e.message}", Toast.LENGTH_SHORT).show()
     }
 }

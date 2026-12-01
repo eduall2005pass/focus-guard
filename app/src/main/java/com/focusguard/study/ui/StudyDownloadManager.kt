@@ -13,9 +13,11 @@ import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.focusguard.study.filter.StudyNavigationGuard
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Locale
 import java.util.regex.Pattern
 
 class StudyDownloadManager(private val context: Context) {
@@ -32,8 +34,53 @@ class StudyDownloadManager(private val context: Context) {
             "com.samsung.android.app.notes"
         )
 
+        val BLOCKED_DOWNLOAD_EXTENSIONS = setOf(
+            "apk", "xapk", "apks", "aab", "html", "htm", "svg", "js", "mjs", "dex", "jar", "sh"
+        )
+
+        val BLOCKED_DOWNLOAD_MIME_TYPES = setOf(
+            "application/vnd.android.package-archive",
+            "application/vnd.android.aab",
+            "application/x-apk",
+            "text/html",
+            "application/xhtml+xml",
+            "image/svg+xml",
+            "text/javascript",
+            "application/javascript",
+            "application/x-javascript",
+            "application/ecmascript",
+            "text/ecmascript",
+            "application/java-archive",
+            "application/x-sh",
+            "text/x-shellscript",
+            "application/dalvik",
+            "application/x-dex"
+        )
+
         private val RFC5987_FILENAME_PATTERN = Pattern.compile("filename\\*=(?:UTF-8|utf-8)''([^;]+)")
         private val STANDARD_FILENAME_PATTERN = Pattern.compile("filename=\"?([^\";]+)\"?")
+
+        fun isBlockedExtension(fileName: String?): Boolean {
+            if (fileName.isNullOrBlank()) return false
+            val clean = fileName.trim().lowercase(Locale.US)
+            val dotIdx = clean.lastIndexOf('.')
+            if (dotIdx == -1 || dotIdx >= clean.length - 1) return false
+            val ext = clean.substring(dotIdx + 1)
+            return BLOCKED_DOWNLOAD_EXTENSIONS.contains(ext)
+        }
+
+        fun isBlockedMimeType(mimeType: String?): Boolean {
+            if (mimeType.isNullOrBlank()) return false
+            val baseMime = mimeType.lowercase(Locale.US).split(";")[0].trim()
+            return BLOCKED_DOWNLOAD_MIME_TYPES.contains(baseMime)
+        }
+
+        private fun extractDataUriMimeType(base64Data: String): String? {
+            if (!base64Data.startsWith("data:", ignoreCase = true)) return null
+            val header = base64Data.substringAfter("data:", "").substringBefore(",", "")
+            if (header.isBlank()) return null
+            return header.substringBefore(";").trim().lowercase(Locale.US).takeIf { it.isNotEmpty() }
+        }
 
         /**
          * Resolves the most accurate and readable filename for an educational resource.
@@ -68,7 +115,7 @@ class StudyDownloadManager(private val context: Context) {
                     for (param in query.split("&")) {
                         val kv = param.split("=")
                         if (kv.size == 2) {
-                            val key = kv[0].lowercase()
+                            val key = kv[0].lowercase(Locale.US)
                             if (key == "name" || key == "filename" || key == "file" || key == "title") {
                                 val decoded = try { URLDecoder.decode(kv[1], "UTF-8") } catch (_: Exception) { kv[1] }
                                 if (decoded.isNotBlank()) {
@@ -138,7 +185,7 @@ class StudyDownloadManager(private val context: Context) {
 
         fun mimeTypeToExtension(mimeType: String?): String? {
             if (mimeType.isNullOrBlank()) return null
-            val m = mimeType.lowercase().split(";")[0].trim()
+            val m = mimeType.lowercase(Locale.US).split(";")[0].trim()
             return when (m) {
                 "application/pdf" -> "pdf"
                 "application/epub+zip" -> "epub"
@@ -194,9 +241,26 @@ class StudyDownloadManager(private val context: Context) {
         preferredFileName: String? = null
     ): Long {
         try {
-            val cleanFileName = resolveFileName(url, contentDisposition, mimeType, preferredFileName)
+            val parsedUri = Uri.parse(url)
+            val scheme = parsedUri.scheme?.lowercase(Locale.US) ?: ""
+            if (scheme != "http" && scheme != "https") {
+                Log.w(TAG, "Blocked download with unsupported scheme: $scheme")
+                Toast.makeText(context, "Download blocked: unsupported URL scheme", Toast.LENGTH_SHORT).show()
+                return -1L
+            }
 
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
+            val cleanFileName = resolveFileName(url, contentDisposition, mimeType, preferredFileName)
+            if (isBlockedMimeType(mimeType) ||
+                isBlockedExtension(cleanFileName) ||
+                isBlockedExtension(preferredFileName) ||
+                StudyNavigationGuard.hasDangerousDownloadExtension(url)
+            ) {
+                Log.w(TAG, "Blocked dangerous download: file=$cleanFileName, mime=$mimeType, url=$url")
+                Toast.makeText(context, "Download blocked: file type not allowed", Toast.LENGTH_SHORT).show()
+                return -1L
+            }
+
+            val request = DownloadManager.Request(parsedUri).apply {
                 setTitle(cleanFileName)
                 setDescription("Educational study resource download")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -232,7 +296,7 @@ class StudyDownloadManager(private val context: Context) {
 
     /**
      * Saves a blob or data URI downloaded in-page via JavaScript FileReader/fetch
-     * directly into the public Downloads directory and registers it with DownloadManager.
+     * directly into the public Downloads directory.
      */
     fun saveBlob(
         base64Data: String,
@@ -240,20 +304,35 @@ class StudyDownloadManager(private val context: Context) {
         mimeType: String? = null
     ): Boolean {
         try {
+            val dataUriMime = extractDataUriMimeType(base64Data)
+            val initialName = if (!rawFileName.isNullOrBlank()) {
+                sanitizeFileName(rawFileName)
+            } else {
+                "study_document_${System.currentTimeMillis()}"
+            }
+            val finalName = ensureExtension(initialName, mimeType ?: dataUriMime)
+
+            if (isBlockedMimeType(mimeType) ||
+                isBlockedMimeType(dataUriMime) ||
+                isBlockedExtension(rawFileName) ||
+                isBlockedExtension(initialName) ||
+                isBlockedExtension(finalName)
+            ) {
+                Log.w(TAG, "Blocked dangerous blob download: file=$finalName, mime=$mimeType, dataUriMime=$dataUriMime")
+                Toast.makeText(context, "Download blocked: file type not allowed", Toast.LENGTH_SHORT).show()
+                return false
+            }
+
             val pureBase64 = if (base64Data.contains(",")) {
                 base64Data.substringAfter(",")
             } else {
                 base64Data
             }
             val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
-            val initialName = if (!rawFileName.isNullOrBlank()) {
-                sanitizeFileName(rawFileName)
-            } else {
-                "study_document_${System.currentTimeMillis()}"
-            }
-            val finalName = ensureExtension(initialName, mimeType)
 
-            val cleanMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            val cleanMime = mimeType?.takeIf { it.isNotBlank() }
+                ?: dataUriMime?.takeIf { it.isNotBlank() }
+                ?: "application/octet-stream"
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, finalName)
                 put(MediaStore.Downloads.MIME_TYPE, cleanMime)
@@ -340,8 +419,8 @@ class StudyDownloadManager(private val context: Context) {
     }
 
     private fun isBrowserPackage(pkg: String): Boolean {
-        val lower = pkg.lowercase()
+        val lower = pkg.lowercase(Locale.US)
         return lower.contains("chrome") || lower.contains("firefox") || lower.contains("browser") ||
-               lower.contains("opera") || lower.contains("brave") || lower.contains("edge")
+            lower.contains("opera") || lower.contains("brave") || lower.contains("edge")
     }
 }

@@ -1,6 +1,7 @@
 package com.focusguard.data.repository
 
 import android.content.Context
+import android.os.UserManager
 import android.util.Log
 import com.focusguard.data.model.AppCategory
 import org.json.JSONArray
@@ -22,7 +23,19 @@ data class ApprovedAppEntry(
 
 class ApprovedAppRegistry(private val context: Context) {
 
-    private val registryFile = File(context.filesDir, "approved_app_registry.json")
+    private val registryFile: File by lazy {
+        val dir = try {
+            val um = context.getSystemService(UserManager::class.java)
+            if (um != null && !um.isUserUnlocked) {
+                context.createDeviceProtectedStorageContext().filesDir
+            } else {
+                context.filesDir
+            }
+        } catch (_: Exception) {
+            context.createDeviceProtectedStorageContext().filesDir
+        }
+        File(dir, "approved_app_registry.json")
+    }
 
     companion object {
         private const val TAG = "FocusGuard_Registry"
@@ -81,6 +94,7 @@ class ApprovedAppRegistry(private val context: Context) {
 
             // Google Productivity
             ApprovedAppEntry("com.google.android.apps.translate", "Google Translate", AppCategory.GOOGLE_PRODUCTIVITY, isPredefined = true),
+            ApprovedAppEntry("com.boimate.app", "BoiMate", AppCategory.AI_STUDY, isPredefined = true),
             ApprovedAppEntry("com.google.android.apps.authenticator2", "Google Authenticator", AppCategory.GOOGLE_PRODUCTIVITY, isPredefined = true),
             ApprovedAppEntry("com.google.android.gm", "Gmail", AppCategory.GOOGLE_PRODUCTIVITY, isPredefined = true, note = "Email & Communication"),
             ApprovedAppEntry("com.google.android.apps.docs", "Google Drive", AppCategory.GOOGLE_PRODUCTIVITY, isPredefined = true),
@@ -110,6 +124,9 @@ class ApprovedAppRegistry(private val context: Context) {
             ApprovedAppEntry("com.samsung.android.app.contacts", "Contacts (Samsung)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
             ApprovedAppEntry("com.google.android.GoogleCamera", "Camera (Google)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
             ApprovedAppEntry("com.sec.android.app.camera", "Camera (Samsung)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
+            ApprovedAppEntry("com.sec.android.gallery3d", "Gallery (Samsung)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
+            ApprovedAppEntry("com.samsung.android.calendar", "Calendar (Samsung)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
+            ApprovedAppEntry("com.sec.android.app.voicenote", "Voice Recorder (Samsung)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
             ApprovedAppEntry("com.google.android.apps.nbu.files", "Files by Google", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
             ApprovedAppEntry("com.sec.android.app.myfiles", "My Files (Samsung)", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),
             ApprovedAppEntry("com.google.android.deskclock", "Clock", AppCategory.ESSENTIAL_SYSTEM, isPredefined = true, isEssential = true),

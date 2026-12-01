@@ -31,18 +31,20 @@ class PackageChangeReceiver : BroadcastReceiver() {
             val suspended = controller.suspendImmediatelyIfUnauthorized(packageName)
             if (suspended) {
                 Handler(Looper.getMainLooper()).post {
+                    val appLabel = try {
+                        val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+                        context.packageManager.getApplicationLabel(appInfo).toString()
+                    } catch (_: Exception) {
+                        packageName
+                    }
                     try {
-                        val appLabel = try {
-                            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
-                            context.packageManager.getApplicationLabel(appInfo).toString()
-                        } catch (_: Exception) { packageName }
-
                         Toast.makeText(
                             context,
-                            "⚠️ Focus Guard: '$appLabel' অনুমোদিত নয় এবং লক করা হয়েছে। আপনি চাইলে এটি আনইনস্টল করে দিতে পারেন।",
+                            "Focus Guard: '$appLabel' is not allowed and has been suspended. You can uninstall it anytime.",
                             Toast.LENGTH_LONG
                         ).show()
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                    }
                 }
             }
 

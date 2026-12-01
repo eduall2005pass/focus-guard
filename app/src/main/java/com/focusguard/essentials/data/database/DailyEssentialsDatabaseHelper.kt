@@ -13,7 +13,7 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "daily_essentials.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
         const val TABLE_SALAH = "daily_salah"
         const val TABLE_BOOKS = "books"
@@ -21,11 +21,29 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
         const val TABLE_QURAN_HADITH = "daily_quran_hadith"
         const val TABLE_QAZA_SETTINGS = "qaza_settings"
         const val TABLE_QAZA_DAILY = "daily_qaza"
+        const val TABLE_TUITIONS = "tuitions"
+        const val TABLE_TUITION_ATTENDANCE = "tuition_attendance"
+        const val TABLE_TUITION_PAYMENTS = "tuition_payments"
+
+        @Volatile
+        private var instance: DailyEssentialsDatabaseHelper? = null
+
+        fun getInstance(context: Context): DailyEssentialsDatabaseHelper {
+            return instance ?: synchronized(this) {
+                instance ?: DailyEssentialsDatabaseHelper(context.applicationContext).also {
+                    instance = it
+                }
+            }
+        }
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        try {
+            db.enableWriteAheadLogging()
+        } catch (_: Exception) {
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -127,9 +145,50 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
             VALUES (1, 0, '2026-11-01', 0, 0, 0, 0, 0, ${System.currentTimeMillis()});
             """.trimIndent()
         )
+
+        createTuitionTables(db)
+    }
+
+    private fun createTuitionTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_TUITIONS (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_TUITION_ATTENDANCE (
+                tuition_id TEXT NOT NULL,
+                date TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (tuition_id, date),
+                FOREIGN KEY(tuition_id) REFERENCES $TABLE_TUITIONS(id) ON DELETE CASCADE
+            );
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_TUITION_PAYMENTS (
+                tuition_id TEXT NOT NULL,
+                date TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (tuition_id, date),
+                FOREIGN KEY(tuition_id) REFERENCES $TABLE_TUITIONS(id) ON DELETE CASCADE
+            );
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Handle migration when upgrading schema
+        if (oldVersion < 2) {
+            createTuitionTables(db)
+        }
     }
 }

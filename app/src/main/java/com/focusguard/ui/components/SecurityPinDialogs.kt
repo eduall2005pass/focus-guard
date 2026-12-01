@@ -1,21 +1,14 @@
 package com.focusguard.ui.components
 
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -23,10 +16,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focusguard.data.security.SecurityPinManager
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.ui.screens.AdminConsoleDialog
 import com.focusguard.ui.theme.*
+import kotlinx.coroutines.delay
 
 @Composable
 fun SetSecurityPinDialog(
@@ -40,99 +38,108 @@ fun SetSecurityPinDialog(
     var confirmPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
-        onDismissRequest = {
-            if (allowDismiss) onDismiss()
-        },
-        icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GuardGreenText) },
-        title = {
-            Text(
-                text = "সিকিউরিটি পিন সেট করুন",
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    FocusGuardTheme {
+        AlertDialog(
+            onDismissRequest = {
+                if (allowDismiss) onDismiss()
+            },
+            properties = DialogProperties(
+                dismissOnBackPress = allowDismiss,
+                dismissOnClickOutside = allowDismiss
+            ),
+            icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GuardGreenText) },
+            title = {
                 Text(
-                    text = "Focus Guard প্যারেন্টাল কন্ট্রোল এবং সিকিউরিটি সেটিংস অ্যাক্সেস সুরক্ষিত রাখতে একটি ৪-৮ ডিজিটের সিকিউরিটি পিন তৈরি করুন।",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
+                    text = "Set Security PIN",
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
                 )
-
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = {
-                        if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
-                            pin = it
-                            errorMessage = null
-                        }
-                    },
-                    label = { Text("নতুন পিন (৪-৮ ডিজিট)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = {
-                        if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
-                            confirmPin = it
-                            errorMessage = null
-                        }
-                    },
-                    label = { Text("পিন পুনরায় লিখুন (Confirm PIN)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (errorMessage != null) {
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
+                        text = "Create a 4–8 digit PIN to protect Focus Guard security settings.",
                         style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
+                        color = TextMuted
                     )
+
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = {
+                            if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
+                                pin = it
+                                errorMessage = null
+                            }
+                        },
+                        label = { Text("New PIN (4–8 digits)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = {
+                            if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
+                                confirmPin = it
+                                errorMessage = null
+                            }
+                        },
+                        label = { Text("Confirm PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (pin.length < SecurityPinManager.MIN_PIN_LENGTH) {
-                        errorMessage = "পিন কমপক্ষে ৪ ডিজিটের হতে হবে"
-                        return@Button
-                    }
-                    if (pin != confirmPin) {
-                        errorMessage = "দুটো পিন মিলছে না!"
-                        return@Button
-                    }
-                    if (pinManager.setPin(pin)) {
-                        Toast.makeText(context, "সিকিউরিটি পিন সফলভাবে সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
-                        onPinSetSuccess()
-                    } else {
-                        errorMessage = "পিন সেভ করা সম্ভব হয়নি"
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GuardGreenContainer, contentColor = GuardGreenText)
-            ) {
-                Text("পিন সেভ করুন", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = if (allowDismiss) {
-            {
-                TextButton(onClick = onDismiss) {
-                    Text("বাতিল", color = TextMuted)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (pin.length < SecurityPinManager.MIN_PIN_LENGTH) {
+                            errorMessage = "PIN must be at least 4 digits"
+                            return@Button
+                        }
+                        if (pin != confirmPin) {
+                            errorMessage = "PINs do not match"
+                            return@Button
+                        }
+                        if (pinManager.setPin(pin)) {
+                            Toast.makeText(context, "Security PIN saved", Toast.LENGTH_SHORT).show()
+                            onPinSetSuccess()
+                        } else {
+                            errorMessage = "Could not save PIN"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GuardGreenContainer,
+                        contentColor = GuardGreenText
+                    )
+                ) {
+                    Text("Save PIN", fontWeight = FontWeight.Bold)
                 }
-            }
-        } else null,
-        containerColor = DarkSurface,
-        textContentColor = TextPrimary
-    )
+            },
+            dismissButton = if (allowDismiss) {
+                {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = TextMuted)
+                    }
+                }
+            } else null,
+            containerColor = DarkSurface,
+            textContentColor = TextPrimary
+        )
+    }
 }
 
 @Composable
@@ -143,73 +150,104 @@ fun EnterSecurityPinDialog(
 ) {
     var pin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var lockoutSeconds by remember { mutableIntStateOf(pinManager.getRemainingLockoutSeconds()) }
 
-    AlertDialog(
-        onDismissRequest = onCancel,
-        icon = { Icon(Icons.Default.Password, contentDescription = null, tint = GuardGreenText) },
-        title = {
-            Text(
-                text = "সিকিউরিটি পিন দিন",
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LaunchedEffect(lockoutSeconds) {
+        if (lockoutSeconds > 0) {
+            delay(1000L)
+            lockoutSeconds = pinManager.getRemainingLockoutSeconds()
+        }
+    }
+
+    FocusGuardTheme {
+        AlertDialog(
+            onDismissRequest = onCancel,
+            icon = { Icon(Icons.Default.Password, contentDescription = null, tint = GuardGreenText) },
+            title = {
                 Text(
-                    text = "প্যারেন্টাল কন্ট্রোল সেটিংস অ্যাক্সেস করতে আপনার সিকিউরিটি পিন প্রদান করুন।",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
+                    text = "Enter Security PIN",
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
                 )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Enter your security PIN to access protected settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
 
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = {
-                        if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
-                            pin = it
-                            errorMessage = null
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = {
+                            if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
+                                pin = it
+                                errorMessage = null
+                            }
+                        },
+                        enabled = lockoutSeconds <= 0,
+                        label = { Text("Security PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    val displayError = if (lockoutSeconds > 0) {
+                        "Too many failed attempts. Try again in ${lockoutSeconds}s."
+                    } else {
+                        errorMessage
+                    }
+                    if (displayError != null) {
+                        Text(
+                            text = displayError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = lockoutSeconds <= 0,
+                    onClick = {
+                        val remaining = pinManager.getRemainingLockoutSeconds()
+                        if (remaining > 0) {
+                            lockoutSeconds = remaining
+                            return@Button
+                        }
+                        if (pinManager.verifyPin(pin)) {
+                            onPinVerified()
+                        } else {
+                            pin = ""
+                            val updatedLockout = pinManager.getRemainingLockoutSeconds()
+                            if (updatedLockout > 0) {
+                                lockoutSeconds = updatedLockout
+                                errorMessage = null
+                            } else {
+                                errorMessage = "Incorrect PIN. Please try again."
+                            }
                         }
                     },
-                    label = { Text("সিকিউরিটি পিন") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GuardGreenContainer,
+                        contentColor = GuardGreenText
                     )
+                ) {
+                    Text("Unlock", fontWeight = FontWeight.Bold)
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (pinManager.verifyPin(pin)) {
-                        onPinVerified()
-                    } else {
-                        pin = ""
-                        errorMessage = "ভুল পিন! সঠিক সিকিউরিটি পিন দিন।"
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GuardGreenContainer, contentColor = GuardGreenText)
-            ) {
-                Text("আনলক করুন", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onCancel) {
-                Text("বাতিল", color = TextMuted)
-            }
-        },
-        containerColor = DarkSurface,
-        textContentColor = TextPrimary
-    )
+            },
+            dismissButton = {
+                TextButton(onClick = onCancel) {
+                    Text("Cancel", color = TextMuted)
+                }
+            },
+            containerColor = DarkSurface,
+            textContentColor = TextPrimary
+        )
+    }
 }
 
 @Composable
@@ -223,121 +261,152 @@ fun ChangeSecurityPinDialog(
     var newPin by remember { mutableStateOf("") }
     var confirmNewPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var lockoutSeconds by remember { mutableIntStateOf(pinManager.getRemainingLockoutSeconds()) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Password, contentDescription = null, tint = GuardGreenText) },
-        title = {
-            Text(
-                text = "সিকিউরিটি পিন পরিবর্তন",
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = oldPin,
-                    onValueChange = {
-                        if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
-                            oldPin = it
-                            errorMessage = null
-                        }
-                    },
-                    label = { Text("বর্তমান পিন (Old PIN)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+    LaunchedEffect(lockoutSeconds) {
+        if (lockoutSeconds > 0) {
+            delay(1000L)
+            lockoutSeconds = pinManager.getRemainingLockoutSeconds()
+        }
+    }
+
+    FocusGuardTheme {
+        AlertDialog(
+            onDismissRequest = {
+                if (allowDismiss) onDismiss()
+            },
+            properties = DialogProperties(
+                dismissOnBackPress = allowDismiss,
+                dismissOnClickOutside = allowDismiss
+            ),
+            icon = { Icon(Icons.Default.Password, contentDescription = null, tint = GuardGreenText) },
+            title = {
+                Text(
+                    text = "Change Security PIN",
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
                 )
-
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = {
-                        if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
-                            newPin = it
-                            errorMessage = null
-                        }
-                    },
-                    label = { Text("নতুন পিন (New PIN)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = confirmNewPin,
-                    onValueChange = {
-                        if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
-                            confirmNewPin = it
-                            errorMessage = null
-                        }
-                    },
-                    label = { Text("নতুন পিন পুনরায় লিখুন (Confirm)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = oldPin,
+                        onValueChange = {
+                            if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
+                                oldPin = it
+                                errorMessage = null
+                            }
+                        },
+                        enabled = lockoutSeconds <= 0,
+                        label = { Text("Current PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (!pinManager.verifyPin(oldPin)) {
-                        errorMessage = "বর্তমান পিনটি সঠিক নয়"
-                        return@Button
-                    }
-                    if (newPin.length < SecurityPinManager.MIN_PIN_LENGTH) {
-                        errorMessage = "নতুন পিন কমপক্ষে ৪ ডিজিট হতে হবে"
-                        return@Button
-                    }
-                    if (newPin != confirmNewPin) {
-                        errorMessage = "নতুন পিন দুটো মিলছে না"
-                        return@Button
-                    }
-                    if (pinManager.changePin(oldPin, newPin)) {
-                        Toast.makeText(context, "পিন সফলভাবে পরিবর্তন করা হয়েছে", Toast.LENGTH_SHORT).show()
-                        onDismiss()
+
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = {
+                            if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
+                                newPin = it
+                                errorMessage = null
+                            }
+                        },
+                        enabled = lockoutSeconds <= 0,
+                        label = { Text("New PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = confirmNewPin,
+                        onValueChange = {
+                            if (it.length <= SecurityPinManager.MAX_PIN_LENGTH && it.all { char -> char.isDigit() }) {
+                                confirmNewPin = it
+                                errorMessage = null
+                            }
+                        },
+                        enabled = lockoutSeconds <= 0,
+                        label = { Text("Confirm New PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    val displayError = if (lockoutSeconds > 0) {
+                        "Too many failed attempts. Try again in ${lockoutSeconds}s."
                     } else {
-                        errorMessage = "পিন পরিবর্তন ব্যর্থ হয়েছে"
+                        errorMessage
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GuardGreenContainer, contentColor = GuardGreenText)
-            ) {
-                Text("পরিবর্তন করুন", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = if (allowDismiss) {
-            {
-                TextButton(onClick = onDismiss) {
-                    Text("বাতিল", color = TextMuted)
+                    if (displayError != null) {
+                        Text(
+                            text = displayError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-            }
-        } else null,
-        containerColor = DarkSurface,
-        textContentColor = TextPrimary
-    )
+            },
+            confirmButton = {
+                Button(
+                    enabled = lockoutSeconds <= 0,
+                    onClick = {
+                        val remaining = pinManager.getRemainingLockoutSeconds()
+                        if (remaining > 0) {
+                            lockoutSeconds = remaining
+                            return@Button
+                        }
+                        if (!pinManager.verifyPin(oldPin)) {
+                            val updatedLockout = pinManager.getRemainingLockoutSeconds()
+                            if (updatedLockout > 0) {
+                                lockoutSeconds = updatedLockout
+                                errorMessage = null
+                            } else {
+                                errorMessage = "Current PIN is incorrect"
+                            }
+                            return@Button
+                        }
+                        if (newPin.length < SecurityPinManager.MIN_PIN_LENGTH) {
+                            errorMessage = "New PIN must be at least 4 digits"
+                            return@Button
+                        }
+                        if (newPin != confirmNewPin) {
+                            errorMessage = "New PINs do not match"
+                            return@Button
+                        }
+                        if (pinManager.setPin(newPin)) {
+                            Toast.makeText(context, "PIN changed successfully", Toast.LENGTH_SHORT).show()
+                            onDismiss()
+                        } else {
+                            errorMessage = "Could not change PIN"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GuardGreenContainer,
+                        contentColor = GuardGreenText
+                    )
+                ) {
+                    Text("Update PIN", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = if (allowDismiss) {
+                {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = TextMuted)
+                    }
+                }
+            } else null,
+            containerColor = DarkSurface,
+            textContentColor = TextPrimary
+        )
+    }
 }
 
-/**
- * 3-Dot Security Menu placed beside Focus Guard header.
- * Gated by Focus Guard Security PIN:
- * User must verify Focus Guard PIN before entering the menu.
- * Contains EXACTLY 2 options:
- * 1. Settings-এর Parental Control option-এর access on/off করা
- * 2. Focus Guard-এর সিকিউরিটি পিন পরিবর্তন (Change PIN)
- */
 @Composable
 fun SecurityThreeDotMenu(
     modifier: Modifier = Modifier,
@@ -346,12 +415,44 @@ fun SecurityThreeDotMenu(
     dpcController: DevicePolicyController? = null
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val actualPinManager = pinManager ?: remember { SecurityPinManager(context) }
     val actualDpcController = dpcController ?: remember { DevicePolicyController(context) }
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
     var showSecurityOptionsDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                showPinDialog = false
+                showSetPinDialog = false
+                showSecurityOptionsDialog = false
+                showChangePinDialog = false
+                SecurityPinManager.lockSession()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    if (showSetPinDialog) {
+        SetSecurityPinDialog(
+            pinManager = actualPinManager,
+            allowDismiss = true,
+            onPinSetSuccess = {
+                showSetPinDialog = false
+                showSecurityOptionsDialog = true
+            },
+            onDismiss = {
+                showSetPinDialog = false
+            }
+        )
+    }
 
     if (showPinDialog) {
         EnterSecurityPinDialog(
@@ -367,198 +468,15 @@ fun SecurityThreeDotMenu(
     }
 
     if (showSecurityOptionsDialog) {
-        var isParentalBlocked by remember { mutableStateOf(actualDpcController.isParentalControlAccessBlocked()) }
-        var isResetBlocked by remember { mutableStateOf(actualDpcController.isFactoryResetBlocked()) }
-        var isAdbBlocked by remember { mutableStateOf(actualDpcController.isAdbDebuggingBlocked()) }
-
-        AlertDialog(
-            onDismissRequest = { showSecurityOptionsDialog = false },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = GuardGreenText,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Text(
-                        text = "সিকিউরিটি মেনু",
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                }
+        AdminConsoleDialog(
+            dpcController = actualDpcController,
+            onChangePin = {
+                showSecurityOptionsDialog = false
+                showChangePinDialog = true
             },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "পিন যাচাই সফল হয়েছে। একটি অপশন নির্বাচন করুন:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextMuted
-                    )
-
-                    // 1. Settings Parental Control Access Toggle (On/Off)
-                    OutlinedButton(
-                        onClick = {
-                            val newTarget = !isParentalBlocked
-                            val success = actualDpcController.setParentalControlAccessBlocked(newTarget)
-                            if (success) {
-                                isParentalBlocked = newTarget
-                                val msg = if (newTarget) {
-                                    "প্যারেন্টাল কন্ট্রোল অ্যাক্সেস বন্ধ করা হয়েছে (Action Not Allowed)।"
-                                } else {
-                                    "প্যারেন্টাল কন্ট্রোল অ্যাক্সেস চালু করা হয়েছে (Allowed)।"
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "ডিভাইস ওনার অনুমতি প্রয়োজন।", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isParentalBlocked) Color(0xFFFFB74D) else GuardGreenText
-                        ),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            if (isParentalBlocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text(
-                                if (isParentalBlocked) "প্যারেন্টাল কন্ট্রোল আনব্লক করুন (Unblock)" else "প্যারেন্টাল কন্ট্রোল ব্লক করুন (Block Access)",
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                if (isParentalBlocked) "স্ট্যাটাস: ব্লকড (Action Not Allowed) 🔒" else "স্ট্যাটাস: সচল (Allowed) 🔓",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isParentalBlocked) Color(0xFFFFB74D) else GuardGreenText
-                            )
-                        }
-                    }
-
-                    // 2. Settings Factory Reset Access Toggle (Direct DPC Policy)
-                    OutlinedButton(
-                        onClick = {
-                            val newTarget = !isResetBlocked
-                            val success = actualDpcController.setFactoryResetBlocked(newTarget)
-                            if (success) {
-                                isResetBlocked = newTarget
-                                val msg = if (newTarget) {
-                                    "ফ্যাক্টরি রিসেট ব্লক করা হয়েছে (Action Not Allowed)।"
-                                } else {
-                                    "ফ্যাক্টরি রিসেট সচল করা হয়েছে (Allowed)।"
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "ডিভাইস ওনার অনুমতি প্রয়োজন।", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isResetBlocked) Color(0xFFFFB74D) else GuardGreenText
-                        ),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            if (isResetBlocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text(
-                                if (isResetBlocked) "ফ্যাক্টরি রিসেট আনব্লক করুন (Allow Reset)" else "ফ্যাক্টরি রিসেট ব্লক করুন (Block Reset)",
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                if (isResetBlocked) "স্ট্যাটাস: ব্লকড (Action Not Allowed) 🔒" else "স্ট্যাটাস: সচল (Allowed) 🔓",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isResetBlocked) Color(0xFFFFB74D) else GuardGreenText
-                            )
-                        }
-                    }
-
-                    // 3. Settings ADB USB Debugging Access Toggle (Direct DPC Policy)
-                    OutlinedButton(
-                        onClick = {
-                            val newTarget = !isAdbBlocked
-                            val success = actualDpcController.setAdbDebuggingBlocked(newTarget)
-                            if (success) {
-                                isAdbBlocked = newTarget
-                                val msg = if (newTarget) {
-                                    "USB ডিবাগিং (ADB) ব্লক করা হয়েছে (DISALLOW_DEBUGGING_FEATURES)।"
-                                } else {
-                                    "USB ডিবাগিং (ADB) সচল করা হয়েছে (Allowed)।"
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "ডিভাইস ওনার অনুমতি প্রয়োজন।", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isAdbBlocked) Color(0xFFFFB74D) else GuardGreenText
-                        ),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            if (isAdbBlocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text(
-                                if (isAdbBlocked) "USB ডিবাগিং আনব্লক করুন (Allow ADB)" else "USB ডিবাগিং ব্লক করুন (Block ADB)",
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                if (isAdbBlocked) "স্ট্যাটাস: ব্লকড (DISALLOW_DEBUGGING_FEATURES) 🔒" else "স্ট্যাটাস: সচল (Allowed) 🔓",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isAdbBlocked) Color(0xFFFFB74D) else GuardGreenText
-                            )
-                        }
-                    }
-
-                    // 4. Focus Guard Security PIN Change (Not Parental Control PIN)
-                    OutlinedButton(
-                        onClick = {
-                            showSecurityOptionsDialog = false
-                            showChangePinDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardGreenText),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Password, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text("পিন পরিবর্তন (Change PIN)", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Focus Guard-এর সিকিউরিটি পিন পরিবর্তন করুন",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showSecurityOptionsDialog = false }) {
-                    Text("বন্ধ করুন", color = TextMuted)
-                }
-            },
-            containerColor = DarkSurface,
-            textContentColor = TextPrimary
+            onDismiss = {
+                showSecurityOptionsDialog = false
+            }
         )
     }
 
@@ -570,7 +488,15 @@ fun SecurityThreeDotMenu(
     }
 
     Box(modifier = modifier) {
-        IconButton(onClick = { showPinDialog = true }) {
+        IconButton(
+            onClick = {
+                if (actualPinManager.isPinSet()) {
+                    showPinDialog = true
+                } else {
+                    showSetPinDialog = true
+                }
+            }
+        ) {
             Icon(
                 Icons.Default.MoreVert,
                 contentDescription = "Security Options",

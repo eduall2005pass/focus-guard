@@ -12,6 +12,9 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name=".FocusGuardApp"
@@ -28,7 +31,8 @@
             android:description="@string/device_admin_description"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_DEVICE_ADMIN"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true">
             <meta-data
                 android:name="android.app.device_admin"
                 android:resource="@xml/device_admin_receiver" />
@@ -36,6 +40,7 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
                 <action android:name="android.app.action.DEVICE_ADMIN_DISABLED" />
                 <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
@@ -43,11 +48,13 @@
         <!-- Boot Receiver for Re-Asserting Policies & Maintenance Commands -->
         <receiver
             android:name=".receiver.BootReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="com.focusguard.action.CLEAR_INSTALL_RESTRICTION" />
                 <action android:name="com.focusguard.action.ENFORCE_POLICY" />
             </intent-filter>
         </receiver>
@@ -55,7 +62,8 @@
         <!-- Package Change Receiver for Event-Driven Enforcement on New Installs -->
         <receiver
             android:name=".receiver.PackageChangeReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true">
             <intent-filter android:priority="999">
                 <action android:name="android.intent.action.PACKAGE_ADDED" />
                 <action android:name="android.intent.action.PACKAGE_REPLACED" />
@@ -71,7 +79,8 @@
             android:description="@string/accessibility_service_description"
             android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
@@ -79,6 +88,51 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <!-- Foreground Watchdog Service for Accessibility Tamper-Protection -->
+        <service
+            android:name=".accessibility.AccessibilityWatchdogService"
+            android:exported="false"
+            android:directBootAware="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Device Owner accessibility tamper-protection and self-healing watchdog" />
+        </service>
+
+        <!-- Watchdog Alarm Receiver -->
+        <receiver
+            android:name=".accessibility.WatchdogAlarmReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
+
+        <!-- Downtime Alarm Receiver -->
+        <receiver
+            android:name=".policy.DowntimeAlarmReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
+
+        <!-- Translucent Admin Action Not Allowed Overlay Activity -->
+        <activity
+            android:name=".accessibility.AdminActionNotAllowedActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:directBootAware="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Sleep Time / Suspended App Details Activity -->
+        <activity
+            android:name=".ui.SleepTimeActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:directBootAware="true"
+            android:theme="@style/Theme.FocusGuard">
+            <intent-filter>
+                <action android:name="android.intent.action.SHOW_SUSPENDED_APP_DETAILS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- FileProvider for viewing downloaded educational PDFs and documents -->
         <provider
@@ -129,6 +183,28 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" />
                 <data android:scheme="https" />
+            </intent-filter>
+        </activity>
+
+        <!-- Device Owner Provisioning Mode Activity -->
+        <activity
+            android:name=".receiver.GetProvisioningModeActivity"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.app.action.GET_PROVISIONING_MODE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Device Owner Admin Policy Compliance Activity -->
+        <activity
+            android:name=".receiver.AdminPolicyComplianceActivity"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

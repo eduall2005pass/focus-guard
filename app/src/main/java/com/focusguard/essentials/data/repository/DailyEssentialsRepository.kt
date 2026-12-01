@@ -7,15 +7,19 @@ import android.database.sqlite.SQLiteDatabase
 import com.focusguard.essentials.data.database.DailyEssentialsDatabaseHelper
 import com.focusguard.essentials.data.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 import java.time.YearMonth
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 class DailyEssentialsRepository(context: Context) {
 
-    private val dbHelper = DailyEssentialsDatabaseHelper(context)
+    companion object {
+        private val dbMutex = Mutex()
+    }
+
+    private val dbHelper = DailyEssentialsDatabaseHelper.getInstance(context)
 
     private val readableDb: SQLiteDatabase
         get() = dbHelper.readableDatabase
@@ -27,7 +31,7 @@ class DailyEssentialsRepository(context: Context) {
     // 1. SALAH
     // ==========================================
 
-    suspend fun getSalahRecord(date: String): DailySalahRecord = withContext(Dispatchers.IO) {
+    private fun getSalahRecordInternal(date: String): DailySalahRecord {
         val cursor = readableDb.query(
             DailyEssentialsDatabaseHelper.TABLE_SALAH,
             null,
@@ -37,7 +41,7 @@ class DailyEssentialsRepository(context: Context) {
             null,
             null
         )
-        cursor.use {
+        return cursor.use {
             if (it.moveToFirst()) {
                 parseSalahRecord(it)
             } else {
@@ -46,7 +50,7 @@ class DailyEssentialsRepository(context: Context) {
         }
     }
 
-    suspend fun saveSalahRecord(record: DailySalahRecord) = withContext(Dispatchers.IO) {
+    private fun saveSalahRecordInternal(record: DailySalahRecord) {
         val values = ContentValues().apply {
             put("date", record.date)
             put("fajr", if (record.fajr) 1 else 0)
@@ -64,11 +68,23 @@ class DailyEssentialsRepository(context: Context) {
         )
     }
 
+    suspend fun getSalahRecord(date: String): DailySalahRecord = withContext(Dispatchers.IO) {
+        getSalahRecordInternal(date)
+    }
+
+    suspend fun saveSalahRecord(record: DailySalahRecord) = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            saveSalahRecordInternal(record)
+        }
+    }
+
     suspend fun toggleSalah(date: String, type: SalahType): DailySalahRecord = withContext(Dispatchers.IO) {
-        val current = getSalahRecord(date)
-        val updated = current.copyWithToggle(type)
-        saveSalahRecord(updated)
-        updated
+        dbMutex.withLock {
+            val current = getSalahRecordInternal(date)
+            val updated = current.copyWithToggle(type)
+            saveSalahRecordInternal(updated)
+            updated
+        }
     }
 
     private fun parseSalahRecord(cursor: Cursor): DailySalahRecord {
@@ -114,7 +130,35 @@ class DailyEssentialsRepository(context: Context) {
         list
     }
 
-    suspend fun getOrCreateBook(title: String, totalPages: Int = 0): Book = withContext(Dispatchers.IO) {
+    private fun saveBookInternal(book: Book) {
+        val updateValues = ContentValues().apply {
+            put("title", book.title.trim())
+            put("total_pages", book.totalPages)
+            put("is_active", if (book.isActive) 1 else 0)
+        }
+        val rowsUpdated = writableDb.update(
+            DailyEssentialsDatabaseHelper.TABLE_BOOKS,
+            updateValues,
+            "id = ?",
+            arrayOf(book.id)
+        )
+        if (rowsUpdated == 0) {
+            val insertValues = ContentValues().apply {
+                put("id", book.id)
+                put("title", book.title.trim())
+                put("total_pages", book.totalPages)
+                put("is_active", if (book.isActive) 1 else 0)
+                put("created_at", book.createdAt)
+            }
+            writableDb.insert(
+                DailyEssentialsDatabaseHelper.TABLE_BOOKS,
+                null,
+                insertValues
+            )
+        }
+    }
+
+    private fun getOrCreateBookInternal(title: String, totalPages: Int = 0): Book {
         val trimmed = title.trim()
         val cursor = readableDb.query(
             DailyEssentialsDatabaseHelper.TABLE_BOOKS,
@@ -136,10 +180,10 @@ class DailyEssentialsRepository(context: Context) {
                 )
                 if (totalPages > 0 && book.totalPages != totalPages) {
                     val updated = book.copy(totalPages = totalPages)
-                    saveBook(updated)
-                    return@withContext updated
+                    saveBookInternal(updated)
+                    return updated
                 }
-                return@withContext book
+                return book
             }
         }
 
@@ -150,37 +194,41 @@ class DailyEssentialsRepository(context: Context) {
             isActive = true,
             createdAt = System.currentTimeMillis()
         )
-        saveBook(newBook)
-        newBook
+        saveBookInternal(newBook)
+        return newBook
+    }
+
+    suspend fun getOrCreateBook(title: String, totalPages: Int = 0): Book = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            getOrCreateBookInternal(title, totalPages)
+        }
     }
 
     suspend fun saveBook(book: Book) = withContext(Dispatchers.IO) {
-        val values = ContentValues().apply {
-            put("id", book.id)
-            put("title", book.title.trim())
-            put("total_pages", book.totalPages)
-            put("is_active", if (book.isActive) 1 else 0)
-            put("created_at", book.createdAt)
+        dbMutex.withLock {
+            saveBookInternal(book)
         }
-        writableDb.insertWithOnConflict(
-            DailyEssentialsDatabaseHelper.TABLE_BOOKS,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
     }
 
     suspend fun deleteBook(bookId: String) = withContext(Dispatchers.IO) {
-        writableDb.delete(
-            DailyEssentialsDatabaseHelper.TABLE_BOOKS,
-            "id = ?",
-            arrayOf(bookId)
-        )
-        writableDb.delete(
-            DailyEssentialsDatabaseHelper.TABLE_READING,
-            "book_id = ?",
-            arrayOf(bookId)
-        )
+        dbMutex.withLock {
+            writableDb.beginTransaction()
+            try {
+                writableDb.delete(
+                    DailyEssentialsDatabaseHelper.TABLE_BOOKS,
+                    "id = ?",
+                    arrayOf(bookId)
+                )
+                writableDb.delete(
+                    DailyEssentialsDatabaseHelper.TABLE_READING,
+                    "book_id = ?",
+                    arrayOf(bookId)
+                )
+                writableDb.setTransactionSuccessful()
+            } finally {
+                writableDb.endTransaction()
+            }
+        }
     }
 
     suspend fun getReadingsForDate(date: String): List<DailyReadingRecord> = withContext(Dispatchers.IO) {
@@ -212,42 +260,79 @@ class DailyEssentialsRepository(context: Context) {
         list
     }
 
-    suspend fun saveReading(date: String, bookTitle: String, pagesRead: Int, totalPages: Int = 0): DailyReadingRecord = withContext(Dispatchers.IO) {
-        val book = getOrCreateBook(bookTitle, totalPages)
-        val id = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
+    suspend fun saveReading(
+        date: String,
+        bookTitle: String,
+        pagesRead: Int,
+        totalPages: Int = 0
+    ): DailyReadingRecord = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            val safePages = pagesRead.coerceAtLeast(0)
+            val book = getOrCreateBookInternal(bookTitle, totalPages)
+            val now = System.currentTimeMillis()
 
-        val values = ContentValues().apply {
-            put("id", id)
-            put("date", date)
-            put("book_id", book.id)
-            put("pages_read", pagesRead)
-            put("updated_at", now)
+            var existingId: String? = null
+            readableDb.query(
+                DailyEssentialsDatabaseHelper.TABLE_READING,
+                arrayOf("id"),
+                "date = ? AND book_id = ?",
+                arrayOf(date, book.id),
+                null,
+                null,
+                null
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    existingId = c.getString(0)
+                }
+            }
+
+            val finalId = existingId ?: UUID.randomUUID().toString()
+            if (existingId != null) {
+                val upd = ContentValues().apply {
+                    put("pages_read", safePages)
+                    put("updated_at", now)
+                }
+                writableDb.update(
+                    DailyEssentialsDatabaseHelper.TABLE_READING,
+                    upd,
+                    "id = ?",
+                    arrayOf(finalId)
+                )
+            } else {
+                val values = ContentValues().apply {
+                    put("id", finalId)
+                    put("date", date)
+                    put("book_id", book.id)
+                    put("pages_read", safePages)
+                    put("updated_at", now)
+                }
+                writableDb.insert(
+                    DailyEssentialsDatabaseHelper.TABLE_READING,
+                    null,
+                    values
+                )
+            }
+
+            DailyReadingRecord(
+                id = finalId,
+                date = date,
+                bookId = book.id,
+                bookTitle = book.title,
+                pagesRead = safePages,
+                totalPages = book.totalPages,
+                updatedAt = now
+            )
         }
-        writableDb.insertWithOnConflict(
-            DailyEssentialsDatabaseHelper.TABLE_READING,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
-
-        DailyReadingRecord(
-            id = id,
-            date = date,
-            bookId = book.id,
-            bookTitle = book.title,
-            pagesRead = pagesRead,
-            totalPages = book.totalPages,
-            updatedAt = now
-        )
     }
 
     suspend fun deleteReading(readingId: String) = withContext(Dispatchers.IO) {
-        writableDb.delete(
-            DailyEssentialsDatabaseHelper.TABLE_READING,
-            "id = ?",
-            arrayOf(readingId)
-        )
+        dbMutex.withLock {
+            writableDb.delete(
+                DailyEssentialsDatabaseHelper.TABLE_READING,
+                "id = ?",
+                arrayOf(readingId)
+            )
+        }
     }
 
     suspend fun getLifetimePagesForBook(bookId: String): Int = withContext(Dispatchers.IO) {
@@ -293,22 +378,24 @@ class DailyEssentialsRepository(context: Context) {
     }
 
     suspend fun saveQuranHadithRecord(record: QuranHadithRecord) = withContext(Dispatchers.IO) {
-        val values = ContentValues().apply {
-            put("date", record.date)
-            put("quran_study_pages", record.quranStudyPages)
-            put("quran_study_ayahs", record.quranStudyAyahs)
-            put("quran_memo_pages", record.quranMemoPages)
-            put("quran_memo_ayahs", record.quranMemoAyahs)
-            put("hadith_study_count", record.hadithStudyCount)
-            put("hadith_memo_count", record.hadithMemoCount)
-            put("updated_at", record.updatedAt)
+        dbMutex.withLock {
+            val values = ContentValues().apply {
+                put("date", record.date)
+                put("quran_study_pages", record.quranStudyPages)
+                put("quran_study_ayahs", record.quranStudyAyahs)
+                put("quran_memo_pages", record.quranMemoPages)
+                put("quran_memo_ayahs", record.quranMemoAyahs)
+                put("hadith_study_count", record.hadithStudyCount)
+                put("hadith_memo_count", record.hadithMemoCount)
+                put("updated_at", record.updatedAt)
+            }
+            writableDb.insertWithOnConflict(
+                DailyEssentialsDatabaseHelper.TABLE_QURAN_HADITH,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
         }
-        writableDb.insertWithOnConflict(
-            DailyEssentialsDatabaseHelper.TABLE_QURAN_HADITH,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
     }
 
     // ==========================================
@@ -344,26 +431,28 @@ class DailyEssentialsRepository(context: Context) {
     }
 
     suspend fun saveQazaSettings(settings: QazaSettings) = withContext(Dispatchers.IO) {
-        val values = ContentValues().apply {
-            put("id", 1)
-            put("is_configured", if (settings.isConfigured) 1 else 0)
-            put("start_date", settings.startDate)
-            put("fajr_initial", settings.fajrInitial)
-            put("dhuhr_initial", settings.dhuhrInitial)
-            put("asr_initial", settings.asrInitial)
-            put("maghrib_initial", settings.maghribInitial)
-            put("isha_initial", settings.ishaInitial)
-            put("updated_at", settings.updatedAt)
+        dbMutex.withLock {
+            val values = ContentValues().apply {
+                put("id", 1)
+                put("is_configured", if (settings.isConfigured) 1 else 0)
+                put("start_date", settings.startDate)
+                put("fajr_initial", settings.fajrInitial)
+                put("dhuhr_initial", settings.dhuhrInitial)
+                put("asr_initial", settings.asrInitial)
+                put("maghrib_initial", settings.maghribInitial)
+                put("isha_initial", settings.ishaInitial)
+                put("updated_at", settings.updatedAt)
+            }
+            writableDb.insertWithOnConflict(
+                DailyEssentialsDatabaseHelper.TABLE_QAZA_SETTINGS,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
         }
-        writableDb.insertWithOnConflict(
-            DailyEssentialsDatabaseHelper.TABLE_QAZA_SETTINGS,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
     }
 
-    suspend fun getDailyQazaRecord(date: String): DailyQazaRecord = withContext(Dispatchers.IO) {
+    private fun getDailyQazaRecordInternal(date: String): DailyQazaRecord {
         val cursor = readableDb.query(
             DailyEssentialsDatabaseHelper.TABLE_QAZA_DAILY,
             null,
@@ -373,7 +462,7 @@ class DailyEssentialsRepository(context: Context) {
             null,
             null
         )
-        cursor.use {
+        return cursor.use {
             if (it.moveToFirst()) {
                 DailyQazaRecord(
                     date = it.getString(it.getColumnIndexOrThrow("date")),
@@ -395,7 +484,7 @@ class DailyEssentialsRepository(context: Context) {
         }
     }
 
-    suspend fun saveDailyQazaRecord(record: DailyQazaRecord) = withContext(Dispatchers.IO) {
+    private fun saveDailyQazaRecordInternal(record: DailyQazaRecord) {
         val values = ContentValues().apply {
             put("date", record.date)
             put("fajr_completed", record.fajrCompleted)
@@ -418,18 +507,32 @@ class DailyEssentialsRepository(context: Context) {
         )
     }
 
+    suspend fun getDailyQazaRecord(date: String): DailyQazaRecord = withContext(Dispatchers.IO) {
+        getDailyQazaRecordInternal(date)
+    }
+
+    suspend fun saveDailyQazaRecord(record: DailyQazaRecord) = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            saveDailyQazaRecordInternal(record)
+        }
+    }
+
     suspend fun incrementDailyQaza(date: String, type: SalahType, delta: Int): DailyQazaRecord = withContext(Dispatchers.IO) {
-        val current = getDailyQazaRecord(date)
-        val updated = current.copyWithIncrement(type, delta)
-        saveDailyQazaRecord(updated)
-        updated
+        dbMutex.withLock {
+            val current = getDailyQazaRecordInternal(date)
+            val updated = current.copyWithIncrement(type, delta)
+            saveDailyQazaRecordInternal(updated)
+            updated
+        }
     }
 
     suspend fun setDailyQazaCount(date: String, type: SalahType, count: Int): DailyQazaRecord = withContext(Dispatchers.IO) {
-        val current = getDailyQazaRecord(date)
-        val updated = current.copyWithCount(type, count)
-        saveDailyQazaRecord(updated)
-        updated
+        dbMutex.withLock {
+            val current = getDailyQazaRecordInternal(date)
+            val updated = current.copyWithCount(type, count)
+            saveDailyQazaRecordInternal(updated)
+            updated
+        }
     }
 
     // ==========================================
@@ -726,11 +829,6 @@ class DailyEssentialsRepository(context: Context) {
             activityMap[dStr] = 0f
         }
 
-        // Aggregate daily activity score:
-        // Salah: up to 5 points (1 pt each)
-        // Reading: 2 points if > 0 pages
-        // Quran/Hadith: 2 points if studied/memorized
-        // Qaza: 1 point if completed > 0
         val dailySalahMap = mutableMapOf<String, Int>()
         val dsCursor = readableDb.rawQuery(
             "SELECT date, (fajr + dhuhr + asr + maghrib + isha) FROM ${DailyEssentialsDatabaseHelper.TABLE_SALAH} WHERE date LIKE ?",
@@ -826,5 +924,177 @@ class DailyEssentialsRepository(context: Context) {
             qaza = qaza,
             booksCatalog = catalog
         )
+    }
+
+    // ==========================================
+    // 8. TUITION TRACKER
+    // ==========================================
+
+    data class TuitionEntry(
+        val id: String,
+        val name: String,
+        val taughtDatesInMonth: List<String>,
+        val salaryDatesInMonth: List<String>
+    )
+
+    suspend fun getTuitionsForMonth(yearMonth: String): List<TuitionEntry> = withContext(Dispatchers.IO) {
+        val monthPrefix = "$yearMonth-%"
+        val items = mutableListOf<Pair<String, String>>()
+        readableDb.query(
+            DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
+            arrayOf("id", "name"),
+            "is_active = 1",
+            null,
+            null,
+            null,
+            "created_at ASC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                items.add(c.getString(0) to c.getString(1))
+            }
+        }
+
+        items.map { (id, name) ->
+            val taught = mutableListOf<String>()
+            readableDb.query(
+                DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
+                arrayOf("date"),
+                "tuition_id = ? AND date LIKE ?",
+                arrayOf(id, monthPrefix),
+                null,
+                null,
+                "date ASC"
+            ).use { c ->
+                while (c.moveToNext()) {
+                    taught.add(c.getString(0))
+                }
+            }
+
+            val salaries = mutableListOf<String>()
+            readableDb.query(
+                DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
+                arrayOf("date"),
+                "tuition_id = ? AND date LIKE ?",
+                arrayOf(id, monthPrefix),
+                null,
+                null,
+                "date ASC"
+            ).use { c ->
+                while (c.moveToNext()) {
+                    salaries.add(c.getString(0))
+                }
+            }
+
+            TuitionEntry(
+                id = id,
+                name = name,
+                taughtDatesInMonth = taught,
+                salaryDatesInMonth = salaries
+            )
+        }
+    }
+
+    suspend fun addTuition(name: String): String = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            val trimmed = name.trim()
+            val id = UUID.randomUUID().toString()
+            val values = ContentValues().apply {
+                put("id", id)
+                put("name", trimmed)
+                put("is_active", 1)
+                put("created_at", System.currentTimeMillis())
+            }
+            writableDb.insert(DailyEssentialsDatabaseHelper.TABLE_TUITIONS, null, values)
+            id
+        }
+    }
+
+    suspend fun renameTuition(tuitionId: String, newName: String): Int = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            val values = ContentValues().apply {
+                put("name", newName.trim())
+            }
+            writableDb.update(
+                DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
+                values,
+                "id = ?",
+                arrayOf(tuitionId)
+            )
+        }
+    }
+
+    suspend fun deleteTuition(tuitionId: String): Int = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            writableDb.delete(
+                DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
+                "id = ?",
+                arrayOf(tuitionId)
+            )
+        }
+    }
+
+    suspend fun toggleTuitionTaught(tuitionId: String, date: String): Boolean = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            var exists = false
+            readableDb.query(
+                DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
+                arrayOf("date"),
+                "tuition_id = ? AND date = ?",
+                arrayOf(tuitionId, date),
+                null,
+                null,
+                null
+            ).use { c ->
+                exists = c.moveToFirst()
+            }
+
+            if (exists) {
+                writableDb.delete(
+                    DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
+                    "tuition_id = ? AND date = ?",
+                    arrayOf(tuitionId, date)
+                )
+                false
+            } else {
+                val values = ContentValues().apply {
+                    put("tuition_id", tuitionId)
+                    put("date", date)
+                    put("created_at", System.currentTimeMillis())
+                }
+                writableDb.insertWithOnConflict(
+                    DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_IGNORE
+                )
+                true
+            }
+        }
+    }
+
+    suspend fun recordTuitionSalary(tuitionId: String, date: String): Long = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            val values = ContentValues().apply {
+                put("tuition_id", tuitionId)
+                put("date", date)
+                put("created_at", System.currentTimeMillis())
+            }
+            writableDb.insertWithOnConflict(
+                DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
+        }
+    }
+
+    suspend fun removeTuitionSalary(tuitionId: String, date: String): Int = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            writableDb.delete(
+                DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
+                "tuition_id = ? AND date = ?",
+                arrayOf(tuitionId, date)
+            )
+        }
     }
 }

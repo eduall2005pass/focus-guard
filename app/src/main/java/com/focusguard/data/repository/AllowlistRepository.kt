@@ -132,6 +132,7 @@ class AllowlistRepository(private val context: Context) {
 
         // Google Productivity
         AppItem("com.google.android.apps.translate", "Google Translate", AppCategory.GOOGLE_PRODUCTIVITY),
+        AppItem("com.boimate.app", "BoiMate", AppCategory.AI_STUDY),
         AppItem("com.google.android.apps.authenticator2", "Google Authenticator", AppCategory.GOOGLE_PRODUCTIVITY),
         AppItem("com.google.android.gm", "Gmail", AppCategory.GOOGLE_PRODUCTIVITY, note = "Email & Communication"),
         AppItem("com.google.android.apps.docs", "Google Drive", AppCategory.GOOGLE_PRODUCTIVITY),
@@ -295,8 +296,6 @@ class AllowlistRepository(private val context: Context) {
      */
     fun getAllInstalledAppsWithStatus(customAllowed: Set<String>): List<AppItem> {
         val pm = context.packageManager
-        // This screen only needs package names, labels, and application flags.
-        // Include MATCH_UNINSTALLED_PACKAGES so hidden/suspended apps can still be viewed and configured.
         val packageFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             PackageManager.MATCH_UNINSTALLED_PACKAGES
         } else {
@@ -335,7 +334,6 @@ class AllowlistRepository(private val context: Context) {
                     isInstalled = true
                 )
                 else -> {
-                    // Check if it's a critical system package
                     val isSystem = (pkg.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
                     if (isSystem && isCoreSystemComponent(pkgName)) {
                         AppItem(

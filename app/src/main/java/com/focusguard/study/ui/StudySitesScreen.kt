@@ -1,10 +1,9 @@
 package com.focusguard.study.ui
 
-import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -16,15 +15,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focusguard.study.filter.CoolingOffEvent
 import com.focusguard.study.filter.FocusInputFilter
+import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.theme.*
@@ -38,6 +39,7 @@ fun StudySitesScreen(
     var searchQuery by remember { mutableStateOf("") }
     var websitesList by remember { mutableStateOf(websiteRegistry.loadWebsites()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var editingSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
 
     val context = LocalContext.current
 
@@ -45,8 +47,8 @@ fun StudySitesScreen(
         if (searchQuery.isBlank()) websitesList
         else websitesList.filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
-            it.domain.contains(searchQuery, ignoreCase = true) ||
-            (it.note?.contains(searchQuery, ignoreCase = true) == true)
+                it.domain.contains(searchQuery, ignoreCase = true) ||
+                (it.note?.contains(searchQuery, ignoreCase = true) == true)
         }
     }
 
@@ -72,7 +74,7 @@ fun StudySitesScreen(
                     )
                 )
                 Text(
-                    text = "BoiMate, Medical Contents ও অনুমোদিত সাইটস",
+                    text = "BoiMate, Medical Contents & Approved Sites",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = TextSecondary,
                         fontSize = 12.sp
@@ -101,15 +103,23 @@ fun StudySitesScreen(
             onValueChange = { input ->
                 val hit = FocusInputFilter.explicitHit(input)
                 if (hit != null) {
-                    val coolingOff = com.focusguard.study.filter.StudyCoolingOffManager(context)
+                    val coolingOff = StudyCoolingOffManager(context)
                     val result = coolingOff.recordViolation(hit)
                     searchQuery = ""
                     when (result) {
-                        is com.focusguard.study.filter.CoolingOffEvent.Warning -> {
-                            Toast.makeText(context, "⚠️ আপত্তিকর শব্দ ব্লক ও মুছে ফেলা হয়েছে! ($hit)\nসতর্কতা: ${result.currentAttempts}/10 (বাকি ${result.remainingUntilLock}টি)", Toast.LENGTH_SHORT).show()
+                        is CoolingOffEvent.Warning -> {
+                            Toast.makeText(
+                                context,
+                                "Blocked input cleared (${result.currentAttempts}/10, ${result.remainingUntilLock} left before cooling-off)",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
-                        is com.focusguard.study.filter.CoolingOffEvent.Triggered -> {
-                            Toast.makeText(context, "🚨 ১০ বার আপত্তিকর শব্দ শনাক্ত হওয়ায় ১ ঘণ্টার জন্য ইমার্জেন্সি রেস্ট্রিকশন চালু হলো!", Toast.LENGTH_LONG).show()
+                        is CoolingOffEvent.Triggered -> {
+                            Toast.makeText(
+                                context,
+                                "1-hour cooling-off mode activated.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                 } else {
@@ -149,13 +159,12 @@ fun StudySitesScreen(
                 StudySiteCard(
                     website = site,
                     onClick = { onOpenWebsite(site) },
-                    onDelete = if (!site.isPredefined) {
-                        {
-                            websiteRegistry.removeWebsite(site.id)
-                            websitesList = websiteRegistry.loadWebsites()
-                            Toast.makeText(context, "Removed ${site.title}", Toast.LENGTH_SHORT).show()
-                        }
-                    } else null
+                    onLongClick = { editingSite = site },
+                    onDelete = {
+                        websiteRegistry.removeWebsite(site.id)
+                        websitesList = websiteRegistry.loadWebsites()
+                        Toast.makeText(context, "Removed ${site.title}", Toast.LENGTH_SHORT).show()
+                    }
                 )
             }
         }
@@ -176,24 +185,102 @@ fun StudySitesScreen(
             }
         )
     }
+
+    editingSite?.let { target ->
+        var editTitle by remember(target.id) { mutableStateOf(target.title) }
+        var editUrl by remember(target.id) { mutableStateOf(target.url) }
+
+        AlertDialog(
+            onDismissRequest = { editingSite = null },
+            containerColor = DarkSurface,
+            title = {
+                Text(
+                    text = "Edit Website",
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        label = { Text("Site Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editUrl,
+                        onValueChange = { editUrl = it },
+                        label = { Text("Website URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val res = websiteRegistry.updateWebsite(target.id, editTitle, editUrl)
+                        if (res.isSuccess) {
+                            websitesList = websiteRegistry.loadWebsites()
+                            editingSite = null
+                            Toast.makeText(context, "Updated ${editTitle.trim()}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                res.exceptionOrNull()?.message ?: "Could not update website",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            websiteRegistry.removeWebsite(target.id)
+                            websitesList = websiteRegistry.loadWebsites()
+                            editingSite = null
+                            Toast.makeText(context, "Removed ${target.title}", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Delete", color = GuardRedText)
+                    }
+                    TextButton(onClick = { editingSite = null }) {
+                        Text("Cancel", color = TextMuted)
+                    }
+                }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StudySiteCard(
     website: ApprovedWebsite,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onDelete: (() -> Unit)? = null
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         border = CardDefaults.outlinedCardBorder().copy(
-            brush = androidx.compose.ui.graphics.SolidColor(DarkBorder)
+            brush = SolidColor(DarkBorder)
         ),
         modifier = Modifier
             .fillMaxWidth()
             .height(145.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -329,7 +416,7 @@ private fun AddStudySiteDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "অনুমোদিত নতুন স্টাডি ওয়েবসাইট বা পোর্টাল যুক্ত করুন। সার্চ ইঞ্জিন, সোশ্যাল মিডিয়া বা ক্ষতিকর সাইট স্বয়ংক্রিয়ভাবে প্রত্যাখ্যাত হবে।",
+                    text = "Add an approved study website or portal. Search engines, social media, and restricted sites are automatically rejected.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMuted
                 )

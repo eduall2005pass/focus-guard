@@ -86,7 +86,7 @@ object FocusInputFilter {
     )
 
     private data class BlockNorm(val rawWord: String, val normWord: String)
-    private data class BlockCompact(val rawWord: String, val compactWord: String)
+    private data class BlockCompact(val rawWord: String, val compactWord: String, val isCustom: Boolean = false)
 
     private val customKeywords = mutableSetOf<String>()
     private var blockNormList: List<BlockNorm> = emptyList()
@@ -125,9 +125,11 @@ object FocusInputFilter {
     private fun rebuildLists() {
         val normList = mutableListOf<BlockNorm>()
         val compactList = mutableListOf<BlockCompact>()
-        val allWords = (BLOCKED_INPUT_WORDS + customKeywords).distinct()
+        val customSnapshot = customKeywords.toSet()
+        val allWords = (BLOCKED_INPUT_WORDS + customSnapshot).distinct()
 
         for (w in allWords) {
+            val isCustom = customSnapshot.contains(w)
             val n = inputNorm(w)
             val cleaned = n.replace(Regex("[^a-z0-9\u0980-\u09FF]+"), " ").trim()
             normList.add(BlockNorm(w, cleaned))
@@ -137,7 +139,7 @@ object FocusInputFilter {
             val forms = setOf(c1, c2)
             for (form in forms) {
                 if (form.isNotEmpty()) {
-                    compactList.add(BlockCompact(w, form))
+                    compactList.add(BlockCompact(w, form, isCustom))
                 }
             }
         }
@@ -237,7 +239,7 @@ object FocusInputFilter {
 
             val minLen = when {
                 isBangla(compWord) -> 2
-                BLOCK_WORD_ONLY.contains(word) -> 3
+                BLOCK_WORD_ONLY.contains(word) || item.isCustom -> 3
                 else -> 4
             }
             if (compWord.length < minLen) continue
@@ -288,15 +290,19 @@ object FocusInputFilter {
      * This faithfully implements Focus-Control's `_build_input_filter_js()`.
      */
     fun buildInputFilterJs(): String {
-        val allWords = synchronized(this) {
-            (BLOCKED_INPUT_WORDS + customKeywords).distinct()
+        val (allWords, customList) = synchronized(this) {
+            Pair((BLOCKED_INPUT_WORDS + customKeywords).distinct(), customKeywords.toList())
         }
         val jsonWords = org.json.JSONArray(allWords).toString()
+        val jsonCustom = org.json.JSONArray(customList).toString()
         return """
 (function () {
   if (window.__focusInputFilter) { return; }
   window.__focusInputFilter = true;
   var RAW = $jsonWords;
+  var CUSTOM_LIST = $jsonCustom;
+  var CUSTOM = {};
+  CUSTOM_LIST.forEach(function (w) { CUSTOM[w] = 1; });
   var ZERO = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g;
   var LEET = {'0':'o','1':'i','3':'e','4':'a','5':'s','6':'g','7':'t','8':'b','9':'g',
               '@':'a','$':'s','!':'i','|':'i'};
@@ -340,6 +346,7 @@ object FocusInputFilter {
   window.__focusAddWord = function (w) {
     if (!w) { return; }
     w = String(w).toLowerCase();
+    CUSTOM[w] = 1;
     if (RAW.indexOf(w) === -1) {
       RAW.push(w);
       BAN.push(norm(w));
@@ -362,7 +369,7 @@ object FocusInputFilter {
     var variants = sqVariants(text);
     for (i = 0; i < BANC.length; i++) {
       var word = BANC[i].w, cw = BANC[i].c;
-      var minL = /[\u0980-\u09FF]/.test(cw) ? 2 : (WORD_ONLY[word] ? 3 : 4);
+      var minL = /[\u0980-\u09FF]/.test(cw) ? 2 : ((WORD_ONLY[word] || CUSTOM[word]) ? 3 : 4);
       if (cw.length < minL) { continue; }
       for (var v = 0; v < variants.length; v++) {
         var cm = variants[v], pos = 0;
@@ -413,9 +420,20 @@ object FocusInputFilter {
   function val(el) { return el.isContentEditable ? el.innerText : el.value; }
   var lastGood = new WeakMap();
 
+  function initElement(el) {
+    if (editable(el) && !lastGood.has(el)) {
+      var cur = el.isContentEditable ? el.innerHTML : el.value;
+      lastGood.set(el, hit(val(el)) ? '' : cur);
+    }
+  }
+  initElement(document.activeElement);
+
   document.addEventListener('focusin', function (e) {
     var el = e.target;
-    if (editable(el)) { lastGood.set(el, el.isContentEditable ? el.innerHTML : el.value); }
+    if (editable(el)) {
+      var cur = el.isContentEditable ? el.innerHTML : el.value;
+      lastGood.set(el, hit(val(el)) ? '' : cur);
+    }
   }, true);
 
   document.addEventListener('input', function (e) {
@@ -423,10 +441,8 @@ object FocusInputFilter {
     if (!editable(el)) { return; }
     var bad = hit(val(el));
     if (bad) {
-      var good = lastGood.get(el);
-      if (good !== undefined) {
-        if (el.isContentEditable) { el.innerHTML = good; } else { el.value = good; }
-      }
+      var good = lastGood.has(el) ? lastGood.get(el) : '';
+      if (el.isContentEditable) { el.innerHTML = good; } else { el.value = good; }
       toast('explicit content blocked (' + bad + ')');
       if (window.FocusInputBridge && window.FocusInputBridge.onExplicitAttempt) {
         window.FocusInputBridge.onExplicitAttempt(bad);

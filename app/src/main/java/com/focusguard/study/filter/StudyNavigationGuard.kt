@@ -2,6 +2,7 @@ package com.focusguard.study.filter
 
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Locale
 import java.util.regex.Pattern
 
 /**
@@ -9,10 +10,10 @@ import java.util.regex.Pattern
  * `_STUDY_BLOCKED_HOSTS`, and `_STUDY_BLOCKED_WILDCARDS`.
  *
  * Enforces:
- * - General educational study sites allowed (GTC, Booimate, NotebookLM, etc.)
+ * - General educational study sites allowed (GTC, BoiMate, DU Portal, etc.)
  * - Subresources, CDNs, fonts, and authentication APIs needed by study sites allowed
  * - Search engines, social media platforms, adult content, and general unapproved browsing blocked
- * - Video playback allowed for approved embeds/sites
+ * - Dangerous download extensions and file:// / HTML data URIs blocked
  * - Pinned Telegram navigation allowed
  */
 object StudyNavigationGuard {
@@ -100,7 +101,7 @@ object StudyNavigationGuard {
         "cdnjs.cloudflare.com", "*.cloudflare.com", "cloudflare.com",
         "cloudflareinsights.com", "*.cloudflareinsights.com",
         "challenges.cloudflare.com", "*.challenges.cloudflare.com",
-        "*.workers.dev", "workers.dev",
+        "boimatebd.workers.dev", "medical-contents.abdursakib.workers.dev",
 
         // jsDelivr CDN & Bootstrap Assets
         "cdn.jsdelivr.net", "*.jsdelivr.net", "jsdelivr.net",
@@ -117,6 +118,7 @@ object StudyNavigationGuard {
 
         // Firebase Auth & Cloud Firestore
         "*.firebaseapp.com", "firebaseapp.com",
+        "*.web.app", "web.app",
         "*.firebaseio.com", "firebaseio.com",
 
         // Standard Auth SSO Providers (Google, Apple, Microsoft, GitHub)
@@ -152,11 +154,23 @@ object StudyNavigationGuard {
         // Documents & eBooks
         "pdf", "epub", "mobi", "djvu", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "txt", "rtf", "odt", "csv",
         // Compressed archives
-        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "apk",
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso",
         // Audio & Video lectures
         "mp4", "mkv", "avi", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "opus", "ogg",
         // Medical imaging & scientific data
         "dcm", "nii", "tsv", "json", "xml"
+    )
+
+    val BLOCKED_DOWNLOAD_EXTENSIONS: Set<String> = setOf(
+        "apk", "xapk", "apks", "aab", "html", "htm", "svg", "js", "mjs", "dex", "jar", "sh"
+    )
+
+    private val BLOCKED_PACKAGE_EXTENSIONS: Set<String> = setOf(
+        "apk", "xapk", "apks", "aab", "dex", "jar", "sh"
+    )
+
+    private val DOCUMENT_FETCH_DESTS: Set<String> = setOf(
+        "document", "iframe", "frame", "fencedframe", "embed", "object"
     )
 
     // Categorically forbidden domains: search engines, social media feeds, adult content
@@ -195,12 +209,14 @@ object StudyNavigationGuard {
     @Synchronized
     internal fun setCustomBlockedHosts(hosts: Set<String>) {
         customBlockedHosts.clear()
-        customBlockedHosts.addAll(hosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() })
+        customBlockedHosts.addAll(
+            hosts.map { it.trim().lowercase(Locale.US).trimEnd('.') }.filter { it.isNotEmpty() }
+        )
     }
 
     @Synchronized
     internal fun addCustomDomain(domain: String) {
-        val clean = domain.trim().lowercase()
+        val clean = domain.trim().lowercase(Locale.US).trimEnd('.')
         if (clean.isNotEmpty()) {
             customBlockedHosts.add(clean)
         }
@@ -213,7 +229,7 @@ object StudyNavigationGuard {
 
     fun isHostBlocked(hostRaw: String?): Boolean {
         if (hostRaw.isNullOrBlank()) return false
-        val host = hostRaw.trim().lowercase().split(":")[0]
+        val host = hostRaw.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
         if (host.isEmpty()) return false
 
         if (STUDY_BLOCKED_HOSTS.contains(host)) {
@@ -238,7 +254,8 @@ object StudyNavigationGuard {
         if (!GOOGLE_SERVICE_EXCEPTIONS.contains(host) &&
             !host.endsWith(".googleusercontent.com") &&
             !host.endsWith(".usercontent.google.com") &&
-            GOOGLE_SEARCH_PATTERN.matcher(host).find()) {
+            GOOGLE_SEARCH_PATTERN.matcher(host).find()
+        ) {
             return true
         }
 
@@ -266,44 +283,65 @@ object StudyNavigationGuard {
 
     fun isYoutubeHost(hostRaw: String?): Boolean {
         if (hostRaw.isNullOrBlank()) return false
-        val host = hostRaw.trim().lowercase().split(":")[0]
+        val host = hostRaw.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
         return host == "youtu.be" || host.endsWith(".youtu.be") ||
-               host == "youtube.com" || host.endsWith(".youtube.com") ||
-               host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") ||
-               host == "ytimg.com" || host.endsWith(".ytimg.com") ||
-               host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+            host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") ||
+            host == "ytimg.com" || host.endsWith(".ytimg.com") ||
+            host == "googlevideo.com" || host.endsWith(".googlevideo.com")
     }
 
     fun parseUriHostAndPath(rawUrl: String): Pair<String?, String?> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return Pair(null, null)
+
         return try {
-            val uri = URI(rawUrl)
-            Pair(uri.host?.lowercase(), uri.path)
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase(Locale.US)
+            if (scheme != "http" && scheme != "https") {
+                return Pair(null, null)
+            }
+            val rawAuthority = uri.rawAuthority
+            if (uri.rawUserInfo != null || rawAuthority == null || rawAuthority.contains('@') || rawAuthority.contains('\\')) {
+                return Pair(null, null)
+            }
+            val host = uri.host?.trim()?.lowercase(Locale.US)?.trimEnd('.')
+            if (host.isNullOrEmpty()) Pair(null, null) else Pair(host, uri.path)
         } catch (_: Exception) {
             // Regex fallback if URI constructor rejects special characters in path/query
-            val match = Regex("^https?://([^/?#]+)([^?#]*)").find(rawUrl)
+            val match = Regex("^[hH][tT][tT][pP][sS]?://([^/?#\\\\]+)([^?#]*)").find(trimmed)
             if (match != null) {
-                Pair(match.groupValues[1].lowercase().split(":")[0], match.groupValues[2])
+                val authority = match.groupValues[1]
+                if (authority.contains('@')) return Pair(null, null)
+                val rawHost = if (authority.startsWith("[")) {
+                    val endBracket = authority.indexOf(']')
+                    if (endBracket == -1) return Pair(null, null)
+                    authority.substring(0, endBracket + 1)
+                } else {
+                    authority.substringBefore(":")
+                }
+                val host = rawHost.trim().lowercase(Locale.US).trimEnd('.')
+                if (host.isEmpty()) Pair(null, null) else Pair(host, match.groupValues[2])
             } else {
                 Pair(null, null)
             }
         }
     }
 
-
     fun matchesHostPattern(host: String, pattern: String): Boolean {
-        val p = pattern.trim().lowercase()
-        val h = host.trim().lowercase()
+        val p = pattern.trim().lowercase(Locale.US).trimEnd('.')
+        val h = host.trim().lowercase(Locale.US).trimEnd('.')
+        if (p.isEmpty() || h.isEmpty()) return false
         if (p == h) return true
         if (p.startsWith("*.")) {
             val suffix = p.substring(1) // .domain.com
             return h.endsWith(suffix)
         }
-        if (h.endsWith(".$p")) return true
-        return false
+        return h.endsWith(".$p")
     }
 
     fun isCategoricallyForbidden(host: String): Boolean {
-        val h = host.trim().lowercase().split(":")[0]
+        val h = host.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
         if (h.isEmpty()) return false
 
         // Check adult domain regex
@@ -315,7 +353,8 @@ object StudyNavigationGuard {
         if (GOOGLE_SEARCH_PATTERN.matcher(h).find() &&
             !GOOGLE_SERVICE_EXCEPTIONS.contains(h) &&
             !h.endsWith(".googleusercontent.com") &&
-            !h.endsWith(".usercontent.google.com")) {
+            !h.endsWith(".usercontent.google.com")
+        ) {
             return true
         }
 
@@ -329,13 +368,13 @@ object StudyNavigationGuard {
 
     private fun isGoogleDriveDirectDownload(host: String, path: String?, uLower: String): Boolean {
         val isDriveOrDocs = host == "drive.google.com" || host.endsWith(".drive.google.com") ||
-                host == "docs.google.com" || host.endsWith(".docs.google.com") ||
-                host == "drive.usercontent.google.com" || host.endsWith(".drive.usercontent.google.com") ||
-                host.endsWith(".googleusercontent.com") || host.endsWith(".usercontent.google.com")
+            host == "docs.google.com" || host.endsWith(".docs.google.com") ||
+            host == "drive.usercontent.google.com" || host.endsWith(".drive.usercontent.google.com") ||
+            host.endsWith(".googleusercontent.com") || host.endsWith(".usercontent.google.com")
 
         if (!isDriveOrDocs) return false
 
-        val p = (path ?: "").lowercase()
+        val p = (path ?: "").lowercase(Locale.US)
         if (p.contains("/uc") || p.contains("/download") || p.contains("/view") || p.contains("/preview") || p.contains("/file/d/")) {
             return true
         }
@@ -346,33 +385,65 @@ object StudyNavigationGuard {
         return false
     }
 
+    private fun extractPathExtension(path: String?): String {
+        val cleanPath = (path ?: "").split("?")[0].split("#")[0].trim().lowercase(Locale.US)
+        val lastSegment = cleanPath.substringAfterLast('/', cleanPath)
+        val dotIndex = lastSegment.lastIndexOf('.')
+        if (dotIndex == -1 || dotIndex >= lastSegment.length - 1) return ""
+        return lastSegment.substring(dotIndex + 1)
+    }
+
+    private fun extractQueryFilenameExtension(uLower: String): String {
+        val nameMatch = Regex("[?&](?:name|filename|file)=([^&#]+)").find(uLower) ?: return ""
+        val fileName = try {
+            URLDecoder.decode(nameMatch.groupValues[1], "UTF-8")
+        } catch (_: Exception) {
+            nameMatch.groupValues[1]
+        }
+        val cleanName = fileName.trim().lowercase(Locale.US)
+        val dotIndex = cleanName.lastIndexOf('.')
+        if (dotIndex == -1 || dotIndex >= cleanName.length - 1) return ""
+        return cleanName.substring(dotIndex + 1)
+    }
+
+    fun isDangerousDownloadExtension(ext: String?): Boolean {
+        if (ext.isNullOrBlank()) return false
+        return BLOCKED_DOWNLOAD_EXTENSIONS.contains(ext.trim().lowercase(Locale.US).trimStart('.'))
+    }
+
+    fun hasDangerousDownloadExtension(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val u = rawUrl.trim()
+        val uLower = u.lowercase(Locale.US)
+        val (_, path) = parseUriHostAndPath(u)
+        val pathExt = extractPathExtension(path)
+        if (pathExt.isNotEmpty() && BLOCKED_DOWNLOAD_EXTENSIONS.contains(pathExt)) {
+            return true
+        }
+        val queryExt = extractQueryFilenameExtension(uLower)
+        return queryExt.isNotEmpty() && BLOCKED_DOWNLOAD_EXTENSIONS.contains(queryExt)
+    }
+
     private fun hasDownloadQueryIndicators(uLower: String): Boolean {
-        if (uLower.contains("export=download") || uLower.contains("response-content-disposition=attachment")) {
+        if (uLower.contains("export=download") ||
+            uLower.contains("response-content-disposition=attachment") ||
+            uLower.contains("/server/gotodl") ||
+            uLower.contains("/server/download")
+        ) {
             return true
         }
-        if (uLower.contains("/server/gotodl") || uLower.contains("/server/download")) {
-            return true
-        }
-        // E.g. name=...pdf or filename=...pdf or file=...mp4
-        val nameMatch = Regex("[?&](?:name|filename|file)=([^&#]+)").find(uLower)
-        if (nameMatch != null) {
-            val fileName = try { URLDecoder.decode(nameMatch.groupValues[1], "UTF-8") } catch (_: Exception) { nameMatch.groupValues[1] }
-            val ext = fileName.substringAfterLast('.', "").lowercase()
-            if (DOWNLOAD_EXTENSIONS.contains(ext)) {
-                return true
-            }
-        }
-        return false
+        val ext = extractQueryFilenameExtension(uLower)
+        return ext.isNotEmpty() && !BLOCKED_DOWNLOAD_EXTENSIONS.contains(ext) && DOWNLOAD_EXTENSIONS.contains(ext)
     }
 
     /**
      * Determines whether a URL is a downloadable educational resource (PDF, video, audio, archive, doc).
-     * Prevents search engines, social media, and adult sites from being treated as downloads.
+     * Prevents search engines, social media, adult sites, and dangerous file types from being treated as downloads.
      */
     fun isDownloadableUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
         val u = rawUrl.trim()
-        val uLower = u.lowercase()
+        val uLower = u.lowercase(Locale.US)
 
         // 1. Explicit content in URL is forbidden
         if (FocusInputFilter.explicitHit(uLower) != null) {
@@ -387,27 +458,84 @@ object StudyNavigationGuard {
             return false
         }
 
-        // 3. Google Drive / Docs direct binary download endpoints
-        if (isGoogleDriveDirectDownload(host, path, uLower)) {
+        val pathExt = extractPathExtension(path)
+        val queryExt = extractQueryFilenameExtension(uLower)
+        if (BLOCKED_DOWNLOAD_EXTENSIONS.contains(pathExt) || BLOCKED_DOWNLOAD_EXTENSIONS.contains(queryExt)) {
+            return false
+        }
+
+        // 3. Google Drive / Docs direct binary download endpoints or query indicators
+        if (isGoogleDriveDirectDownload(host, path, uLower) || hasDownloadQueryIndicators(uLower)) {
             return true
         }
 
-        // 4. Download query indicators (e.g. export=download, /download?, name=*.pdf, &dl=)
-        if (hasDownloadQueryIndicators(uLower)) {
-            return true
-        }
+        // 4. File extension in URL path
+        return pathExt.isNotEmpty() && DOWNLOAD_EXTENSIONS.contains(pathExt)
+    }
 
-        // 5. File extension in URL path
-        val cleanPath = (path ?: "").split("?")[0].split("#")[0].trim().lowercase()
-        val dotIndex = cleanPath.lastIndexOf('.')
-        if (dotIndex != -1 && dotIndex < cleanPath.length - 1) {
-            val ext = cleanPath.substring(dotIndex + 1)
-            if (DOWNLOAD_EXTENSIONS.contains(ext)) {
-                return true
+    fun isDocumentOrFrameNavigation(requestHeaders: Map<String, String>?): Boolean {
+        if (requestHeaders.isNullOrEmpty()) return false
+        var secFetchDest: String? = null
+        var secFetchMode: String? = null
+        var accept: String? = null
+        for ((k, v) in requestHeaders) {
+            when (k.lowercase(Locale.US)) {
+                "sec-fetch-dest" -> secFetchDest = v.trim().lowercase(Locale.US)
+                "sec-fetch-mode" -> secFetchMode = v.trim().lowercase(Locale.US)
+                "accept" -> accept = v.lowercase(Locale.US)
             }
         }
+        if (secFetchDest != null) {
+            return DOCUMENT_FETCH_DESTS.contains(secFetchDest)
+        }
+        if (secFetchMode == "navigate") {
+            return true
+        }
+        return accept != null && accept.contains("text/html")
+    }
 
-        return false
+    fun isSubframeRequestPermitted(
+        uriString: String?,
+        approvedHosts: Set<String>,
+        requestHeaders: Map<String, String>? = null,
+        telegramMode: Boolean = false
+    ): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        val u = uriString.trim()
+        val uLower = u.lowercase(Locale.US)
+
+        if (uLower == "about:blank" || uLower == "about:srcdoc") return true
+        if (uLower.startsWith("file://")) return false
+        if (uLower.startsWith("data:") || uLower.startsWith("blob:")) {
+            return !uLower.startsWith("data:text/html") && !uLower.startsWith("data:image/svg+xml")
+        }
+
+        if (FocusInputFilter.explicitHit(uLower) != null) return false
+
+        val (host, path) = parseUriHostAndPath(u)
+        if (host.isNullOrEmpty()) return false
+
+        if (host == "appassets.androidplatform.net") {
+            val assetPath = path ?: ""
+            return telegramMode && (
+                assetPath.startsWith("/assets/telegram-web-k/") ||
+                    assetPath.startsWith("/assets/audio/") ||
+                    assetPath.startsWith("/assets/fonts/") ||
+                    assetPath.startsWith("/assets/img/") ||
+                    assetPath.startsWith("/assets/tgs/")
+                )
+        }
+
+        if (isCategoricallyForbidden(host) || isYoutubeHost(host)) return false
+
+        val directDriveDownload = isGoogleDriveDirectDownload(host, path, uLower)
+        if (isHostBlocked(host) && !directDriveDownload) return false
+
+        if (isDocumentOrFrameNavigation(requestHeaders)) {
+            return isNavPermitted(u, approvedHosts, telegramMode, mainFrame = false)
+        }
+
+        return true
     }
 
     /**
@@ -422,11 +550,14 @@ object StudyNavigationGuard {
     ): Boolean {
         if (uriString.isNullOrBlank()) return false
         val u = uriString.trim()
-        val uLower = u.lowercase()
+        val uLower = u.lowercase(Locale.US)
 
         // Safe browser internal schemes
         if (uLower == "about:blank" || uLower == "about:srcdoc") return true
-        if (uLower.startsWith("data:") || uLower.startsWith("blob:") || uLower.startsWith("file://")) return true
+        if (uLower.startsWith("file://")) return false
+        if (uLower.startsWith("data:") || uLower.startsWith("blob:")) {
+            return !mainFrame && !uLower.startsWith("data:text/html") && !uLower.startsWith("data:image/svg+xml")
+        }
 
         // Check if explicit content keyword is contained in the URL or query parameters
         if (FocusInputFilter.explicitHit(uLower) != null) {
@@ -435,6 +566,12 @@ object StudyNavigationGuard {
 
         val (host, path) = parseUriHostAndPath(u)
         if (host.isNullOrEmpty()) return false
+
+        val pathExt = extractPathExtension(path)
+        val queryExt = extractQueryFilenameExtension(uLower)
+        if (BLOCKED_PACKAGE_EXTENSIONS.contains(pathExt) || BLOCKED_PACKAGE_EXTENSIONS.contains(queryExt)) {
+            return false
+        }
 
         if (host == "appassets.androidplatform.net") {
             val assetPath = path ?: ""
@@ -462,6 +599,23 @@ object StudyNavigationGuard {
             return false
         }
 
+        val subresourceOnlyHosts = setOf(
+            "imgur.com", "*.imgur.com", "i.imgur.com",
+            "github.com", "*.github.com",
+            "*.firebaseapp.com", "firebaseapp.com",
+            "*.firebaseio.com", "firebaseio.com",
+            "*.amazonaws.com", "*.s3.amazonaws.com",
+            "*.cloudfront.net", "cloudfront.net",
+            "*.b-cdn.net", "*.digitaloceanspaces.com"
+        )
+        if (mainFrame) {
+            if (subresourceOnlyHosts.any { pattern -> matchesHostPattern(host, pattern) }) {
+                if (!approvedHosts.any { pattern -> matchesHostPattern(host, pattern) }) {
+                    return false
+                }
+            }
+        }
+
         val allApproved = approvedHosts + BUILTIN_SUPPORTING_DOMAINS
         val approvedHost = allApproved.any { pattern -> matchesHostPattern(host, pattern) }
 
@@ -476,7 +630,8 @@ object StudyNavigationGuard {
         // frontend may be a top-level page; other Telegram endpoints are
         // subresources and are available only while that mode is active.
         if (host == "web.telegram.org" || host.endsWith(".telegram.org") ||
-            host == "t.me" || host.endsWith(".t.me") || host == "telegram.me") {
+            host == "t.me" || host.endsWith(".t.me") || host == "telegram.me"
+        ) {
             if (!telegramMode) return false
             if (mainFrame) {
                 val cleanPath = (path ?: "").trimEnd('/')
@@ -486,9 +641,6 @@ object StudyNavigationGuard {
             return true
         }
 
-        if (approvedHost) return true
-
-        return false
+        return approvedHost
     }
 }
-

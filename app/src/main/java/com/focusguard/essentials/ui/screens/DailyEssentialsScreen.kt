@@ -46,6 +46,7 @@ fun DailyEssentialsScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val currentSelectedDate by rememberUpdatedState(selectedDate)
 
     // State for the selected day's data
     var dayData by remember {
@@ -60,24 +61,28 @@ fun DailyEssentialsScreen(
             )
         )
     }
+    var isLoadingDay by remember { mutableStateOf(true) }
 
     var qazaSettings by remember { mutableStateOf(QazaSettings()) }
     var monthlyQazaSummary by remember { mutableStateOf<MonthlyQazaSummary?>(null) }
     var showQazaDialog by remember { mutableStateOf(false) }
 
-    fun loadDateData(targetDate: String) {
-        coroutineScope.launch {
-            val data = repository.getDayData(targetDate)
+    suspend fun fetchDateData(targetDate: String) {
+        val data = repository.getDayData(targetDate)
+        val currentYearMonth = targetDate.take(7)
+        val settings = repository.getQazaSettings()
+        val summary = repository.getMonthlyQazaSummary(currentYearMonth)
+        if (currentSelectedDate == targetDate) {
             dayData = data
-            val currentYearMonth = targetDate.take(7)
-            val settings = repository.getQazaSettings()
             qazaSettings = settings
-            monthlyQazaSummary = repository.getMonthlyQazaSummary(currentYearMonth)
+            monthlyQazaSummary = summary
         }
     }
 
     LaunchedEffect(selectedDate) {
-        loadDateData(selectedDate)
+        isLoadingDay = true
+        fetchDateData(selectedDate)
+        isLoadingDay = false
     }
 
     val parsedDate = remember(selectedDate) {
@@ -173,7 +178,7 @@ fun DailyEssentialsScreen(
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = "Settings",
-                        tint = Color(0xFF334B3E),
+                        tint = MutedSlateText,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -329,9 +334,12 @@ fun DailyEssentialsScreen(
         SalahCard(
             record = dayData.salah,
             onToggleSalah = { type ->
+                val targetDate = selectedDate
                 coroutineScope.launch {
-                    val updated = repository.toggleSalah(selectedDate, type)
-                    dayData = dayData.copy(salah = updated)
+                    val updated = repository.toggleSalah(targetDate, type)
+                    if (currentSelectedDate == targetDate) {
+                        dayData = dayData.copy(salah = updated)
+                    }
                 }
             }
         )
@@ -343,31 +351,37 @@ fun DailyEssentialsScreen(
             readingsToday = dayData.readings,
             booksCatalog = dayData.booksCatalog,
             onAddReading = { title, pages, totalPages ->
+                val targetDate = selectedDate
                 coroutineScope.launch {
-                    repository.saveReading(selectedDate, title, pages, totalPages)
-                    loadDateData(selectedDate)
+                    repository.saveReading(targetDate, title, pages, totalPages)
+                    fetchDateData(targetDate)
                 }
             },
             onDeleteReading = { readingId ->
+                val targetDate = selectedDate
                 coroutineScope.launch {
                     repository.deleteReading(readingId)
-                    loadDateData(selectedDate)
+                    fetchDateData(targetDate)
                 }
             }
         )
 
         // ========================================================
-        // D. QURAN & HADITH CARD
+        // D. QURAN, HADITH & TAFSIR CARD
         // ========================================================
         QuranHadithCard(
             record = dayData.quranHadith,
             onUpdateRecord = { updated ->
-                dayData = dayData.copy(quranHadith = updated)
+                val targetDate = updated.date
+                if (currentSelectedDate == targetDate) {
+                    dayData = dayData.copy(quranHadith = updated)
+                }
                 coroutineScope.launch {
                     repository.saveQuranHadithRecord(updated)
-                    loadDateData(selectedDate)
+                    fetchDateData(targetDate)
                 }
-            }
+            },
+            isLoading = isLoadingDay
         )
 
         // ========================================================
@@ -376,24 +390,40 @@ fun DailyEssentialsScreen(
         QazaSalahCard(
             record = dayData.qaza,
             onIncrementQaza = { type, delta ->
+                val targetDate = selectedDate
                 coroutineScope.launch {
-                    val updated = repository.incrementDailyQaza(selectedDate, type, delta)
-                    dayData = dayData.copy(qaza = updated)
-                    val ym = selectedDate.substring(0, 7)
-                    monthlyQazaSummary = repository.getMonthlyQazaSummary(ym)
+                    val updated = repository.incrementDailyQaza(targetDate, type, delta)
+                    val ym = targetDate.substring(0, 7)
+                    val summary = repository.getMonthlyQazaSummary(ym)
+                    if (currentSelectedDate == targetDate) {
+                        dayData = dayData.copy(qaza = updated)
+                        monthlyQazaSummary = summary
+                    }
                 }
             },
             onSetQazaCount = { type, count ->
+                val targetDate = selectedDate
                 coroutineScope.launch {
-                    val updated = repository.setDailyQazaCount(selectedDate, type, count)
-                    dayData = dayData.copy(qaza = updated)
-                    val ym = selectedDate.substring(0, 7)
-                    monthlyQazaSummary = repository.getMonthlyQazaSummary(ym)
+                    val updated = repository.setDailyQazaCount(targetDate, type, count)
+                    val ym = targetDate.substring(0, 7)
+                    val summary = repository.getMonthlyQazaSummary(ym)
+                    if (currentSelectedDate == targetDate) {
+                        dayData = dayData.copy(qaza = updated)
+                        monthlyQazaSummary = summary
+                    }
                 }
             },
             onOpenMonthlySummary = {
                 showQazaDialog = true
             }
+        )
+
+        // ========================================================
+        // F. TUITION TRACKER CARD
+        // ========================================================
+        TuitionTrackerCard(
+            repository = repository,
+            selectedDate = selectedDate
         )
 
         // ========================================================
@@ -448,6 +478,11 @@ fun DailyEssentialsScreen(
             }
         }
 
+        // ========================================================
+        // G. FOCUS STREAK CARD
+        // ========================================================
+        FocusStreakCard(selectedDate = selectedDate)
+
         Spacer(modifier = Modifier.height(16.dp))
     }
 
@@ -457,11 +492,15 @@ fun DailyEssentialsScreen(
             settings = qazaSettings,
             monthlySummary = monthlyQazaSummary,
             onSaveSettings = { updatedSettings ->
+                val targetDate = selectedDate
                 coroutineScope.launch {
                     repository.saveQazaSettings(updatedSettings)
-                    qazaSettings = updatedSettings
-                    val ym = selectedDate.substring(0, 7)
-                    monthlyQazaSummary = repository.getMonthlyQazaSummary(ym)
+                    val ym = targetDate.substring(0, 7)
+                    val summary = repository.getMonthlyQazaSummary(ym)
+                    if (currentSelectedDate == targetDate) {
+                        qazaSettings = updatedSettings
+                        monthlyQazaSummary = summary
+                    }
                 }
             },
             onDismiss = { showQazaDialog = false }

@@ -78,10 +78,28 @@ fun ReadingCard(
             return
         }
         val pages = pagesInput.toIntOrNull() ?: 1
+        if (pages <= 0) {
+            Toast.makeText(context, "Please enter at least 1 page", Toast.LENGTH_SHORT).show()
+            return
+        }
         val totalPages = totalPagesInput.toIntOrNull() ?: 0
 
-        onAddReading(trimmedTitle, pages, totalPages)
-        Toast.makeText(context, "✓ Reading saved for '$trimmedTitle'!", Toast.LENGTH_SHORT).show()
+        val existingToday = readingsToday.firstOrNull {
+            it.bookTitle.equals(trimmedTitle, ignoreCase = true)
+        }
+        if (existingToday != null) {
+            val accumulatedPages = existingToday.pagesRead + pages
+            val effectiveTotalPages = if (totalPages > 0) totalPages else existingToday.totalPages
+            onAddReading(existingToday.bookTitle, accumulatedPages, effectiveTotalPages)
+            Toast.makeText(
+                context,
+                "✓ Added $pages pages (total $accumulatedPages today) for '${existingToday.bookTitle}'!",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            onAddReading(trimmedTitle, pages, totalPages)
+            Toast.makeText(context, "✓ Reading saved for '$trimmedTitle'!", Toast.LENGTH_SHORT).show()
+        }
         bookNameInput = ""
         pagesInput = ""
         totalPagesInput = ""
@@ -502,7 +520,7 @@ fun ReadingCard(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Save", color = WarmIvorySurface, fontWeight = FontWeight.Bold)
+                    Text("Save", color = Color(0xFFF3F7F5), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

@@ -1,41 +1,30 @@
 package com.focusguard.policy
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import java.util.Calendar
+import java.util.Locale
 
-/**
- * Manages Focus Guard's Nightly Downtime Policy:
- * - Start: 11:00 PM (23:00)
- * - End: 6:00 AM (06:00)
- * - Allowed during downtime: Maps, Quran, Brilliant, Phone, Uber, essential system input/launcher.
- * - Explicitly blocked: WhatsApp, AI apps (ChatGPT, Gemini, Claude), Mahfil, general browsing, and entertainment.
- */
 object DowntimeManager {
 
     const val DOWNTIME_START_HOUR = 23 // 11:00 PM
     const val DOWNTIME_END_HOUR = 6    // 6:00 AM
 
     val DOWNTIME_ALLOWED_PACKAGES: Set<String> = setOf(
-        // 1. Maps
         "com.google.android.apps.maps",
-
-        // 2. Quran
         "com.greentech.quran",
-
-        // 3. Brilliant
         "com.brilliant.connect.com.bd",
-
-        // 4. Phone & Emergency Calling
         "com.samsung.android.dialer",
         "com.android.phone",
         "com.android.server.telecom",
         "com.google.android.dialer",
         "com.android.dialer",
         "com.samsung.android.incallui",
-
-        // 5. Uber
         "com.ubercab",
-
-        // Core System & Shell
+        "com.sec.android.app.clockpackage",
+        "com.google.android.deskclock",
+        "com.android.deskclock",
         "com.focusguard",
         "com.android.systemui",
         "com.sec.android.app.launcher",
@@ -45,26 +34,65 @@ object DowntimeManager {
         "net.ridmik.keyboard"
     )
 
-    /**
-     * Returns true if current time is within downtime (11:00 PM to 6:00 AM).
-     */
+    private val SYSTEM_ESSENTIAL_DOWNTIME_PACKAGES: Set<String> = setOf(
+        "com.samsung.android.dialer",
+        "com.android.phone",
+        "com.android.server.telecom",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.samsung.android.incallui",
+        "com.sec.android.app.clockpackage",
+        "com.google.android.deskclock",
+        "com.android.deskclock",
+        "com.focusguard",
+        "com.android.systemui",
+        "com.sec.android.app.launcher",
+        "com.google.android.inputmethod.latin",
+        "com.samsung.android.honeyboard"
+    )
+
     fun isDowntimeActive(calendar: Calendar = Calendar.getInstance()): Boolean {
-        val hour = calendar.get(Calendar.HOUR_OF_DAY)
-        return hour >= DOWNTIME_START_HOUR || hour < DOWNTIME_END_HOUR
+        val cfg = PolicyConfigRepository.cachedConfig
+        if (!cfg.downtimeEnabled) {
+            return false
+        }
+        val nowMins = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
+        val startMins = cfg.downtimeStartHour * 60 + cfg.downtimeStartMinute
+        val endMins = cfg.downtimeEndHour * 60 + cfg.downtimeEndMinute
+        return if (startMins <= endMins) {
+            nowMins in startMins until endMins
+        } else {
+            nowMins >= startMins || nowMins < endMins
+        }
     }
 
-    /**
-     * Checks if a package is permitted to run during downtime.
-     */
-    fun isPackageAllowedDuringDowntime(pkg: String): Boolean {
-        if (DOWNTIME_ALLOWED_PACKAGES.contains(pkg)) {
+    fun isPackageAllowedDuringDowntime(pkg: String, isSystemApp: Boolean = false): Boolean {
+        val cfg = PolicyConfigRepository.cachedConfig
+        if (cfg.downtimeAllowedPackages.contains(pkg) || SYSTEM_ESSENTIAL_DOWNTIME_PACKAGES.contains(pkg)) {
             return true
         }
-        val lower = pkg.lowercase()
-        // Permit phone dialer & in-call UI components unconditionally
-        if (lower.contains("dialer") || lower.contains("incallui") || lower.contains("telecom")) {
-            return true
+        if (isSystemApp) {
+            val lower = pkg.lowercase(Locale.ROOT)
+            if (lower.contains("dialer") ||
+                lower.contains("incallui") ||
+                lower.contains("telecom") ||
+                lower.contains("clockpackage") ||
+                lower.contains("deskclock")
+            ) {
+                return true
+            }
         }
         return false
+    }
+
+    fun isPackageAllowedDuringDowntime(context: Context, pkg: String): Boolean {
+        val isSystemApp = try {
+            val appInfo = context.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+            (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        } catch (_: Exception) {
+            false
+        }
+        return isPackageAllowedDuringDowntime(pkg, isSystemApp)
     }
 }

@@ -75,7 +75,7 @@ fun ExplicitFilterCard(
                         color = DarkForestText
                     )
                     Text(
-                        text = "গোপনীয়তার স্বার্থে ফিল্টারকৃত শব্দের তালিকা সম্পূর্ণ লুকায়িত রাখা হয়েছে",
+                        text = "Filtered items are kept hidden for privacy",
                         fontFamily = IslamicSansFont,
                         fontSize = 11.sp,
                         color = MutedSlateText
@@ -99,13 +99,13 @@ fun ExplicitFilterCard(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "🚫 ব্লকড ডোমেইন",
+                            text = "Blocked Domains",
                             fontFamily = IslamicSansFont,
                             style = MaterialTheme.typography.labelSmall.copy(color = MutedSlateText)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "$blockedDomainCount টি",
+                            text = "$blockedDomainCount",
                             fontFamily = IslamicSansFont,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
@@ -114,7 +114,7 @@ fun ExplicitFilterCard(
                         )
                         if (customDomainCount > 0) {
                             Text(
-                                text = "কাস্টম: $customDomainCount টি",
+                                text = "Custom: $customDomainCount",
                                 fontFamily = IslamicSansFont,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = SubtleGrayText)
                             )
@@ -133,13 +133,13 @@ fun ExplicitFilterCard(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "🛑 ব্লকড কি-ওয়ার্ড",
+                            text = "Blocked Keywords",
                             fontFamily = IslamicSansFont,
                             style = MaterialTheme.typography.labelSmall.copy(color = MutedSlateText)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "$blockedKeywordCount টি",
+                            text = "$blockedKeywordCount",
                             fontFamily = IslamicSansFont,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
@@ -148,7 +148,7 @@ fun ExplicitFilterCard(
                         )
                         if (customKeywordCount > 0) {
                             Text(
-                                text = "কাস্টম: $customKeywordCount টি",
+                                text = "Custom: $customKeywordCount",
                                 fontFamily = IslamicSansFont,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = SubtleGrayText)
                             )
@@ -173,7 +173,7 @@ fun ExplicitFilterCard(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFFFF8A80))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("+ কি-ওয়ার্ড", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Keyword", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 OutlinedButton(
@@ -187,7 +187,7 @@ fun ExplicitFilterCard(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = DeepEmerald)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("+ ডোমেইন", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Domain", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -212,7 +212,7 @@ fun ExplicitFilterCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "টাইপিং বা সার্চ থেকে নিষিদ্ধ করতে কি-ওয়ার্ড লিখুন। যোগ হলে এটি স্থায়ীভাবে ফিল্টার হবে এবং অ্যাপ থেকে মুছতে পারবেন না।",
+                        text = "Enter a keyword to block from typing or search. Once added, it is permanently filtered and cannot be removed from the app.",
                         fontFamily = IslamicSansFont,
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlateText
@@ -223,7 +223,7 @@ fun ExplicitFilterCard(
                             newKeyword = it
                             keywordError = null
                         },
-                        label = { Text("অবাঞ্ছিত কি-ওয়ার্ড") },
+                        label = { Text("Blocked keyword") },
                         placeholder = { Text("e.g. offensive word") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -231,7 +231,7 @@ fun ExplicitFilterCard(
                     if (keywordError != null) {
                         Text(
                             text = keywordError!!,
-                            color = if (keywordError!!.contains("ইতিমধ্যে") || keywordError!!.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
+                            color = if (keywordError!!.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -261,12 +261,12 @@ fun ExplicitFilterCard(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("স্থায়ীভাবে ব্লক করুন", color = WarmIvorySurface)
+                    Text("Block Permanently", color = Color(0xFFF3F7F5))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddKeywordDialog = false }) {
-                    Text("বাতিল", color = MutedSlateText)
+                    Text("Cancel", color = MutedSlateText)
                 }
             },
             containerColor = WarmIvorySurface,
@@ -293,7 +293,7 @@ fun ExplicitFilterCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "স্টাডি পোর্টাল থেকে ব্রাউজিং নিষিদ্ধ করতে ডোমেইন লিখুন। যোগ হলে এটি স্থায়ীভাবে ব্লক হবে।",
+                        text = "Enter a domain to block from the study browser. Once added, it will remain permanently blocked.",
                         fontFamily = IslamicSansFont,
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlateText
@@ -304,7 +304,7 @@ fun ExplicitFilterCard(
                             newDomain = it
                             domainError = null
                         },
-                        label = { Text("ডোমেইন বা ওয়েবসাইট ঠিকানা") },
+                        label = { Text("Domain or website address") },
                         placeholder = { Text("e.g. badsite.com") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -312,7 +312,7 @@ fun ExplicitFilterCard(
                     if (domainError != null) {
                         Text(
                             text = domainError!!,
-                            color = if (domainError!!.contains("ইতিমধ্যে") || domainError!!.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
+                            color = if (domainError!!.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -342,12 +342,12 @@ fun ExplicitFilterCard(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("স্থায়ীভাবে ব্লক করুন", color = WarmIvorySurface)
+                    Text("Block Permanently", color = Color(0xFFF3F7F5))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddDomainDialog = false }) {
-                    Text("বাতিল", color = MutedSlateText)
+                    Text("Cancel", color = MutedSlateText)
                 }
             },
             containerColor = WarmIvorySurface,

@@ -190,7 +190,7 @@ fun QazaBalanceDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Save Starting Balance", color = WarmIvorySurface)
+                    Text("Save Starting Balance", color = Color(0xFFF3F7F5))
                 }
             } else {
                 Button(
@@ -198,7 +198,7 @@ fun QazaBalanceDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Close", color = WarmIvorySurface)
+                    Text("Close", color = Color(0xFFF3F7F5))
                 }
             }
         },
