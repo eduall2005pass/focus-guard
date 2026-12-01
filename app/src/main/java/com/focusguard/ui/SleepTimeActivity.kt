@@ -60,13 +60,15 @@ class SleepTimeActivity : ComponentActivity() {
 
         fun launch(context: Context, blockedPackage: String? = null) {
             try {
-                val intent = Intent(context.applicationContext, SleepTimeActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                val intent = Intent(context, SleepTimeActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
                     if (!blockedPackage.isNullOrBlank()) {
                         putExtra(EXTRA_BLOCKED_APP, blockedPackage)
                     }
                 }
-                context.applicationContext.startActivity(intent)
+                context.startActivity(intent)
             } catch (_: Exception) {
             }
         }
@@ -275,9 +277,9 @@ private fun SleepTimeScreen(blockedAppName: String?) {
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color(0x38070912),
-                            0.45f to Color(0x0A070912),
-                            0.8f to Color(0xD9070912),
+                            0.0f to Color(0x1A070912),
+                            0.50f to Color(0x00070912),
+                            0.85f to Color(0xBF070912),
                             1.0f to bgColor
                         )
                     )

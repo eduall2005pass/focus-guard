@@ -77,7 +77,12 @@ object DowntimeScheduler {
             )
             val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
             if (canExact) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
+                try {
+                    val info = AlarmManager.AlarmClockInfo(target.timeInMillis, pi)
+                    alarmManager.setAlarmClock(info, pi)
+                } catch (_: Exception) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
+                }
             } else {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
             }

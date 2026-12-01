@@ -23,6 +23,8 @@ import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.PolicyConfigRepository
+import kotlinx.coroutines.flow.first
+import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.filter.StudyCoolingOffManager
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +43,8 @@ class AccessibilityWatchdogService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isSweepRunning = AtomicBoolean(false)
+    private val isDowntimeSyncRunning = AtomicBoolean(false)
+    private var lastDowntimeActive: Boolean? = null
     private var tickCount = 0
     private var dynamicPackageReceiver: BroadcastReceiver? = null
 
@@ -48,6 +52,29 @@ class AccessibilityWatchdogService : Service() {
         override fun run() {
             try {
                 AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+                val isDowntimeNow = DowntimeManager.isDowntimeActive()
+                if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
+                    val prev = lastDowntimeActive
+                    lastDowntimeActive = isDowntimeNow
+                    serviceScope.launch {
+                        try {
+                            val controller = DevicePolicyController(applicationContext)
+                            if (controller.isDeviceOwner()) {
+                                val customAllowed = try {
+                                    AllowlistRepository(applicationContext).customAllowedPackagesFlow.first()
+                                } catch (_: Exception) {
+                                    emptySet()
+                                }
+                                controller.enforceNightlyDowntimePolicy(customAllowed)
+                                Log.i(TAG, "Watchdog enforced downtime transition ($prev -> $isDowntimeNow).")
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Watchdog downtime sync error: ${e.message}")
+                        } finally {
+                            isDowntimeSyncRunning.set(false)
+                        }
+                    }
+                }
                 tickCount++
                 if (tickCount % 6 == 0 && isSweepRunning.compareAndSet(false, true)) {
                     serviceScope.launch {

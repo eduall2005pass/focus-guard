@@ -18,6 +18,8 @@ import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.PolicyConfigRepository
+import com.focusguard.ui.SleepTimeActivity
+import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.filter.CoolingOffEvent
 import com.focusguard.study.filter.CustomBlockedFilterRepository
 import com.focusguard.study.filter.FocusInputFilter
@@ -60,12 +62,13 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                     } catch (_: Exception) {
                         null
                     }
-                    if (activeWindowPkg != null && manager.isPackageLimitExceeded(activeWindowPkg)) {
-                        val appName = AppUsageLimitManager.getDisplayName(activeWindowPkg)
-                        Log.w(TAG, "Limit reached during active session for $activeWindowPkg ($appName). OS-suspending.")
+                    val trackedPkg = activeWindowPkg?.let { resolveUsagePackage(it) }
+                    if (trackedPkg != null && manager.isPackageLimitExceeded(trackedPkg)) {
+                        val appName = AppUsageLimitManager.getDisplayName(trackedPkg)
+                        Log.w(TAG, "Limit reached during active session for $activeWindowPkg -> $trackedPkg ($appName). OS-suspending.")
                         val controller = devicePolicyController
                             ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
-                        controller.suspendPackageForDailyLimit(activeWindowPkg)
+                        controller.suspendPackageForDailyLimit(trackedPkg)
                         performGlobalAction(GLOBAL_ACTION_HOME)
                         mainHandler.post {
                             Toast.makeText(
@@ -74,6 +77,11 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                                 Toast.LENGTH_LONG
                             ).show()
                         }
+                    } else if (activeWindowPkg != null &&
+                        DowntimeManager.isDowntimeActive() &&
+                        shouldBlockForDowntime(activeWindowPkg)
+                    ) {
+                        SleepTimeActivity.launch(this@WhatsAppCommunityAccessibilityService, activeWindowPkg)
                     }
                 }
             } catch (e: Exception) {
@@ -81,6 +89,29 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
             mainHandler.postDelayed(this, 10000L)
         }
+    }
+
+    private fun resolveUsagePackage(pkg: String): String {
+        return if (pkg == DevicePolicyController.GOOGLE_APP_PACKAGE) {
+            DevicePolicyController.GEMINI_BARD_PACKAGE
+        } else {
+            pkg
+        }
+    }
+
+    private fun shouldBlockForDowntime(pkg: String): Boolean {
+        if (pkg == applicationContext.packageName ||
+            pkg == "com.android.systemui" ||
+            pkg == "android"
+        ) {
+            return false
+        }
+        val controller = devicePolicyController
+            ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
+        if (controller.isCriticalOrProtectedPackage(pkg)) {
+            return false
+        }
+        return !DowntimeManager.isPackageAllowedDuringDowntime(applicationContext, pkg)
     }
 
     override fun onServiceConnected() {
@@ -259,18 +290,29 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             !isTransientSystemOrImeWindow(event, pkg)
         ) {
-            usageManager.onAppForegrounded(pkg)
+            if (DowntimeManager.isDowntimeActive() && shouldBlockForDowntime(pkg)) {
+                val now = System.currentTimeMillis()
+                if (now - lastDowntimeToastTime > DEBOUNCE_MILLIS) {
+                    lastDowntimeToastTime = now
+                    Log.w(TAG, "Downtime active — launching SleepTimeActivity over $pkg")
+                    SleepTimeActivity.launch(this, pkg)
+                }
+                return
+            }
 
-            if (usageManager.isPackageLimitExceeded(pkg)) {
+            val trackedPkg = resolveUsagePackage(pkg)
+            usageManager.onAppForegrounded(trackedPkg)
+
+            if (usageManager.isPackageLimitExceeded(trackedPkg)) {
                 val controller = devicePolicyController
                     ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
-                controller.suspendPackageForDailyLimit(pkg)
+                controller.suspendPackageForDailyLimit(trackedPkg)
 
                 val now = System.currentTimeMillis()
                 if (now - lastLimitToastTime > DEBOUNCE_MILLIS * 2) {
                     lastLimitToastTime = now
-                    val appName = AppUsageLimitManager.getDisplayName(pkg)
-                    Log.w(TAG, "Screen time limit reached for $pkg ($appName). OS-suspended & booting to Home.")
+                    val appName = AppUsageLimitManager.getDisplayName(trackedPkg)
+                    Log.w(TAG, "Screen time limit reached for $pkg -> $trackedPkg ($appName). OS-suspended & booting to Home.")
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     mainHandler.post {
                         Toast.makeText(
