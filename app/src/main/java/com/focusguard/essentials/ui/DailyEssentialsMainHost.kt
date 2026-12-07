@@ -43,6 +43,7 @@ import com.focusguard.essentials.ui.screens.MonthlyReportScreen
 import com.focusguard.essentials.ui.screens.ReadingLibraryScreen
 import com.focusguard.essentials.ui.theme.*
 import com.focusguard.study.model.ApprovedWebsite
+import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.ui.components.SecurityThreeDotMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -401,6 +402,7 @@ private fun EssentialsProfileScreen(
 
     var isBackingUp by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
+    var showRestorePinDialog by remember { mutableStateOf(false) }
     var lastBackupMillis by remember {
         mutableLongStateOf(FocusGuardBackupManager.getLastBackupTimeMillis(context))
     }
@@ -614,7 +616,12 @@ private fun EssentialsProfileScreen(
 
                     OutlinedButton(
                         onClick = {
-                            backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            val actualPinMgr = pinManager ?: SecurityPinManager(context)
+                        if (!actualPinMgr.isPinSet()) {
+                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showRestorePinDialog = true
+                        })
                         },
                         enabled = !isBusy,
                         border = BorderStroke(1.dp, WarmCardBorder),
@@ -767,5 +774,16 @@ private fun EssentialsProfileScreen(
                 }
             }
         }
+    }
+
+    if (showRestorePinDialog) {
+        EnterSecurityPinDialog(
+            pinManager = pinManager ?: SecurityPinManager(context),
+            onPinVerified = {
+                showRestorePinDialog = false
+                backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*")
+            },
+            onCancel = { showRestorePinDialog = false }
+        )
     }
 }

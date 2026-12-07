@@ -116,6 +116,14 @@ object TelegramWebKGuard {
     '  visibility: hidden !important;',
     '  pointer-events: none !important;',
     '}',
+    /* 2b. Hide Telegram Mini App / Bot WebView launchers & web-app popups */
+    '.bot-menu-button,',
+    '.popup-web-app,',
+    '.reply-markup-button[data-web-app],',
+    '.inline-button-web-app {',
+    '  display: none !important;',
+    '  pointer-events: none !important;',
+    '}',
     /* 3. Dynamically hide unapproved join/subscribe controls */
     '[data-fg-blocked-join="1"] {',
     '  display: none !important;',
@@ -477,6 +485,20 @@ object TelegramWebKGuard {
     if (!target || !target.closest) return;
     if (isAuthScreenActive() || isAuthElement(target)) return;
     if (isInChatSearchElement(target)) return;
+
+    /* 0. Block clicks on unapproved Forwarded-From channel headers & Mini App buttons */
+    var fwdEl = target.closest('.message-forwarded-from, .forwarded-from, .forward-header');
+    if (fwdEl) {
+      var fwdPeer = extractPeerKeyFromElement(fwdEl);
+      if (!fwdPeer || !isPeerApproved(fwdPeer)) {
+        blockEvent(e, 'Opening forwarded unapproved channel is blocked');
+        return;
+      }
+    }
+    if (target.closest('.bot-menu-button, .popup-web-app, .reply-markup-button[data-web-app], .inline-button-web-app')) {
+      blockEvent(e, 'Telegram Mini Apps are blocked in Study Mode');
+      return;
+    }
 
     /* 1. Block Global Search interactions inside #column-left */
     if (isGlobalSearchElement(target)) {

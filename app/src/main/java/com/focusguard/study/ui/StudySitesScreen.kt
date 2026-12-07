@@ -61,6 +61,7 @@ fun StudySitesScreen(
     val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
     var showAddPinDialog by remember { mutableStateOf(false) }
+    var pendingPinAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val pinManager = remember(context) { SecurityPinManager(context) }
     var editingSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
     var coolingOffDialogSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
@@ -76,7 +77,7 @@ fun StudySitesScreen(
             remainingMillis = if (active) coolingOffManager.getRemainingMillis() else 0L
             if (active) {
                 if (showAddDialog) showAddDialog = false
-                if (editingSite != null && !isGtcWebsite(editingSite!!)) {
+                if (editingSite != null) {
                     editingSite = null
                 }
             } else {
@@ -134,6 +135,7 @@ fun StudySitesScreen(
                         if (!pinManager.isPinSet()) {
                             Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
                         } else {
+                            pendingPinAction = { showAddDialog = true }
                             showAddPinDialog = true
                         }
                     }
@@ -334,9 +336,14 @@ fun StudySitesScreen(
                 pinManager = pinManager,
                 onPinVerified = {
                     showAddPinDialog = false
-                    showAddDialog = true
+                    val action = pendingPinAction
+                    pendingPinAction = null
+                    action?.invoke()
                 },
-                onCancel = { showAddPinDialog = false }
+                onCancel = {
+                    showAddPinDialog = false
+                    pendingPinAction = null
+                }
             )
         }
 
@@ -362,17 +369,29 @@ fun StudySitesScreen(
                         }
                     },
                     onLongClick = {
-                        if (!isLockedForCoolingOff) {
-                            editingSite = site
+                        if (!isCoolingOffActive) {
+                            if (!pinManager.isPinSet()) {
+                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                            } else {
+                                pendingPinAction = { editingSite = site }
+                                showAddPinDialog = true
+                            }
                         }
                     },
-                    onDelete = if (isLockedForCoolingOff) {
+                    onDelete = if (isCoolingOffActive) {
                         null
                     } else {
                         {
-                            websiteRegistry.removeWebsite(site.id)
-                            websitesList = websiteRegistry.loadWebsites()
-                            Toast.makeText(context, "Removed ${site.title}", Toast.LENGTH_SHORT).show()
+                            if (!pinManager.isPinSet()) {
+                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                            } else {
+                                pendingPinAction = {
+                                    websiteRegistry.removeWebsite(site.id)
+                                    websitesList = websiteRegistry.loadWebsites()
+                                    Toast.makeText(context, "Removed ${site.title}", Toast.LENGTH_SHORT).show()
+                                }
+                                showAddPinDialog = true
+                            }
                         }
                     }
                 )
@@ -487,7 +506,7 @@ fun StudySitesScreen(
     }
 
     editingSite?.let { target ->
-        if (isCoolingOffActive && !isGtcWebsite(target)) {
+        if (isCoolingOffActive) {
             editingSite = null
             return@let
         }
