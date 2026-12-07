@@ -266,6 +266,14 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        try {
+            handleAccessibilityEventSafely(event)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Accessibility event safely recovered: ${t.message}")
+        }
+    }
+
+    private fun handleAccessibilityEventSafely(event: AccessibilityEvent) {
 
         // 0. Global Real-Time Explicit Input Filtering (Across all applications on device: Views + Compose)
         val isInputEvent = when (event.eventType) {

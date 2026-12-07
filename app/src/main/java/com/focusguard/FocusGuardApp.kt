@@ -27,7 +27,6 @@ class FocusGuardApp : Application() {
             AccessibilityServiceWatcher.startGlobal(this)
             AccessibilityServiceWatcher.ensureEnabledNow(this)
             AccessibilityWatchdogService.scheduleAlarm(this)
-            AccessibilityWatchdogService.start(this)
             DowntimeScheduler.scheduleNextTransitions(this)
         } catch (e: Exception) {
             Log.w("FocusGuardApp", "Watchdog/Downtime startup notice: ${e.message}")

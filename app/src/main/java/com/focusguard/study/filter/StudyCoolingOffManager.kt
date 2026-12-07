@@ -1,6 +1,7 @@
 package com.focusguard.study.filter
 
 import android.content.Context
+import android.os.Looper
 import android.os.UserManager
 import android.util.Log
 import com.focusguard.data.repository.AllowlistRepository
@@ -206,11 +207,18 @@ class StudyCoolingOffManager(
             saveState()
 
             context?.let { ctx ->
-                try {
-                    val dpc = DevicePolicyController(ctx)
-                    dpc.enforceEmergencyRestrictedPolicy(true)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Emergency policy enforcement notice: ${e.message}")
+                val enforceBlock = {
+                    try {
+                        val dpc = DevicePolicyController(ctx)
+                        dpc.enforceEmergencyRestrictedPolicy(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Emergency policy enforcement notice: ${e.message}")
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    Thread { enforceBlock() }.start()
+                } else {
+                    enforceBlock()
                 }
             }
 

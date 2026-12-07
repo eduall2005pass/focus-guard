@@ -96,6 +96,7 @@ class AccessibilityWatchdogService : Service() {
     override fun onCreate() {
         super.onCreate()
         if (!startForegroundSafely()) return
+        isRunning = true
 
         AccessibilityServiceWatcher.startGlobal(applicationContext)
         AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
@@ -125,6 +126,7 @@ class AccessibilityWatchdogService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         handler.removeCallbacks(heartbeatRunnable)
         serviceScope.cancel()
         try {
@@ -256,6 +258,8 @@ class AccessibilityWatchdogService : Service() {
         private const val CHANNEL_ID = "focus_guard_watchdog"
         private const val NOTIFICATION_ID = 4109
         private const val HEARTBEAT_INTERVAL_MS = 1500L
+        @Volatile
+        private var isRunning = false
         private const val ALARM_INTERVAL_MS = 60_000L
         private const val ALARM_REQUEST_CODE = 4110
 
@@ -263,11 +267,12 @@ class AccessibilityWatchdogService : Service() {
             val appCtx = context.applicationContext
             AccessibilityServiceWatcher.startGlobal(appCtx)
             AccessibilityServiceWatcher.ensureEnabledNow(appCtx)
+            if (isRunning) return
             try {
                 val intent = Intent(appCtx, AccessibilityWatchdogService::class.java)
                 appCtx.startForegroundService(intent)
-            } catch (e: Exception) {
-                Log.w(TAG, "Foreground watchdog start deferred: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Foreground watchdog start deferred: ${t.message}")
             }
         }
 

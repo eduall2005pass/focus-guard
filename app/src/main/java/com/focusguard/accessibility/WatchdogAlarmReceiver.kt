@@ -3,19 +3,27 @@ package com.focusguard.accessibility
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.Log
 
 /**
  * AlarmManager backup receiver that periodically re-verifies the Accessibility Service
- * and restarts [AccessibilityWatchdogService] if needed.
+ * without triggering Android 12-15 ForegroundServiceStartNotAllowedException crashes.
  */
 class WatchdogAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val appCtx = context.applicationContext
-        AccessibilityServiceWatcher.startGlobal(appCtx)
-        AccessibilityServiceWatcher.ensureEnabledNow(appCtx)
-        AccessibilityWatchdogService.scheduleAlarm(appCtx)
-        AccessibilityWatchdogService.start(appCtx)
+        try {
+            AccessibilityServiceWatcher.startGlobal(appCtx)
+            AccessibilityServiceWatcher.ensureEnabledNow(appCtx)
+            AccessibilityWatchdogService.scheduleAlarm(appCtx)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                AccessibilityWatchdogService.start(appCtx)
+            }
+        } catch (t: Throwable) {
+            Log.w("FocusGuard_WatchdogRcv", "Watchdog alarm tick notice: ${t.message}")
+        }
     }
 
     companion object {

@@ -1478,11 +1478,16 @@ class DevicePolicyController(private val context: Context) {
                 packageName
             }
             try {
-                Toast.makeText(
-                    context,
-                    "Focus Guard: '$appLabel' is not allowed and has been suspended. You can uninstall it anytime.",
-                    Toast.LENGTH_LONG
-                ).show()
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        Toast.makeText(
+                            context.applicationContext,
+                            "Focus Guard: '$appLabel' is not allowed and has been suspended. You can uninstall it anytime.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } catch (_: Exception) {
+                    }
+                }
             } catch (_: Exception) {
             }
         }

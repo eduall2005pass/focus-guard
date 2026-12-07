@@ -282,7 +282,7 @@ fun AdminConsoleDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "PIN Unlocked · v3.2.0 · All Policies",
+                                    text = "PIN Unlocked · v3.2.1 · All Policies",
                                     color = GuardGreenText,
                                     fontSize = 11.sp
                                 )
