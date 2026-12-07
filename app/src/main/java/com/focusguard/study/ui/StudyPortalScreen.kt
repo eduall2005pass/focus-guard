@@ -220,13 +220,6 @@ fun StudyPortalScreen(
                     onUnlocked = {
                         isCoolingOffActive = false
                     },
-                    onAdminUnlock = {
-                        requireAdminCredential("Admin Emergency Unlock") {
-                            coolingOffManager.adminClearLockout()
-                            isCoolingOffActive = false
-                            Toast.makeText(context, "Admin emergency unlock successful", Toast.LENGTH_SHORT).show()
-                        }
-                    },
                     onOpenGtc = {
                         val gtcSite = websitesList.firstOrNull { isGtcWebsite(it) }
                             ?: ApprovedWebsite(
@@ -1336,7 +1329,6 @@ private fun getIconForWebsite(iconName: String): ImageVector {
 fun CoolingOffScreen(
     coolingOffManager: com.focusguard.study.filter.StudyCoolingOffManager,
     onUnlocked: () -> Unit,
-    onAdminUnlock: () -> Unit,
     onOpenGtc: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1623,17 +1615,15 @@ fun CoolingOffScreen(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        // Emergency Admin Unlock Button
-        OutlinedButton(
-            onClick = onAdminUnlock,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextMuted),
-            modifier = Modifier.fillMaxWidth(0.75f)
-        ) {
-            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Admin Emergency Unlock", fontSize = 12.sp)
-        }
+        Text(
+            text = "To end early, open Admin Console (⋮ → Safety & System) with your Focus Guard PIN.",
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = TextMuted,
+                fontSize = 11.5.sp
+            ),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
     }

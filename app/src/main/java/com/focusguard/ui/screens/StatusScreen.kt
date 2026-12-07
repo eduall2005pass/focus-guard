@@ -39,8 +39,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-import com.focusguard.ui.components.EnterSecurityPinDialog
-import com.focusguard.data.security.SecurityPinManager
 import android.widget.Toast
 
 @Composable
@@ -53,9 +51,7 @@ fun StatusScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
-    val pinManager = remember(context) { SecurityPinManager(context) }
     var showIrreversibleConfirmationDialog by remember { mutableStateOf(false) }
-    var showEarlyUnlockPinDialog by remember { mutableStateOf(false) }
     var isStartingBlock by remember { mutableStateOf(false) }
 
     remember(context) { PolicyConfigRepository.getInstance(context) }
@@ -317,7 +313,7 @@ fun StatusScreen(
                                 text = if (isCoolingOffActive) {
                                     "Only essential apps & GTC available"
                                 } else {
-                                    "1-tap lock without PIN · Early unlock needs Admin PIN"
+                                    "1-tap lock without PIN · Only Admin Console can turn off early"
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondary,
@@ -352,27 +348,13 @@ fun StatusScreen(
                 }
 
                 if (isCoolingOffActive) {
-                    OutlinedButton(
-                        onClick = {
-                            if (!pinManager.isPinSet()) {
-                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
-                            } else {
-                                showEarlyUnlockPinDialog = true
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardAmberText),
-                        border = BorderStroke(1.dp, GuardAmber.copy(alpha = 0.45f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                    Text(
+                        text = "Locked until timer ends. To turn off early, enter Admin Console (⋮ → Safety & System).",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = GuardAmberText,
+                            fontSize = 11.5.sp
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unlock Early (Admin PIN)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    )
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -414,25 +396,7 @@ fun StatusScreen(
             }
         }
 
-        if (showEarlyUnlockPinDialog) {
-            EnterSecurityPinDialog(
-                pinManager = pinManager,
-                title = "Unlock Focus Block Early",
-                subtitle = "Enter Focus Guard Security PIN to end focus block early.",
-                onUnlocked = {
-                    showEarlyUnlockPinDialog = false
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            StudyCoolingOffManager.getInstance(context).adminClearLockout()
-                        }
-                        isCoolingOffActive = false
-                        remainingMillis = 0L
-                        Toast.makeText(context, "Focus Block unlocked.", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onDismiss = { showEarlyUnlockPinDialog = false }
-            )
-        }
+
 
         Card(
             modifier = Modifier.fillMaxWidth(),
