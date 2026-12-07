@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -21,8 +22,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.essentials.ui.theme.*
+import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
+import com.focusguard.study.ui.formatCoolingOffTime
+import com.focusguard.study.ui.isGtcWebsite
+import kotlinx.coroutines.delay
 
 @Composable
 fun StudyResourcesCard(
@@ -33,8 +38,23 @@ fun StudyResourcesCard(
 ) {
     val context = LocalContext.current
     val actualRegistry = websiteRegistry ?: remember { StudyWebsiteRegistry(context) }
+    val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
     var websitesList by remember { mutableStateOf(actualRegistry.loadWebsites()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
+    var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
+
+    LaunchedEffect(coolingOffManager) {
+        while (true) {
+            val active = coolingOffManager.isCoolingOffActive()
+            isCoolingOffActive = active
+            remainingMillis = if (active) coolingOffManager.getRemainingMillis() else 0L
+            if (active && showAddDialog) {
+                showAddDialog = false
+            }
+            delay(1000L)
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -75,10 +95,14 @@ fun StudyResourcesCard(
                         color = DarkForestText
                     )
                     Text(
-                        text = "${websitesList.size} approved study portals · DU Services, BoiMate, GTC",
+                        text = if (isCoolingOffActive) {
+                            "Cooling-off active (${formatCoolingOffTime(remainingMillis)}) · Only GTC available"
+                        } else {
+                            "${websitesList.size} approved study portals · DU Services, BoiMate, GTC"
+                        },
                         fontFamily = IslamicSansFont,
                         fontSize = 11.sp,
-                        color = MutedSlateText
+                        color = if (isCoolingOffActive) Color(0xFFD97706) else MutedSlateText
                     )
                 }
             }
@@ -92,13 +116,27 @@ fun StudyResourcesCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowSites.forEach { site ->
+                            val isLockedForCoolingOff = isCoolingOffActive && !isGtcWebsite(site)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
+                                    .alpha(if (isLockedForCoolingOff) 0.58f else 1f)
                                     .background(WarmIvorySubtle)
                                     .border(0.8.dp, SageGreenBorder, RoundedCornerShape(10.dp))
-                                    .clickable { onOpenWebsite(site) }
+                                    .clickable {
+                                        if (coolingOffManager.isCoolingOffActive() && !isGtcWebsite(site)) {
+                                            val remaining = formatCoolingOffTime(coolingOffManager.getRemainingMillis())
+                                            Toast.makeText(
+                                                context,
+                                                "Cooling-off active ($remaining remaining) — Only Guess The Case (GTC) is available",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            onOpenAllSites()
+                                        } else {
+                                            onOpenWebsite(site)
+                                        }
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Row(
@@ -106,9 +144,9 @@ fun StudyResourcesCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
-                                        imageVector = getSiteIcon(site.iconName),
+                                        imageVector = if (isLockedForCoolingOff) Icons.Default.Lock else getSiteIcon(site.iconName),
                                         contentDescription = null,
-                                        tint = SageGreen,
+                                        tint = if (isLockedForCoolingOff) Color(0xFFD97706) else SageGreen,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
@@ -122,10 +160,14 @@ fun StudyResourcesCard(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = site.domain,
+                                            text = if (isLockedForCoolingOff) {
+                                                "Cooling off · ${formatCoolingOffTime(remainingMillis)}"
+                                            } else {
+                                                site.domain
+                                            },
                                             fontFamily = IslamicSansFont,
                                             fontSize = 10.sp,
-                                            color = SubtleGrayText,
+                                            color = if (isLockedForCoolingOff) Color(0xFFD97706) else SubtleGrayText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -157,7 +199,12 @@ fun StudyResourcesCard(
                 }
 
                 OutlinedButton(
-                    onClick = { showAddDialog = true },
+                    onClick = {
+                        if (!isCoolingOffActive) {
+                            showAddDialog = true
+                        }
+                    },
+                    enabled = !isCoolingOffActive,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkForestText),
                     border = ButtonDefaults.outlinedButtonBorder.copy(
@@ -172,7 +219,7 @@ fun StudyResourcesCard(
         }
     }
 
-    if (showAddDialog) {
+    if (showAddDialog && !isCoolingOffActive) {
         AddStudySiteDialog(
             onDismiss = { showAddDialog = false },
             onAdd = { title, url, note ->

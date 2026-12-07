@@ -3,13 +3,8 @@ package com.focusguard.study.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.app.Activity
-import android.app.KeyguardManager
-import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,7 +35,8 @@ import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.ApprovedTelegramRegistry
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.study.telegram.TelegramDestinationInfo
-import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.data.security.SecurityPinManager
+import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.ui.theme.*
 
 private enum class StudyViewMode {
@@ -55,7 +51,8 @@ private enum class StudyViewMode {
 fun StudyPortalScreen(
     context: Context = LocalContext.current,
     websiteRegistry: StudyWebsiteRegistry = remember { StudyWebsiteRegistry(context) },
-    telegramRegistry: ApprovedTelegramRegistry = remember { ApprovedTelegramRegistry(context) }
+    telegramRegistry: ApprovedTelegramRegistry = remember { ApprovedTelegramRegistry(context) },
+    onWebViewModeChanged: (Boolean) -> Unit = {}
 ) {
     var viewMode by remember { mutableStateOf(StudyViewMode.PORTAL_HOME) }
     var activeWebsite by remember { mutableStateOf<ApprovedWebsite?>(null) }
@@ -72,8 +69,10 @@ fun StudyPortalScreen(
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var showAddDomainDialog by remember { mutableStateOf(false) }
     var pendingAdminAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showAdminPinDialog by remember { mutableStateOf(false) }
 
-    val coolingOffManager = remember { com.focusguard.study.filter.StudyCoolingOffManager(context) }
+    val securityPinManager = remember(context) { SecurityPinManager(context) }
+    val coolingOffManager = remember(context) { com.focusguard.study.filter.StudyCoolingOffManager.getInstance(context) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
 
     val customFilterRepository = remember { com.focusguard.study.filter.CustomBlockedFilterRepository(context) }
@@ -105,40 +104,33 @@ fun StudyPortalScreen(
         }
     }
 
-    val adminApprovalLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val action = pendingAdminAction
-        pendingAdminAction = null
-        if (result.resultCode == Activity.RESULT_OK) {
-            action?.invoke()
-        } else {
-            Toast.makeText(context, "Admin approval was cancelled", Toast.LENGTH_SHORT).show()
+    fun requireAdminCredential(title: String, action: () -> Unit) {
+        if (!securityPinManager.isPinSet()) {
+            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_LONG).show()
+            return
         }
+        pendingAdminAction = action
+        showAdminPinDialog = true
     }
 
-    fun requireAdminCredential(title: String, action: () -> Unit) {
-        val dpc = DevicePolicyController(context)
-        val activity = context.findActivity()
-        val keyguard = activity?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        if (dpc.isDeviceOwner() && activity != null && keyguard != null && keyguard.isDeviceSecure) {
-            val credentialIntent = keyguard.createConfirmDeviceCredentialIntent(
-                title,
-                "Confirm the device credential to make this permanent Study Portal change."
-            )
-            if (credentialIntent != null) {
-                pendingAdminAction = action
-                adminApprovalLauncher.launch(credentialIntent)
-                return
-            }
+    val isGtcOpenDuringCoolingOff = isCoolingOffActive &&
+        viewMode == StudyViewMode.WEBSITE_VIEW &&
+        activeWebsite?.let { isGtcWebsite(it) } == true
+    val isInWebViewMode = (!isCoolingOffActive && viewMode != StudyViewMode.PORTAL_HOME) || isGtcOpenDuringCoolingOff
+
+    LaunchedEffect(isInWebViewMode) {
+        onWebViewModeChanged(isInWebViewMode)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onWebViewModeChanged(false)
         }
-        // Always permit adding approved study sites and resources
-        action()
     }
 
     // Intercept hardware/system back button when inside a webview or during cooling-off
     BackHandler(enabled = isCoolingOffActive || viewMode != StudyViewMode.PORTAL_HOME) {
-        if (!isCoolingOffActive) {
+        if (!isCoolingOffActive || isGtcOpenDuringCoolingOff) {
             viewMode = StudyViewMode.PORTAL_HOME
             activeWebsite = null
             pageTitle = "Dashboard"
@@ -146,57 +138,59 @@ fun StudyPortalScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
-            if (viewMode != StudyViewMode.PORTAL_HOME && viewMode != StudyViewMode.WEBSITE_VIEW) {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = pageTitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
-                            )
-                            Text(
-                                text = if (viewMode == StudyViewMode.TELEGRAM_STUDY) "Telegram Study Mode" else activeUrl,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 11.sp,
-                                    color = TextMuted
-                                )
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = {
-                            viewMode = StudyViewMode.PORTAL_HOME
-                            activeWebsite = null
-                            pageTitle = "Dashboard"
-                        }) {
+            if (!isCoolingOffActive && viewMode != StudyViewMode.PORTAL_HOME && viewMode != StudyViewMode.WEBSITE_VIEW) {
+                Surface(
+                    color = DarkSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                viewMode = StudyViewMode.PORTAL_HOME
+                                activeWebsite = null
+                                pageTitle = "Dashboard"
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back to Dashboard",
-                                tint = GuardGreenText
+                                tint = GuardGreenText,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    },
-                    actions = {
+                        Text(
+                            text = pageTitle.ifBlank { "Telegram Web" },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                fontSize = 15.sp
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                        )
                         Icon(
                             Icons.Default.Lock,
                             contentDescription = "Restricted Sandbox",
                             tint = GuardGreenText,
-                            modifier = Modifier.padding(end = 12.dp).size(20.dp)
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(18.dp)
                         )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = DarkSurface,
-                        titleContentColor = TextPrimary
-                    )
-                )
+                    }
+                }
             }
         },
         containerColor = DarkBackground
@@ -206,7 +200,7 @@ fun StudyPortalScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            if (isCoolingOffActive) {
+            if (isCoolingOffActive && !isGtcOpenDuringCoolingOff) {
                 CoolingOffScreen(
                     coolingOffManager = coolingOffManager,
                     onUnlocked = {
@@ -218,6 +212,21 @@ fun StudyPortalScreen(
                             isCoolingOffActive = false
                             Toast.makeText(context, "Admin emergency unlock successful", Toast.LENGTH_SHORT).show()
                         }
+                    },
+                    onOpenGtc = {
+                        val gtcSite = websitesList.firstOrNull { isGtcWebsite(it) }
+                            ?: ApprovedWebsite(
+                                id = "gtc",
+                                title = "Guess The Case (GTC)",
+                                url = "https://guessthecase.eu.org/",
+                                domain = "guessthecase.eu.org",
+                                iconName = "medical_services",
+                                isPredefined = true
+                            )
+                        activeWebsite = gtcSite
+                        activeUrl = gtcSite.url
+                        pageTitle = gtcSite.title
+                        viewMode = StudyViewMode.WEBSITE_VIEW
                     }
                 )
             } else {
@@ -649,14 +658,25 @@ fun StudyPortalScreen(
                     textContentColor = TextPrimary
                 )
             }
+
+            if (showAdminPinDialog) {
+                EnterSecurityPinDialog(
+                    pinManager = securityPinManager,
+                    onPinVerified = {
+                        showAdminPinDialog = false
+                        val action = pendingAdminAction
+                        pendingAdminAction = null
+                        action?.invoke()
+                    },
+                    onCancel = {
+                        showAdminPinDialog = false
+                        pendingAdminAction = null
+                        Toast.makeText(context, "Admin approval was cancelled", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 @Composable
@@ -1303,6 +1323,7 @@ fun CoolingOffScreen(
     coolingOffManager: com.focusguard.study.filter.StudyCoolingOffManager,
     onUnlocked: () -> Unit,
     onAdminUnlock: () -> Unit,
+    onOpenGtc: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1385,6 +1406,34 @@ fun CoolingOffScreen(
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFFB74D)
                     )
+                )
+            }
+        }
+
+        if (onOpenGtc != null) {
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Button(
+                onClick = onOpenGtc,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GuardGreenContainer,
+                    contentColor = GuardGreenText
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MedicalServices,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Open Guess The Case (GTC)",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
                 )
             }
         }

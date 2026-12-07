@@ -52,6 +52,7 @@ class AccessibilityWatchdogService : Service() {
         override fun run() {
             try {
                 AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+                PolicyConfigRepository.getInstance(applicationContext).getConfig()
                 val isDowntimeNow = DowntimeManager.isDowntimeActive()
                 if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
                     val prev = lastDowntimeActive
@@ -177,20 +178,27 @@ class AccessibilityWatchdogService : Service() {
             val controller = DevicePolicyController(applicationContext)
             if (!controller.isDeviceOwner()) return
 
+            val policyConfig = PolicyConfigRepository.getInstance(applicationContext).getConfig()
             val pm = applicationContext.packageManager
             val allowlistRepo = AllowlistRepository(applicationContext)
             val installedApps = pm.getInstalledApplications(0)
 
             for (appInfo in installedApps) {
+                val pkgName = appInfo.packageName
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val isBlockedOverride = policyConfig.blockedOverrides.contains(pkgName)
+                val isAllowedOverride = policyConfig.allowedOverrides.contains(pkgName)
                 val isExplicitlyRestrictedSystem = isSystem && (
-                    DevicePolicyController.RESTRICTED_SYSTEM_PACKAGES.contains(appInfo.packageName) ||
-                        allowlistRepo.isExplicitlyBlocked(appInfo.packageName) ||
-                        PolicyConfigRepository.cachedConfig.blockedOverrides.contains(appInfo.packageName)
+                    isBlockedOverride || (
+                        !isAllowedOverride && (
+                            DevicePolicyController.RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) ||
+                                allowlistRepo.isExplicitlyBlocked(pkgName)
+                        )
+                    )
                 )
 
-                if ((!isSystem && !controller.isPackageAllowed(appInfo.packageName)) || isExplicitlyRestrictedSystem) {
-                    controller.suspendImmediatelyIfUnauthorized(appInfo.packageName)
+                if ((!isSystem && !controller.isPackageAllowed(pkgName)) || isExplicitlyRestrictedSystem) {
+                    controller.suspendImmediatelyIfUnauthorized(pkgName)
                 }
             }
         } catch (e: Exception) {

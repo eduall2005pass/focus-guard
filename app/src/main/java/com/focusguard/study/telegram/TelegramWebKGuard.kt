@@ -1,0 +1,545 @@
+package com.focusguard.study.telegram
+
+import org.json.JSONArray
+
+/**
+ * Telegram Web K Guard for Focus Guard v3.1.0.
+ *
+ * Injected into ControlledStudyWebView whenever isTelegramMode == true:
+ * 1. Disables Global Search in #column-left (#search-container, .sidebar-header .input-search,
+ *    Ctrl+K / Cmd+K) while keeping in-group / in-channel message search in #column-center and
+ *    #column-right 100% visible and functional.
+ * 2. Hides and blocks joining unapproved channels/groups (Join/Subscribe buttons, invite popups,
+ *    Similar/Recommended Channels panels, and unapproved t.me / telegram.me / tg:// / @username
+ *    links inside messages), notifying Android via TelegramGuardBridge.onBlockedAction(reason).
+ * 3. Preserves all Telegram authentication screens (country dropdown, phone input, OTP, QR, 2FA).
+ */
+object TelegramWebKGuard {
+
+    const val JS_BRIDGE_NAME = "TelegramGuardBridge"
+    const val DEFAULT_BLOCKED_TOAST = "Focus Guard: Joining unapproved channels/groups is blocked."
+
+    /**
+     * Normalizes approved peer keys (e.g. "channel:-4415493319", "-1004415493319", "@pdf258upload")
+     * into a compact set of lowercase matching tokens for fast client-side checks.
+     */
+    internal fun normalizeApprovedTokens(approvedPeerKeys: Set<String>): List<String> {
+        val tokens = linkedSetOf<String>()
+        for (raw in approvedPeerKeys) {
+            val cleaned = raw.trim().lowercase()
+            if (cleaned.isEmpty()) continue
+            tokens.add(cleaned)
+
+            val valuePart = if (cleaned.contains(":")) {
+                cleaned.substringAfter(":").trim()
+            } else {
+                cleaned
+            }
+            val stripped = valuePart.removePrefix("@").removePrefix("#").trim()
+            if (stripped.isEmpty()) continue
+            tokens.add(stripped)
+
+            if (stripped.matches(Regex("-?\\d+"))) {
+                val unsigned = stripped.removePrefix("-")
+                val baseDigits = if (stripped.startsWith("-100") && unsigned.length > 3) {
+                    unsigned.substring(3)
+                } else {
+                    unsigned
+                }
+                if (baseDigits.isNotEmpty()) {
+                    tokens.add(baseDigits)
+                    tokens.add("-$baseDigits")
+                    tokens.add("-100$baseDigits")
+                }
+            }
+        }
+        return tokens.toList()
+    }
+
+    /**
+     * Builds the idempotent JavaScript + CSS + MutationObserver guard for Telegram Web K.
+     * Safe to re-inject on onPageStarted, onPageFinished, and policy updates.
+     */
+    fun buildGuardJs(approvedPeerKeys: Set<String>): String {
+        val approvedJson = JSONArray(normalizeApprovedTokens(approvedPeerKeys)).toString()
+        return """
+(function () {
+  var APPROVED_LIST = $approvedJson;
+  var APPROVED = {};
+  for (var i = 0; i < APPROVED_LIST.length; i++) {
+    APPROVED[String(APPROVED_LIST[i]).toLowerCase()] = true;
+  }
+  window.__fgTelegramApproved = APPROVED;
+
+  if (window.__fgTelegramGuardInstalled) {
+    if (typeof window.__fgTelegramGuardEnforce === 'function') {
+      try { window.__fgTelegramGuardEnforce(); } catch (e) {}
+    }
+    return;
+  }
+  window.__fgTelegramGuardInstalled = true;
+
+  var STYLE_ID = 'fg-telegram-webk-guard-css';
+  var BLOCKED_REASON = 'Joining unapproved channels/groups is blocked.';
+  var lastToastAt = 0;
+
+  var GUARD_CSS = [
+    /* 1. Hide Global Search in #column-left ONLY (never touch #column-center or #column-right) */
+    '#column-left .sidebar-header .input-search,',
+    '#column-left .main-search-sidebar-header .input-search,',
+    '#column-left .input-search,',
+    '#column-left .input-search-input,',
+    '#search-container,',
+    '#column-left .search-super,',
+    '#column-left .search-group-people,',
+    '#column-left .search-group-global,',
+    '#column-left .search-group-chats,',
+    '#column-left .search-group-recent,',
+    '#column-left .search-super-tab-channels,',
+    '#column-left .search-super-tab-apps,',
+    '#column-left .search-super-tab-posts,',
+    '#folders-container .input-search {',
+    '  display: none !important;',
+    '  visibility: hidden !important;',
+    '  pointer-events: none !important;',
+    '  width: 0 !important;',
+    '  height: 0 !important;',
+    '  overflow: hidden !important;',
+    '}',
+    /* 2. Hide Similar / Recommended Channels panels */
+    '.similar-channels,',
+    '.similar-channels-container,',
+    '.bubble-similar-channels,',
+    '[class*="similar-channel"],',
+    '.channels-recommendations {',
+    '  display: none !important;',
+    '  visibility: hidden !important;',
+    '  pointer-events: none !important;',
+    '}',
+    /* 3. Dynamically hide unapproved join/subscribe controls */
+    '[data-fg-blocked-join="1"] {',
+    '  display: none !important;',
+    '  visibility: hidden !important;',
+    '  pointer-events: none !important;',
+    '}'
+  ].join('\n');
+
+  function ensureStyle() {
+    var parent = document.head || document.documentElement;
+    if (!parent) return;
+    if (!document.getElementById(STYLE_ID)) {
+      var style = document.createElement('style');
+      style.id = STYLE_ID;
+      style.type = 'text/css';
+      style.appendChild(document.createTextNode(GUARD_CSS));
+      parent.appendChild(style);
+    }
+  }
+
+  function notifyBlocked(reason) {
+    var now = Date.now();
+    if (now - lastToastAt < 900) return;
+    lastToastAt = now;
+    var msg = reason || BLOCKED_REASON;
+    try {
+      if (window.$JS_BRIDGE_NAME && typeof window.$JS_BRIDGE_NAME.onBlockedAction === 'function') {
+        window.$JS_BRIDGE_NAME.onBlockedAction(msg);
+      }
+    } catch (e) {}
+  }
+
+  function isElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    try {
+      var st = window.getComputedStyle(el);
+      return st && st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* Safely allow all Telegram Web K auth screens (Sign in, country, phone, OTP, QR, 2FA) */
+  var AUTH_SELECTOR = [
+    '.auth-placeholder',
+    '.page-sign',
+    '.page-signQR',
+    '.page-authCode',
+    '.page-password',
+    '#auth-pages',
+    '[class*="pageAuthCode"]',
+    '[class*="pagePassword"]',
+    '[class*="pageSignQR"]',
+    '[class*="pageSignUp"]',
+    '[class*="_cardsContainer_"]',
+    '[class*="_host_1njl8"]'
+  ].join(',');
+
+  function isAuthElement(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest(AUTH_SELECTOR);
+  }
+
+  function isAuthScreenActive() {
+    var pageChats = document.getElementById('page-chats');
+    if (!pageChats || !isElementVisible(pageChats)) {
+      return true;
+    }
+    var authEl = document.querySelector(AUTH_SELECTOR);
+    if (authEl && isElementVisible(authEl)) {
+      return true;
+    }
+    return false;
+  }
+
+  /* Strictly identify Global Search elements inside #column-left / #search-container ONLY.
+     Never match in-chat search inside #column-center or #column-right. */
+  function isInChatSearchElement(el) {
+    if (!el || !el.closest) return false;
+    if (el.closest('#column-right')) return true;
+    if (el.closest('#column-center .chat-search, #column-center .chat-search-top, #column-center .topbar-search-container, #column-center .btn-search-toggle, #column-center .chat-utils')) {
+      return true;
+    }
+    return false;
+  }
+
+  function isGlobalSearchElement(el) {
+    if (!el || !el.closest) return false;
+    if (isAuthElement(el)) return false;
+    if (isInChatSearchElement(el)) return false;
+    if (el.closest('#search-container')) return true;
+    var leftCol = el.closest('#column-left');
+    if (!leftCol) return false;
+    return !!el.closest('.input-search, .input-search-input, .search-super, .search-group-people, .search-group-global, .search-group-chats, .search-group-recent, .search-super-tab-channels, .search-super-tab-apps, .search-super-tab-posts');
+  }
+
+  function normalizePeerToken(raw) {
+    if (!raw) return '';
+    return String(raw).trim().toLowerCase().replace(/^[@#]+/, '');
+  }
+
+  function isApprovedToken(raw) {
+    var tok = normalizePeerToken(raw);
+    if (!tok) return false;
+    var map = window.__fgTelegramApproved || {};
+    if (map[tok]) return true;
+
+    if (/^-?\d+$/.test(tok)) {
+      var unsigned = tok.replace(/^-/, '');
+      var base = (tok.indexOf('-100') === 0 && unsigned.length > 3) ? unsigned.slice(3) : unsigned;
+      if (map[base] || map['-' + base] || map['-100' + base]) return true;
+      try {
+        if (window.FocusGuardStudyBridge && typeof window.FocusGuardStudyBridge.isPeerApproved === 'function') {
+          var webkId = tok.indexOf('-') === 0 ? ('-' + base) : base;
+          if (window.FocusGuardStudyBridge.isPeerApproved(webkId, 'channel') ||
+              window.FocusGuardStudyBridge.isPeerApproved(webkId, 'supergroup') ||
+              window.FocusGuardStudyBridge.isPeerApproved(webkId, 'group') ||
+              window.FocusGuardStudyBridge.isPeerApproved(webkId, 'user')) {
+            return true;
+          }
+        }
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function collectPeerTokensFromHash() {
+    var out = [];
+    var h = String(window.location.hash || '').trim();
+    if (!h) return out;
+    var clean = h.replace(/^#/, '');
+    if (clean.indexOf('/im') === 0 || clean.indexOf('?') === 0) {
+      var pMatch = clean.match(/[?&]p=([^&]+)/i);
+      if (pMatch && pMatch[1]) {
+        try { out.push(decodeURIComponent(pMatch[1])); } catch (e) { out.push(pMatch[1]); }
+      }
+    } else {
+      out.push(clean.split(/[/?&]/)[0]);
+    }
+    return out;
+  }
+
+  function collectPeerTokensFromElement(el) {
+    var out = [];
+    if (!el || !el.closest) return out;
+
+    var peerHolder = el.closest('[data-peer-id]');
+    if (peerHolder) {
+      var pid = peerHolder.getAttribute('data-peer-id');
+      if (pid) out.push(pid);
+    }
+
+    var popup = el.closest('.popup, .popup-peer, .popup-join-chat-invite');
+    if (popup) {
+      var popPeers = popup.querySelectorAll('[data-peer-id]');
+      for (var i = 0; i < popPeers.length; i++) {
+        var pp = popPeers[i].getAttribute('data-peer-id');
+        if (pp) out.push(pp);
+      }
+      var popLinks = popup.querySelectorAll('a[href]');
+      for (var j = 0; j < popLinks.length; j++) {
+        var parsed = extractTelegramTarget(popLinks[j].getAttribute('href'), popLinks[j].textContent);
+        if (parsed && parsed.token) out.push(parsed.token);
+      }
+      var text = popup.textContent || '';
+      var atMatch = text.match(/@([a-zA-Z0-9_]{3,})/);
+      if (atMatch && atMatch[1]) out.push(atMatch[1]);
+      return out;
+    }
+
+    var activeChat = document.querySelector('#column-center .chat.active, #column-center .chat');
+    if (activeChat) {
+      var chatPeer = activeChat.getAttribute('data-peer-id');
+      if (chatPeer) out.push(chatPeer);
+      var infoPeer = activeChat.querySelector('.chat-info [data-peer-id], .peer-title[data-peer-id]');
+      if (infoPeer) {
+        var ip = infoPeer.getAttribute('data-peer-id');
+        if (ip) out.push(ip);
+      }
+    }
+
+    var hashTokens = collectPeerTokensFromHash();
+    for (var k = 0; k < hashTokens.length; k++) {
+      out.push(hashTokens[k]);
+    }
+    return out;
+  }
+
+  function isElementPeerApproved(el) {
+    var tokens = collectPeerTokensFromElement(el);
+    for (var i = 0; i < tokens.length; i++) {
+      if (isApprovedToken(tokens[i])) return true;
+    }
+    return false;
+  }
+
+  var JOIN_TEXT_RE = /^(join(\s+(channel|group|chat|community))?|subscribe|request\s+to\s+join|add\s+to\s+folder)$/;
+
+  function isJoinActionText(text) {
+    if (!text) return false;
+    var norm = String(text).replace(/\s+/g, ' ').trim().toLowerCase();
+    return JOIN_TEXT_RE.test(norm);
+  }
+
+  function isJoinControl(el) {
+    if (!el || !el.matches) return false;
+    if (isAuthElement(el) || isInChatSearchElement(el)) return false;
+    if (el.matches('.chat-join, .join-channel-btn')) return true;
+    if (el.closest('.popup-join-chat-invite') && (el.matches('button, .btn-primary, .btn-color-primary, [role="button"]') || isJoinActionText(el.textContent))) {
+      var txt = String(el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (txt === 'cancel' || txt === 'close') return false;
+      return true;
+    }
+    if (el.closest('#column-center, .popup-peer, .popup') &&
+        el.matches('button, .btn-primary, .btn-color-primary, .popup-button, [role="button"]')) {
+      return isJoinActionText(el.textContent);
+    }
+    return false;
+  }
+
+  function extractTelegramTarget(href, text) {
+    var rawHref = String(href || '').trim();
+    var rawText = String(text || '').trim();
+
+    if (/^tg:\/\//i.test(rawHref)) {
+      var joinMatch = rawHref.match(/^tg:\/\/join\?.*invite=([^&]+)/i);
+      if (joinMatch && joinMatch[1]) {
+        return { kind: 'invite', token: joinMatch[1] };
+      }
+      var resMatch = rawHref.match(/^tg:\/\/resolve\?.*domain=([^&]+)/i);
+      if (resMatch && resMatch[1]) {
+        return { kind: 'username', token: resMatch[1] };
+      }
+      if (/^tg:\/\/(join|addlist)/i.test(rawHref)) {
+        return { kind: 'invite', token: rawHref };
+      }
+      return null;
+    }
+
+    var tmeMatch = rawHref.match(/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\/([^?#]+)/i);
+    if (tmeMatch && tmeMatch[1]) {
+      var path = tmeMatch[1].replace(/^\/+|\/+$/g, '');
+      if (!path) return null;
+      if (path.charAt(0) === '+' || path.toLowerCase().indexOf('joinchat/') === 0) {
+        var inv = path.charAt(0) === '+' ? path.slice(1) : path.slice(9);
+        return { kind: 'invite', token: inv };
+      }
+      if (path.toLowerCase().indexOf('addlist/') === 0) {
+        return { kind: 'invite', token: path };
+      }
+      if (path.toLowerCase().indexOf('c/') === 0) {
+        var cParts = path.slice(2).split('/');
+        if (cParts[0] && /^\d+$/.test(cParts[0])) {
+          return { kind: 'channel', token: '-' + cParts[0] };
+        }
+      }
+      var firstSeg = path.split('/')[0].replace(/^@/, '');
+      if (firstSeg && firstSeg.toLowerCase() !== 'share' && firstSeg.toLowerCase() !== 'proxy' && firstSeg.toLowerCase() !== 'socks') {
+        return { kind: 'username', token: firstSeg };
+      }
+    }
+
+    if (/^@[a-zA-Z0-9_]{3,}$/.test(rawText)) {
+      return { kind: 'username', token: rawText.slice(1) };
+    }
+
+    return null;
+  }
+
+  function blockEvent(e, reason) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') {
+      e.stopImmediatePropagation();
+    }
+    if (reason) {
+      notifyBlocked(reason);
+    }
+  }
+
+  function enforce() {
+    ensureStyle();
+
+    /* Blur and clear any global search input inside #column-left */
+    var leftInputs = document.querySelectorAll('#column-left .input-search-input, #column-left .input-search input, #search-container input');
+    for (var i = 0; i < leftInputs.length; i++) {
+      var inp = leftInputs[i];
+      if (inp.value) {
+        try { inp.value = ''; } catch (e) {}
+      }
+      if (document.activeElement === inp) {
+        try { inp.blur(); } catch (e) {}
+      }
+    }
+
+    if (isAuthScreenActive()) {
+      return;
+    }
+
+    /* Dynamically hide Join/Subscribe buttons for unapproved peers */
+    var candidates = document.querySelectorAll(
+      '#column-center .chat-join, #column-center .join-channel-btn, ' +
+      '#column-center button, #column-center .btn-primary, #column-center .btn-color-primary, ' +
+      '.popup-join-chat-invite button, .popup-join-chat-invite .btn-primary, ' +
+      '.popup-peer button, .popup-peer .btn-primary, .popup button, .popup .btn-primary'
+    );
+    for (var j = 0; j < candidates.length; j++) {
+      var btn = candidates[j];
+      if (!isJoinControl(btn)) continue;
+      if (isElementPeerApproved(btn)) {
+        if (btn.getAttribute('data-fg-blocked-join') === '1') {
+          btn.removeAttribute('data-fg-blocked-join');
+        }
+      } else {
+        if (btn.getAttribute('data-fg-blocked-join') !== '1') {
+          btn.setAttribute('data-fg-blocked-join', '1');
+        }
+      }
+    }
+  }
+  window.__fgTelegramGuardEnforce = enforce;
+
+  /* Intercept focus / input / keydown on Global Search inside #column-left */
+  document.addEventListener('focusin', function (e) {
+    var target = e.target;
+    if (isGlobalSearchElement(target)) {
+      if (typeof target.value === 'string') { target.value = ''; }
+      try { target.blur(); } catch (err) {}
+      blockEvent(e, null);
+    }
+  }, true);
+
+  document.addEventListener('input', function (e) {
+    var target = e.target;
+    if (isGlobalSearchElement(target)) {
+      if (typeof target.value === 'string') { target.value = ''; }
+      try { target.blur(); } catch (err) {}
+      blockEvent(e, null);
+    }
+  }, true);
+
+  document.addEventListener('keydown', function (e) {
+    if (isAuthScreenActive()) return;
+    var key = String(e.key || '').toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === 'k') {
+      blockEvent(e, null);
+      return;
+    }
+    if (isGlobalSearchElement(e.target)) {
+      if (typeof e.target.value === 'string') { e.target.value = ''; }
+      try { e.target.blur(); } catch (err) {}
+      blockEvent(e, null);
+    }
+  }, true);
+
+  /* Capture-phase click interception */
+  document.addEventListener('click', function (e) {
+    var target = e.target;
+    if (!target || !target.closest) return;
+    if (isAuthScreenActive() || isAuthElement(target)) return;
+    if (isInChatSearchElement(target)) return;
+
+    /* 1. Block Global Search interactions inside #column-left */
+    if (isGlobalSearchElement(target)) {
+      blockEvent(e, null);
+      return;
+    }
+
+    /* 2. Block Similar / Recommended Channels */
+    if (target.closest('.similar-channels, .similar-channels-container, .bubble-similar-channels, [class*="similar-channel"], .channels-recommendations')) {
+      blockEvent(e, BLOCKED_REASON);
+      return;
+    }
+
+    /* 3. Block Join / Subscribe / Invite Popup buttons for unapproved peers */
+    var joinBtn = target.closest('.chat-join, .join-channel-btn, button, .btn-primary, .btn-color-primary, .popup-button, [role="button"]');
+    if (joinBtn && isJoinControl(joinBtn)) {
+      if (!isElementPeerApproved(joinBtn)) {
+        blockEvent(e, BLOCKED_REASON);
+        return;
+      }
+    }
+
+    /* 4. Block unapproved t.me / telegram.me / tg:// / @username links inside messages or popups */
+    var linkEl = target.closest('a, .anchor-url, .mention, [data-href]');
+    if (linkEl && !linkEl.closest('#column-left')) {
+      var href = linkEl.getAttribute('href') || linkEl.getAttribute('data-href') || '';
+      var text = (linkEl.textContent || '').trim();
+      var tgTarget = extractTelegramTarget(href, text);
+      if (tgTarget && !isApprovedToken(tgTarget.token)) {
+        blockEvent(e, BLOCKED_REASON);
+        return;
+      }
+    }
+  }, true);
+
+  /* SPA navigation & dynamic DOM mutation enforcement */
+  var scheduled = false;
+  function scheduleEnforce() {
+    if (scheduled) return;
+    scheduled = true;
+    var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+    raf(function () {
+      scheduled = false;
+      try { enforce(); } catch (e) {}
+    });
+  }
+
+  window.addEventListener('hashchange', scheduleEnforce, true);
+  window.addEventListener('popstate', scheduleEnforce, true);
+
+  function startObserver() {
+    var root = document.documentElement || document.body;
+    if (!root || typeof MutationObserver === 'undefined') return;
+    try {
+      var observer = new MutationObserver(scheduleEnforce);
+      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-peer-id'] });
+    } catch (e) {}
+  }
+
+  ensureStyle();
+  enforce();
+  startObserver();
+})();
+        """.trimIndent()
+    }
+}

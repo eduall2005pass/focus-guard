@@ -4,42 +4,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 
 // ============================================================
-// Islamic-Inspired Dark/Night Palette for Daily Essentials
-// Matches Focus Guard's sleek dark aesthetic
+// Refined Neutral Obsidian / Slate Dark Palette for Daily Essentials
+// Calm, modern dark UI with restrained emerald accents
 // ============================================================
 
-// Background & Surfaces (Dark / Night theme)
-val WarmIvoryBackground = Color(0xFF111614)    // Sleek dark background
-val WarmIvorySurface = Color(0xFF18201D)       // Dark card surface
-val WarmIvorySubtle = Color(0xFF1F2A26)        // Slightly elevated dark surface
-val WarmCardBorder = Color(0xFF2B3934)         // Card border outline
-val WarmDivider = Color(0xFF26332E)            // Divider line
+// Background & Surfaces (Crisp Obsidian / Charcoal)
+val WarmIvoryBackground = Color(0xFF0B0D10)    // Clean obsidian background
+val WarmIvorySurface = Color(0xFF13161B)       // Crisp charcoal card surface
+val WarmIvorySubtle = Color(0xFF1A1F26)        // Elevated / subtle surface
+val WarmCardBorder = Color(0xFF242A34)         // Hairline card border
+val WarmDivider = Color(0xFF1F252E)            // Subtle divider line
 
-// Emerald & Sage Palette (Refined for Dark Theme contrast)
-val DeepEmerald = Color(0xFF2E7D5B)            // Primary emerald
-val DeepEmeraldDark = Color(0xFF1E573F)        // Darker emerald container
-val EmeraldMedium = Color(0xFF3B8E6A)          // Medium guard green
-val SageGreen = Color(0xFF8CB8A4)              // Soft sage green
-val SageGreenLight = Color(0xFF1C3027)         // Subtle sage container
-val SageGreenBorder = Color(0xFF31473E)        // Sage border
+// Restrained Emerald Accent Palette
+val DeepEmerald = Color(0xFF10B981)            // Primary emerald accent
+val DeepEmeraldDark = Color(0xFF059669)        // Deeper emerald state
+val EmeraldMedium = Color(0xFF10B981)          // Medium emerald accent
+val SageGreen = Color(0xFF34D399)              // Accent highlight text
+val SageGreenLight = Color(0xFF0D2820)         // Subtle active emerald container
+val SageGreenBorder = Color(0xFF1E3F33)        // Subtle active emerald border
 
-// Accents
-val MutedGold = Color(0xFFD9B85F)              // Elegant Gold
-val MutedGoldLight = Color(0xFF2D2719)         // Subtle gold container in dark mode
-val AccentGreenHeart = Color(0xFF6FD3A7)       // Vibrant green heart
+// Secondary Accents
+val MutedGold = Color(0xFFF59E0B)              // Refined amber/gold
+val MutedGoldLight = Color(0xFF2B2110)         // Subtle amber container
+val AccentGreenHeart = Color(0xFF34D399)       // Accent emerald highlight
 
-// Typography Colors (Light text on dark surfaces)
-val DarkForestText = Color(0xFFE6ECE9)         // Primary text
-val DarkCharcoalText = Color(0xFFDCE4DF)       // Primary/secondary text
-val MutedSlateText = Color(0xFFA6B5AD)         // Subtitle/secondary text
-val SubtleGrayText = Color(0xFF7B8C83)         // Inactive/timestamp text
+// Typography Colors (High-contrast slate scale)
+val DarkForestText = Color(0xFFF1F5F9)         // Primary text
+val DarkCharcoalText = Color(0xFFE2E8F0)       // Primary/body text
+val MutedSlateText = Color(0xFF94A3B8)         // Secondary / subtitle text
+val SubtleGrayText = Color(0xFF64748B)         // Muted / metadata text
 
 // Input Fields
-val InputPillBackground = Color(0xFF1F2A26)    // Dark input background
-val InputPillPlaceholder = Color(0xFF788A81)   // Placeholder text
-val InputPillBorder = Color(0xFF31473E)        // Input border
-val CheckboxUncheckedRing = Color(0xFF53695E)  // Unchecked ring
+val InputPillBackground = Color(0xFF1A1F26)    // Elevated input background
+val InputPillPlaceholder = Color(0xFF64748B)   // Muted placeholder text
+val InputPillBorder = Color(0xFF242A34)        // Hairline input border
+val CheckboxUncheckedRing = Color(0xFF475569)  // Unchecked ring
 
-// Typography helpers
-val IslamicSerifFont = FontFamily.Serif
+// Typography helpers (Unified native Android sans-serif hierarchy)
+val IslamicSerifFont = FontFamily.SansSerif
 val IslamicSansFont = FontFamily.SansSerif

@@ -37,6 +37,7 @@ import com.focusguard.study.filter.StudyDownloadInterceptor
 import com.focusguard.study.filter.StudyNavigationGuard
 import com.focusguard.study.telegram.TelegramDestinationInfo
 import com.focusguard.study.telegram.TelegramLinkParser
+import com.focusguard.study.telegram.TelegramWebKGuard
 import com.focusguard.ui.theme.DarkBackground
 import com.focusguard.ui.theme.DarkSurface
 import com.focusguard.ui.theme.GuardGreenText
@@ -70,6 +71,8 @@ fun ControlledStudyWebView(
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var lastPolicyRevision by remember { mutableIntStateOf(policyRevision) }
+    val latestApprovedTelegramPeerKeys by rememberUpdatedState(approvedTelegramPeerKeys)
+    var lastInjectedApprovedKeys by remember { mutableStateOf(approvedTelegramPeerKeys) }
     var fileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val activePopupWebViews = remember { mutableListOf<WebView>() }
     var popupOverlayWebView by remember { mutableStateOf<WebView?>(null) }
@@ -345,7 +348,7 @@ fun ControlledStudyWebView(
                                 @JavascriptInterface
                                 fun isPeerApproved(peerId: String, peerType: String): Boolean {
                                     if (isTelegramLoginFlow) return true
-                                    return approvedTelegramPeerKeys.contains("$peerType:$peerId")
+                                    return latestApprovedTelegramPeerKeys.contains("$peerType:$peerId")
                                 }
 
                                 @JavascriptInterface
@@ -364,6 +367,30 @@ fun ControlledStudyWebView(
                                 }
                             },
                             "FocusGuardStudyBridge"
+                        )
+
+                        // Native JavaScript bridge for Telegram Web K Guard blocked-action feedback
+                        if (isTelegramMode) addJavascriptInterface(
+                            object {
+                                private var lastBlockedToastAt = 0L
+
+                                @JavascriptInterface
+                                fun onBlockedAction(reason: String?) {
+                                    post {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastBlockedToastAt < 1200L) return@post
+                                        lastBlockedToastAt = now
+                                        val clean = reason?.trim().orEmpty()
+                                        val toastText = when {
+                                            clean.isEmpty() -> TelegramWebKGuard.DEFAULT_BLOCKED_TOAST
+                                            clean.startsWith("Focus Guard:", ignoreCase = true) -> clean
+                                            else -> "Focus Guard: $clean"
+                                        }
+                                        Toast.makeText(appCtx, toastText, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            TelegramWebKGuard.JS_BRIDGE_NAME
                         )
 
                         webChromeClient = object : WebChromeClient() {
@@ -673,9 +700,15 @@ fun ControlledStudyWebView(
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
                                 isLoading = true
-                                // Inject input filter & download interceptor at page start
+                                // Inject input filter, download interceptor, and Telegram Web K guard at page start
                                 view?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
                                 view?.evaluateJavascript(StudyDownloadInterceptor.buildDownloadInterceptorJs(), null)
+                                if (isTelegramMode) {
+                                    view?.evaluateJavascript(
+                                        TelegramWebKGuard.buildGuardJs(latestApprovedTelegramPeerKeys),
+                                        null
+                                    )
+                                }
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -684,6 +717,12 @@ fun ControlledStudyWebView(
                                 // Re-assert injections on page finish
                                 view?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
                                 view?.evaluateJavascript(StudyDownloadInterceptor.buildDownloadInterceptorJs(), null)
+                                if (isTelegramMode) {
+                                    view?.evaluateJavascript(
+                                        TelegramWebKGuard.buildGuardJs(latestApprovedTelegramPeerKeys),
+                                        null
+                                    )
+                                }
                             }
                         }
 
@@ -695,6 +734,14 @@ fun ControlledStudyWebView(
                     if (policyRevision != lastPolicyRevision) {
                         lastPolicyRevision = policyRevision
                         view.reload()
+                    }
+                    // Refresh Telegram Web K guard if approved peer keys changed
+                    if (isTelegramMode && approvedTelegramPeerKeys != lastInjectedApprovedKeys) {
+                        lastInjectedApprovedKeys = approvedTelegramPeerKeys
+                        view.evaluateJavascript(
+                            TelegramWebKGuard.buildGuardJs(approvedTelegramPeerKeys),
+                            null
+                        )
                     }
                     // Update route if in Telegram mode
                     if (isTelegramMode && targetTelegramRoute.isNotEmpty() && !isTelegramLoginFlow) {

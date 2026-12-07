@@ -489,7 +489,7 @@ class DevicePolicyController(private val context: Context) {
             return true
         }
 
-        val policyCfg = PolicyConfigRepository.cachedConfig
+        val policyCfg = PolicyConfigRepository.getInstance(context).getConfig()
         if (RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) ||
             policyCfg.blockedOverrides.contains(pkgName) ||
             AppUsageLimitManager.isMonitoredPackage(pkgName)
@@ -738,11 +738,24 @@ class DevicePolicyController(private val context: Context) {
 
         val policyCfg = PolicyConfigRepository.getInstance(context).getConfig()
         if (!policyCfg.privateDnsEnabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    dpm.setGlobalPrivateDnsModeOpportunistic(adminComponent)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed setGlobalPrivateDnsModeOpportunistic: ${e.message}")
+                }
+            }
             try {
                 dpm.setGlobalSetting(adminComponent, "private_dns_mode", "opportunistic")
+                dpm.setGlobalSetting(adminComponent, "private_dns_specifier", "")
             } catch (_: Exception) {
             }
-            return "Disabled by Admin"
+            try {
+                Settings.Global.putString(context.contentResolver, "private_dns_mode", "opportunistic")
+                Settings.Global.putString(context.contentResolver, "private_dns_specifier", "")
+            } catch (_: Exception) {
+            }
+            return "Disabled by Admin (Opportunistic)"
         }
 
         val activeDnsHost = policyCfg.privateDnsHost.ifBlank { KAHF_GUARD_DNS_HOST }
@@ -853,6 +866,12 @@ class DevicePolicyController(private val context: Context) {
         val config = PolicyConfigRepository.getInstance(context).getConfig()
         if (config.lockAccessibilityService) {
             ensureAccessibilityServiceEnabled()
+        } else {
+            try {
+                dpm.setPermittedAccessibilityServices(adminComponent, null)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not clear permitted accessibility services: ${e.message}")
+            }
         }
 
         // 5. Enforce System User Restrictions
@@ -939,7 +958,7 @@ class DevicePolicyController(private val context: Context) {
 
         // 6. Configure Private DNS
         val dnsStatus = enforcePrivateDns()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (config.privateDnsEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             appliedRestrictions.add(UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
         }
 
@@ -1019,7 +1038,7 @@ class DevicePolicyController(private val context: Context) {
                 try {
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
                     val shouldSuspendGemini = pkgName == GEMINI_BARD_PACKAGE &&
-                        (PolicyConfigRepository.cachedConfig.blockedOverrides.contains(pkgName) ||
+                        (config.blockedOverrides.contains(pkgName) ||
                             AppUsageLimitManager(context).isPackageLimitExceeded(pkgName))
                     dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), shouldSuspendGemini)
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
@@ -1029,7 +1048,7 @@ class DevicePolicyController(private val context: Context) {
             }
 
             if (RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) &&
-                !PolicyConfigRepository.cachedConfig.allowedOverrides.contains(pkgName)
+                !config.allowedOverrides.contains(pkgName)
             ) {
                 try {
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
@@ -1052,12 +1071,11 @@ class DevicePolicyController(private val context: Context) {
             val isAllowed = repo?.isExplicitlyAllowed(pkgName, customAllowed) ?: customAllowed.contains(pkgName)
             val isExplicitlyBlocked = repo?.isExplicitlyBlocked(pkgName) ?: false
             val isEssential = repo?.isEssential(pkgName) ?: (pkgName == context.packageName)
-            val cachedConfig = PolicyConfigRepository.cachedConfig
 
             val shouldAllow = when {
-                cachedConfig.blockedOverrides.contains(pkgName) -> false
-                cachedConfig.allowedOverrides.contains(pkgName) -> true
-                cachedConfig.autoSuspendNewInstalls || isExplicitlyBlocked ->
+                config.blockedOverrides.contains(pkgName) -> false
+                config.allowedOverrides.contains(pkgName) -> true
+                config.autoSuspendNewInstalls || isExplicitlyBlocked ->
                     (isApproved || isAllowed || isEssential) && !isExplicitlyBlocked
                 else -> true
             }
@@ -1120,6 +1138,7 @@ class DevicePolicyController(private val context: Context) {
 
     fun enforceNightlyDowntimePolicy(customAllowed: Set<String> = emptySet()) {
         if (!isDeviceOwner()) return
+        val cachedConfig = PolicyConfigRepository.getInstance(context).getConfig()
         val active = DowntimeManager.isDowntimeActive()
         Log.i(TAG, "enforceNightlyDowntimePolicy(active=$active)")
         if (!active) {
@@ -1140,7 +1159,6 @@ class DevicePolicyController(private val context: Context) {
             val inputMethods = getInputMethodPackages()
             val toSuspend = mutableListOf<String>()
             val toUnsuspend = mutableListOf<String>()
-            val cachedConfig = PolicyConfigRepository.cachedConfig
             val appUsageLimitManager = AppUsageLimitManager(context)
             val isCoolingOff = try {
                 StudyCoolingOffManager(context).isCoolingOffActive()
@@ -1381,7 +1399,7 @@ class DevicePolicyController(private val context: Context) {
         val isAllowed = repo?.isExplicitlyAllowed(packageName, customAllowed) ?: customAllowed.contains(packageName)
         val isExplicitlyBlocked = repo?.isExplicitlyBlocked(packageName) ?: false
         val isEssential = repo?.isEssential(packageName) ?: (packageName == context.packageName)
-        val cachedConfig = PolicyConfigRepository.cachedConfig
+        val cachedConfig = PolicyConfigRepository.getInstance(context).getConfig()
         val isRestrictedSystem = RESTRICTED_SYSTEM_PACKAGES.contains(packageName)
 
         val shouldAllow = when {
@@ -1492,7 +1510,7 @@ class DevicePolicyController(private val context: Context) {
             return true
         }
 
-        val policyCfg = PolicyConfigRepository.cachedConfig
+        val policyCfg = PolicyConfigRepository.getInstance(context).getConfig()
         if (policyCfg.blockedOverrides.contains(packageName)) {
             return false
         }

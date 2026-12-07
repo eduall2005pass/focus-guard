@@ -25,6 +25,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.R
@@ -571,40 +573,164 @@ fun MonthlyReportScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Prayer", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MutedSlateText)
-                            Text("Prior", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MutedSlateText)
-                            Text("Added", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MutedSlateText)
-                            Text("Done", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MutedSlateText)
-                            Text("Remaining", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = DeepEmerald)
+                            Text(
+                                text = "Prayer",
+                                modifier = Modifier.weight(1.25f).padding(end = 4.dp),
+                                textAlign = TextAlign.Start,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MutedSlateText
+                            )
+                            Text(
+                                text = "Prior",
+                                modifier = Modifier.weight(0.9f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MutedSlateText
+                            )
+                            Text(
+                                text = "Added",
+                                modifier = Modifier.weight(0.85f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MutedSlateText
+                            )
+                            Text(
+                                text = "Done",
+                                modifier = Modifier.weight(0.85f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MutedSlateText
+                            )
+                            Text(
+                                text = "Remaining",
+                                modifier = Modifier.weight(1.1f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = DeepEmerald
+                            )
                         }
                         HorizontalDivider(color = WarmDivider)
 
                         data.qazaSummary.prayers.forEach { (type, stat) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(type.displayName, fontFamily = IslamicSansFont, fontWeight = FontWeight.Medium, fontSize = 12.sp, color = DarkForestText)
-                                Text("${stat.priorOutstanding}", fontFamily = IslamicSansFont, fontSize = 12.sp, color = DarkCharcoalText)
-                                Text("+${stat.addedThisMonth}", fontFamily = IslamicSansFont, fontSize = 12.sp, color = MutedSlateText)
-                                Text("-${stat.completedThisMonth}", fontFamily = IslamicSansFont, fontSize = 12.sp, color = AccentGreenHeart)
-                                Text("${stat.remaining}", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DeepEmerald)
+                                Text(
+                                    text = type.displayName,
+                                    modifier = Modifier.weight(1.25f).padding(end = 4.dp),
+                                    textAlign = TextAlign.Start,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = IslamicSansFont,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = DarkForestText
+                                )
+                                Text(
+                                    text = "${stat.priorOutstanding}",
+                                    modifier = Modifier.weight(0.9f),
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = IslamicSansFont,
+                                    fontSize = 12.sp,
+                                    color = DarkCharcoalText
+                                )
+                                Text(
+                                    text = "+${stat.addedThisMonth}",
+                                    modifier = Modifier.weight(0.85f),
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = IslamicSansFont,
+                                    fontSize = 12.sp,
+                                    color = MutedSlateText
+                                )
+                                Text(
+                                    text = "-${stat.completedThisMonth}",
+                                    modifier = Modifier.weight(0.85f),
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = IslamicSansFont,
+                                    fontSize = 12.sp,
+                                    color = AccentGreenHeart
+                                )
+                                Text(
+                                    text = "${stat.remaining}",
+                                    modifier = Modifier.weight(1.1f),
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = IslamicSansFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = DeepEmerald
+                                )
                             }
                         }
 
                         HorizontalDivider(color = WarmDivider)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total Outstanding", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DarkForestText)
-                            Text("", fontSize = 12.sp)
-                            Text("", fontSize = 12.sp)
-                            Text("-${data.qazaSummary.totalCompletedThisMonth}", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = AccentGreenHeart)
-                            Text("${data.qazaSummary.totalRemaining}", fontFamily = IslamicSansFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = DeepEmerald)
+                            Text(
+                                text = "Total Outstanding",
+                                modifier = Modifier.weight(3.0f).padding(end = 4.dp),
+                                textAlign = TextAlign.Start,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = DarkForestText
+                            )
+                            Text(
+                                text = "-${data.qazaSummary.totalCompletedThisMonth}",
+                                modifier = Modifier.weight(0.85f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = AccentGreenHeart
+                            )
+                            Text(
+                                text = "${data.qazaSummary.totalRemaining}",
+                                modifier = Modifier.weight(1.1f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = DeepEmerald
+                            )
                         }
                     }
                 }

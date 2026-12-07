@@ -23,8 +23,10 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -49,13 +51,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.focusguard.accessibility.WhatsAppCommunityAccessibilityService
 import com.focusguard.data.repository.AllowlistRepository
+import com.focusguard.data.repository.ApprovedAppRegistry
 import com.focusguard.dpc.DevicePolicyController
-import com.focusguard.policy.DowntimeManager
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.AddFilterResult
 import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.theme.*
@@ -124,6 +127,73 @@ fun AdminConsoleDialog(
     var showTimerAppPicker by remember { mutableStateOf(false) }
     var showDowntimeAppPicker by remember { mutableStateOf(false) }
 
+    fun rescanApps() {
+        isScanning = true
+        scope.launch {
+            val list = withContext(Dispatchers.IO) {
+                scanInstalledApps(context, dpcController)
+            }
+            scannedApps = list
+            isScanning = false
+        }
+    }
+
+    fun saveAndApply(dismissAfter: Boolean = false) {
+        if (isSaving) return
+        isSaving = true
+        val currentDraft = draft
+        val labelByPkg = scannedApps.associate { it.packageName to it.label }
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    policyRepo.saveConfig(currentDraft)
+                    val approvedRegistry = ApprovedAppRegistry(context)
+                    val allowlistRepo = AllowlistRepository(context)
+                    for (pkg in currentDraft.allowedOverrides) {
+                        approvedRegistry.addApprovedPackage(pkg, displayName = labelByPkg[pkg])
+                        allowlistRepo.addCustomAllowedPackage(pkg)
+                    }
+                    for (pkg in currentDraft.blockedOverrides) {
+                        allowlistRepo.removeCustomAllowedPackage(pkg)
+                    }
+                    DowntimeScheduler.scheduleNextTransitions(context)
+                    if (dpcController.isDeviceOwner()) {
+                        val customAllowed = try {
+                            allowlistRepo.customAllowedPackagesFlow.first()
+                        } catch (_: Exception) {
+                            emptySet()
+                        } + currentDraft.allowedOverrides
+                        dpcController.enforceAllPolicies(customAllowed)
+                        for (pkg in currentDraft.allowedOverrides) {
+                            dpcController.evaluatePackage(pkg, customAllowed)
+                        }
+                    }
+                }
+                Toast.makeText(context, "All policies saved & applied.", Toast.LENGTH_SHORT).show()
+                if (dismissAfter) {
+                    onDismiss()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "Failed to apply policies: ${e.message ?: "Unknown error"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                isSaving = false
+            }
+        }
+    }
+
+    fun handleLockAndDismiss() {
+        if (isSaving) return
+        if (draft != policyRepo.getConfig()) {
+            saveAndApply(dismissAfter = true)
+        } else {
+            onDismiss()
+        }
+    }
+
     LaunchedEffect(Unit) {
         val list = withContext(Dispatchers.IO) {
             scanInstalledApps(context, dpcController)
@@ -133,7 +203,7 @@ fun AdminConsoleDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { handleLockAndDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -212,7 +282,7 @@ fun AdminConsoleDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "PIN Unlocked · v3.0.4 · All Policies",
+                                    text = "PIN Unlocked · v3.1.0 · All Policies",
                                     color = GuardGreenText,
                                     fontSize = 11.sp
                                 )
@@ -220,7 +290,8 @@ fun AdminConsoleDialog(
                         }
 
                         OutlinedButton(
-                            onClick = onDismiss,
+                            onClick = { handleLockAndDismiss() },
+                            enabled = !isSaving,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardRedText),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
@@ -277,6 +348,7 @@ fun AdminConsoleDialog(
                                 scannedApps = scannedApps,
                                 isScanning = isScanning,
                                 dpcController = dpcController,
+                                onRefresh = { rescanApps() },
                                 onUpdate = { draft = it }
                             )
                             AdminTab.TIMERS -> AppTimersTab(
@@ -328,38 +400,7 @@ fun AdminConsoleDialog(
 
                     // Bottom Save & Apply Button
                     Button(
-                        onClick = {
-                            if (isSaving) return@Button
-                            isSaving = true
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        policyRepo.saveConfig(draft)
-                                        DowntimeScheduler.scheduleNextTransitions(context)
-                                        if (dpcController.isDeviceOwner()) {
-                                            val customAllowed = try {
-                                                AllowlistRepository(context).customAllowedPackagesFlow.first()
-                                            } catch (_: Exception) {
-                                                emptySet()
-                                            }
-                                            dpcController.enforceAllPolicies(customAllowed)
-                                            if (DowntimeManager.isDowntimeActive()) {
-                                                dpcController.enforceNightlyDowntimePolicy(customAllowed)
-                                            }
-                                        }
-                                    }
-                                    Toast.makeText(context, "All policies saved & applied.", Toast.LENGTH_SHORT).show()
-                                } catch (e: Exception) {
-                                    Toast.makeText(
-                                        context,
-                                        "Failed to apply policies: ${e.message ?: "Unknown error"}",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                } finally {
-                                    isSaving = false
-                                }
-                            }
-                        },
+                        onClick = { saveAndApply(dismissAfter = false) },
                         enabled = !isSaving,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -442,7 +483,7 @@ private fun scanInstalledApps(
         emptyList()
     }
     val allowlistRepo = AllowlistRepository(context)
-    val policyCfg = PolicyConfigRepository.cachedConfig
+    val policyCfg = PolicyConfigRepository.getInstance(context).getConfig()
     val result = mutableListOf<ScannedApp>()
 
     for (pkgInfo in packages) {
@@ -489,6 +530,7 @@ private fun AppsAndInstallsTab(
     scannedApps: List<ScannedApp>,
     isScanning: Boolean,
     dpcController: DevicePolicyController,
+    onRefresh: () -> Unit,
     onUpdate: (PolicyConfig) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
@@ -567,28 +609,47 @@ private fun AppsAndInstallsTab(
                     shape = RoundedCornerShape(12.dp)
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All", "Allowed", "Blocked").forEachIndexed { idx, label ->
-                        val active = filterMode == idx
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) GuardGreenContainer else DarkSurfaceElevated)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (active) GuardGreen else DarkBorder,
-                                    shape = RoundedCornerShape(50)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("All", "Allowed", "Blocked").forEachIndexed { idx, label ->
+                            val active = filterMode == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (active) GuardGreenContainer else DarkSurfaceElevated)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) GuardGreen else DarkBorder,
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                    .clickable { filterMode = idx }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) GuardGreenText else TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
-                                .clickable { filterMode = idx }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) GuardGreenText else TextSecondary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            }
                         }
+                    }
+
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !isScanning,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh installed apps",
+                            tint = if (isScanning) TextMuted else GuardGreenText,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -960,6 +1021,9 @@ private fun WebsitesTab(websiteRegistry: StudyWebsiteRegistry) {
     var siteTitle by remember { mutableStateOf("") }
     var siteUrl by remember { mutableStateOf("") }
     var websites by remember { mutableStateOf(websiteRegistry.loadWebsites()) }
+    var editingSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editUrl by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -1015,8 +1079,6 @@ private fun WebsitesTab(websiteRegistry: StudyWebsiteRegistry) {
             }
         }
 
-        AdminBlockedFiltersCard()
-
         AdminCard(title = "Approved Study Portals (${websites.size})") {
             websites.forEach { site ->
                 Row(
@@ -1046,22 +1108,103 @@ private fun WebsitesTab(websiteRegistry: StudyWebsiteRegistry) {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            websiteRegistry.removeWebsite(site.id)
-                            websites = websiteRegistry.loadWebsites()
-                        },
-                        modifier = Modifier.size(28.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete",
-                            tint = GuardRedText,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        IconButton(
+                            onClick = {
+                                editingSite = site
+                                editTitle = site.title
+                                editUrl = site.url
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit",
+                                tint = GuardGreenText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                websiteRegistry.removeWebsite(site.id)
+                                websites = websiteRegistry.loadWebsites()
+                                Toast.makeText(context, "Website removed.", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete",
+                                tint = GuardRedText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    editingSite?.let { target ->
+        FocusGuardTheme {
+            AlertDialog(
+                onDismissRequest = { editingSite = null },
+                containerColor = DarkSurface,
+                title = {
+                    Text(
+                        text = "Edit Study Website",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editTitle,
+                            onValueChange = { editTitle = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Site Title") }
+                        )
+                        OutlinedTextField(
+                            value = editUrl,
+                            onValueChange = { editUrl = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Website URL") }
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val res = websiteRegistry.updateWebsite(target.id, editTitle, editUrl)
+                            if (res.isSuccess) {
+                                websites = websiteRegistry.loadWebsites()
+                                editingSite = null
+                                Toast.makeText(context, "Website updated.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    res.exceptionOrNull()?.message ?: "Could not update site",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
+                    ) {
+                        Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingSite = null }) {
+                        Text("Cancel", color = TextMuted)
+                    }
+                }
+            )
         }
     }
 }
@@ -1078,6 +1221,12 @@ private fun SafetyAndSystemTab(
     onChangePin: () -> Unit,
     onUpdate: (PolicyConfig) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
+    var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
+    var isClearingCoolingOff by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1123,7 +1272,43 @@ private fun SafetyAndSystemTab(
                 checked = draft.blockWhatsAppChannels,
                 onCheckedChange = { onUpdate(draft.copy(blockWhatsAppChannels = it)) }
             )
+            if (isCoolingOffActive) {
+                val remMins = ((coolingOffManager.getRemainingMillis() / 60_000L).toInt() + 1).coerceAtLeast(1)
+                Button(
+                    onClick = {
+                        if (isClearingCoolingOff) return@Button
+                        isClearingCoolingOff = true
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                coolingOffManager.adminClearLockout()
+                            }
+                            isCoolingOffActive = coolingOffManager.isCoolingOffActive()
+                            isClearingCoolingOff = false
+                            Toast.makeText(
+                                context,
+                                "Cooling-off cleared. Normal policies restored.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    enabled = !isClearingCoolingOff,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = GuardRed)
+                ) {
+                    Text(
+                        text = if (isClearingCoolingOff) {
+                            "Clearing Cooling-Off..."
+                        } else {
+                            "Clear Active Cooling-Off (${remMins}m left)"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
+
+        AdminBlockedFiltersCard()
 
         AdminCard(title = "Private DNS (DNS-over-TLS)") {
             AdminSwitchRow(

@@ -1,5 +1,9 @@
 package com.focusguard.essentials.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
@@ -19,12 +25,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.R
 import com.focusguard.data.security.SecurityPinManager
+import com.focusguard.essentials.data.backup.FocusGuardBackupManager
 import com.focusguard.essentials.data.model.QazaSettings
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.ExplicitFilterCard
@@ -36,10 +44,15 @@ import com.focusguard.essentials.ui.screens.ReadingLibraryScreen
 import com.focusguard.essentials.ui.theme.*
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.ui.components.SecurityThreeDotMenu
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class EssentialsNavigationTab {
     HOME,
@@ -81,7 +94,6 @@ fun DailyEssentialsMainHost(
 
     Scaffold(
         bottomBar = {
-            // Sleek, compact bottom navigation bar matching the reference screenshot exactly
             EssentialsBottomNavBar(
                 currentTab = currentTab,
                 onTabSelected = { tab ->
@@ -149,6 +161,11 @@ fun DailyEssentialsMainHost(
                         onOpenQazaSetup = { showQazaSetupDialog = true },
                         onOpenStudyWebsite = onOpenStudyWebsite,
                         onOpenAllStudySites = onOpenStudySitesTab,
+                        onDataRestored = {
+                            coroutineScope.launch {
+                                qazaSettings = repository.getQazaSettings()
+                            }
+                        },
                         pinManager = pinManager
                     )
                 }
@@ -228,11 +245,11 @@ fun DailyEssentialsMainHost(
                     onClick = { showSettingsSheet = false },
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald)
                 ) {
-                    Text("Close", color = Color(0xFFF3F7F5))
+                    Text("Close", color = Color(0xFF042217), fontWeight = FontWeight.SemiBold)
                 }
             },
             containerColor = WarmIvorySurface,
-            shape = RoundedCornerShape(20.dp)
+            shape = RoundedCornerShape(16.dp)
         )
     }
 
@@ -259,7 +276,7 @@ private fun EssentialsBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = WarmIvorySubtle,
+        color = WarmIvorySurface,
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -376,8 +393,87 @@ private fun EssentialsProfileScreen(
     onOpenQazaSetup: () -> Unit,
     onOpenStudyWebsite: (ApprovedWebsite) -> Unit,
     onOpenAllStudySites: () -> Unit,
+    onDataRestored: () -> Unit,
     pinManager: SecurityPinManager?
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    var isBackingUp by remember { mutableStateOf(false) }
+    var isRestoring by remember { mutableStateOf(false) }
+    var lastBackupMillis by remember {
+        mutableLongStateOf(FocusGuardBackupManager.getLastBackupTimeMillis(context))
+    }
+
+    val backupCreateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isBackingUp = true
+            val result = withContext(Dispatchers.IO) {
+                FocusGuardBackupManager.exportBackupToUri(context, uri)
+            }
+            isBackingUp = false
+            result.onSuccess { summary ->
+                lastBackupMillis = summary.timestampMillis
+                Toast.makeText(
+                    context,
+                    "Backup saved (${summary.totalDatabaseRows} records, ${summary.studyWebsitesCount} sites)",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    "Backup failed: ${err.message ?: "Unknown error"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isRestoring = true
+            val result = withContext(Dispatchers.IO) {
+                FocusGuardBackupManager.restoreBackupFromUri(context, uri)
+            }
+            isRestoring = false
+            result.onSuccess { summary ->
+                onDataRestored()
+                Toast.makeText(
+                    context,
+                    "Restored ${summary.totalDatabaseRows} records, ${summary.studyWebsitesCount} sites",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    "Restore failed: ${err.message ?: "Invalid backup file"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val lastBackupLabel = remember(lastBackupMillis) {
+        if (lastBackupMillis <= 0L) {
+            "No backup created yet"
+        } else {
+            val formatted = Instant.ofEpochMilli(lastBackupMillis)
+                .atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("MMM d, yyyy 'at' h:mm a", Locale.getDefault()))
+            "Last backup: $formatted"
+        }
+    }
+
+    val cardShape = RoundedCornerShape(14.dp)
+    val cardBorder = BorderStroke(1.dp, WarmCardBorder)
+    val isBusy = isBackingUp || isRestoring
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -394,7 +490,7 @@ private fun EssentialsProfileScreen(
         ) {
             Text(
                 text = "Profile & Settings",
-                fontFamily = IslamicSerifFont,
+                fontFamily = IslamicSansFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = 22.sp,
                 color = DarkForestText
@@ -414,22 +510,172 @@ private fun EssentialsProfileScreen(
         // 2. Explicit Filter & Blocklist Card (Zero PIN required!)
         ExplicitFilterCard()
 
-        // 3. Focus Guard Protection Card
+        // 3. Google Drive Backup & Restore Card
         Card(
-            shape = RoundedCornerShape(18.dp),
+            shape = cardShape,
             colors = CardDefaults.cardColors(containerColor = WarmIvorySurface),
-            border = CardDefaults.outlinedCardBorder().copy(
-                brush = androidx.compose.ui.graphics.SolidColor(WarmCardBorder)
-            ),
+            border = cardBorder,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(SageGreenLight, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudUpload,
+                            contentDescription = null,
+                            tint = DeepEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Google Drive Backup & Restore",
+                            fontFamily = IslamicSansFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = DarkForestText
+                        )
+                        Text(
+                            text = "Save or restore Salah, Qaza, books, tuitions, streaks & policy settings",
+                            fontFamily = IslamicSansFont,
+                            fontSize = 12.sp,
+                            color = MutedSlateText
+                        )
+                    }
+                }
+
+                Text(
+                    text = lastBackupLabel,
+                    fontFamily = IslamicSansFont,
+                    fontSize = 11.sp,
+                    color = SubtleGrayText
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            backupCreateLauncher.launch(FocusGuardBackupManager.suggestedFileName())
+                        },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DeepEmerald,
+                            contentColor = Color(0xFF042217),
+                            disabledContainerColor = WarmIvorySubtle,
+                            disabledContentColor = SubtleGrayText
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isBackingUp) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = DeepEmerald
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Creating Backup...",
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Backup to Google Drive",
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        enabled = !isBusy,
+                        border = BorderStroke(1.dp, WarmCardBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = WarmIvorySubtle,
+                            contentColor = DarkForestText,
+                            disabledContentColor = SubtleGrayText
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isRestoring) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = DeepEmerald
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Restoring Backup...",
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDownload,
+                                contentDescription = null,
+                                tint = SageGreen,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Restore from Drive",
+                                fontFamily = IslamicSansFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Focus Guard Protection Card
+        Card(
+            shape = cardShape,
+            colors = CardDefaults.cardColors(containerColor = WarmIvorySurface),
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -447,37 +693,43 @@ private fun EssentialsProfileScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Focus Guard Protection",
-                            fontFamily = IslamicSerifFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
+                            fontFamily = IslamicSansFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
                             color = DarkForestText
                         )
                         Text(
                             text = "Device Owner protection, Private DNS & Accessibility active",
                             fontFamily = IslamicSansFont,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = MutedSlateText
                         )
                     }
                 }
                 Button(
                     onClick = onOpenFocusGuardAdmin,
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DeepEmerald,
+                        contentColor = Color(0xFF042217)
+                    ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Open Focus Guard Status", color = Color(0xFFF3F7F5), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Open Focus Guard Status",
+                        fontFamily = IslamicSansFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }
 
-        // 4. Qaza Salah Balances Card
+        // 5. Qaza Salah Balances Card
         Card(
-            shape = RoundedCornerShape(18.dp),
+            shape = cardShape,
             colors = CardDefaults.cardColors(containerColor = WarmIvorySurface),
-            border = CardDefaults.outlinedCardBorder().copy(
-                brush = androidx.compose.ui.graphics.SolidColor(WarmCardBorder)
-            ),
+            border = cardBorder,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -486,9 +738,9 @@ private fun EssentialsProfileScreen(
             ) {
                 Text(
                     text = "Qaza Salah Initial Balances",
-                    fontFamily = IslamicSerifFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    fontFamily = IslamicSansFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
                     color = DarkForestText
                 )
                 Text(
@@ -497,12 +749,21 @@ private fun EssentialsProfileScreen(
                     fontSize = 12.sp,
                     color = MutedSlateText
                 )
-                Button(
+                OutlinedButton(
                     onClick = onOpenQazaSetup,
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
+                    border = BorderStroke(1.dp, WarmCardBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = WarmIvorySubtle,
+                        contentColor = DarkForestText
+                    ),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Configure Qaza Balances", color = Color(0xFFF3F7F5))
+                    Text(
+                        text = "Configure Qaza Balances",
+                        fontFamily = IslamicSansFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }

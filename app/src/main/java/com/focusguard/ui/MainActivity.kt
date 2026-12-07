@@ -41,6 +41,8 @@ import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.study.ui.FullscreenStudyBrowser
 import com.focusguard.study.ui.StudyPortalScreen
 import com.focusguard.study.ui.StudySitesScreen
+import com.focusguard.study.ui.formatCoolingOffTime
+import com.focusguard.study.ui.isGtcWebsite
 import com.focusguard.ui.screens.AdminProvisioningScreen
 import com.focusguard.ui.screens.AllowedAppsScreen
 import com.focusguard.ui.screens.StatusScreen
@@ -166,7 +168,7 @@ class MainActivity : ComponentActivity() {
                                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
                             },
                             onOpenStudyWebsite = { website ->
-                                activeFullscreenWebsite = website
+                                openStudyWebsiteIfAllowed(website)
                             },
                             onOpenStudySitesTab = {
                                 initialSecurityTabIndex = 1
@@ -188,7 +190,7 @@ class MainActivity : ComponentActivity() {
                                     currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
                                 },
                                 onOpenWebsite = { website ->
-                                    activeFullscreenWebsite = website
+                                    openStudyWebsiteIfAllowed(website)
                                 }
                             )
                         }
@@ -209,7 +211,7 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Safe-mode check failed; keeping the main screen available", error)
         }
         try {
-            if (StudyCoolingOffManager(this).isCoolingOffActive()) {
+            if (StudyCoolingOffManager.getInstance(this).isCoolingOffActive()) {
                 val allowedPackages = customAllowedSet.toSet()
                 lifecycleScope.launch(Dispatchers.IO) {
                     try {
@@ -230,6 +232,22 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleScreenModeIntent(intent)
+    }
+
+    private fun openStudyWebsiteIfAllowed(website: ApprovedWebsite) {
+        val coolingOff = StudyCoolingOffManager.getInstance(this)
+        if (coolingOff.isCoolingOffActive() && !isGtcWebsite(website)) {
+            val remaining = formatCoolingOffTime(coolingOff.getRemainingMillis())
+            Toast.makeText(
+                this,
+                "Cooling-off active ($remaining remaining) — Only Guess The Case (GTC) is available",
+                Toast.LENGTH_LONG
+            ).show()
+            initialSecurityTabIndex = 1
+            currentScreenMode = AppScreenMode.DEVICE_SECURITY
+            return
+        }
+        activeFullscreenWebsite = website
     }
 
     private fun handleScreenModeIntent(intent: android.content.Intent?) {
@@ -377,11 +395,19 @@ class MainActivity : ComponentActivity() {
         onOpenWebsite: (ApprovedWebsite) -> Unit
     ) {
         var selectedTabIndex by remember(initialTabIndex) { mutableStateOf(initialTabIndex) }
+        var isWebViewMode by remember { mutableStateOf(false) }
         val studyWebsiteRegistry = remember { StudyWebsiteRegistry(this@MainActivity) }
+
+        LaunchedEffect(selectedTabIndex) {
+            if (selectedTabIndex != 2) {
+                isWebViewMode = false
+            }
+        }
 
         Scaffold(
             topBar = {
-                TopAppBar(
+                if (!isWebViewMode) {
+                    TopAppBar(
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -430,6 +456,7 @@ class MainActivity : ComponentActivity() {
                         titleContentColor = TextPrimary
                     )
                 )
+                }
             },
             bottomBar = {
                 NavigationBar(
@@ -521,7 +548,9 @@ class MainActivity : ComponentActivity() {
                         websiteRegistry = studyWebsiteRegistry,
                         onOpenWebsite = onOpenWebsite
                     )
-                    2 -> StudyPortalScreen()
+                    2 -> StudyPortalScreen(
+                        onWebViewModeChanged = { inWebView -> isWebViewMode = inWebView }
+                    )
                 }
             }
         }
