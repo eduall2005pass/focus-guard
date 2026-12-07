@@ -332,13 +332,11 @@ fun StudySitesScreen(
         if (showAddPinDialog) {
             EnterSecurityPinDialog(
                 pinManager = pinManager,
-                title = "Approve Study Website",
-                subtitle = "Enter Focus Guard Security PIN to add a new study website.",
-                onUnlocked = {
+                onPinVerified = {
                     showAddPinDialog = false
                     showAddDialog = true
                 },
-                onDismiss = { showAddPinDialog = false }
+                onCancel = { showAddPinDialog = false }
             )
         }
 

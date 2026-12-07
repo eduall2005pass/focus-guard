@@ -476,6 +476,7 @@ fun SecurityThreeDotMenu(
             },
             onDismiss = {
                 showSecurityOptionsDialog = false
+                SecurityPinManager.lockSession()
             }
         )
     }

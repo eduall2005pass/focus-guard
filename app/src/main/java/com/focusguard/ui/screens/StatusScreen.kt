@@ -68,7 +68,7 @@ fun StatusScreen(
     LaunchedEffect(context) {
         while (isActive) {
             val snapshot = withContext(Dispatchers.IO) {
-                val mgr = StudyCoolingOffManager(context)
+                val mgr = StudyCoolingOffManager.getInstance(context)
                 arrayOf<Any>(
                     mgr.getRecentAttemptsCount(),
                     mgr.getTotalViolationsCount(),
