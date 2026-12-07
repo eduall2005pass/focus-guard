@@ -555,9 +555,12 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                         }
                         return
                     }
+                    val lockoutOrDowntimeActive = StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive() ||
+                        DowntimeManager.isDowntimeActive(applicationContext)
+                    val exemptGeminiInPane = !lockoutOrDowntimeActive && panePkg == DevicePolicyController.GEMINI_BARD_PACKAGE
                     if (panePkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
                         panePkg != DevicePolicyController.GALAXY_STORE_PACKAGE &&
-                        panePkg != DevicePolicyController.GEMINI_BARD_PACKAGE &&
+                        !exemptGeminiInPane &&
                         controller.isDeviceOwner() &&
                         !controller.isPackageAllowed(panePkg)
                     ) {
@@ -618,9 +621,12 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         // 0.6. Instant Unauthorized App Interception
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val lockoutOrDowntimeActive = StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive() ||
+                DowntimeManager.isDowntimeActive(applicationContext)
+            val exemptGemini = !lockoutOrDowntimeActive && pkg == DevicePolicyController.GEMINI_BARD_PACKAGE
             if (pkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
                 pkg != DevicePolicyController.GALAXY_STORE_PACKAGE &&
-                pkg != DevicePolicyController.GEMINI_BARD_PACKAGE
+                !exemptGemini
             ) {
                 val controller = devicePolicyController
                     ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
@@ -640,8 +646,23 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. Google App & Lens / Search Guard
+        // 2. Google App & Lens / Search Guard (also lock Gemini inside Google App during Cooling-Off / Downtime)
         if (pkg == DevicePolicyController.GOOGLE_APP_PACKAGE) {
+            val isCoolingOff = StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive()
+            val isDowntime = DowntimeManager.isDowntimeActive(applicationContext)
+            if (isCoolingOff || isDowntime) {
+                Log.w(TAG, "Lockout/Downtime active — blocking Google App / Gemini access.")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                mainHandler.post {
+                    Toast.makeText(
+                        applicationContext,
+                        if (isDowntime) "Focus Guard: Gemini is locked during Nightly Downtime."
+                        else "Focus Guard: Gemini is locked during Cooling-Off.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return
+            }
             if (PolicyConfigRepository.cachedConfig.blockGoogleSearchLens) {
                 handleGoogleAppEvent(event)
             }
