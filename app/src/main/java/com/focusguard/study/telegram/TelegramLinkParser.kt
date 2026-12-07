@@ -1,11 +1,12 @@
 package com.focusguard.study.telegram
 
 import java.net.URI
+import java.util.Locale
 
 data class TelegramDestinationInfo(
     val rawUrl: String,
     val targetIdentifier: String, // e.g. "pdf258upload", "-123456789", or invite code
-    val webkPeerId: String?,      // Normalized Web K peer ID (-xxxx for channel/group)
+    val webkPeerId: String?,      // Normalized Web K peer ID (-xxxx for channel/group, positive for user)
     val username: String?,        // Clean username without @
     val postId: Int? = null,
     val inviteHash: String? = null,
@@ -27,10 +28,10 @@ object TelegramLinkParser {
 
         return try {
             val uri = URI(if (clean.contains("://")) clean else "https://$clean")
-            val host = (uri.host ?: "").lowercase()
+            val host = (uri.host ?: "").lowercase(Locale.US)
             TELEGRAM_HOSTS.contains(host) || host.endsWith(".telegram.org")
         } catch (_: Exception) {
-            clean.contains("t.me/") || clean.contains("telegram.me/")
+            false
         }
     }
 
@@ -48,7 +49,7 @@ object TelegramLinkParser {
             }
 
             val uri = URI(if (clean.contains("://")) clean else "https://$clean")
-            val host = (uri.host ?: "").lowercase()
+            val host = (uri.host ?: "").lowercase(Locale.US)
             val path = (uri.path ?: "").trim('/')
             val fragment = (uri.fragment ?: "").trim('#')
 
@@ -66,15 +67,25 @@ object TelegramLinkParser {
                             suggestedTitle = "Telegram: @$user",
                             webkRouteHash = "#@$user"
                         )
-                    } else if (cleanFrag.startsWith("-") || cleanFrag.matches(Regex("\\d+"))) {
-                        val peerNum = if (cleanFrag.startsWith("-100")) cleanFrag.substring(4) else cleanFrag.removePrefix("-")
-                        val webkId = "-$peerNum"
+                    } else if (cleanFrag.matches(Regex("-?\\d+"))) {
+                        val isNegative = cleanFrag.startsWith("-")
+                        val webkId = if (isNegative) {
+                            val peerNum = if (cleanFrag.startsWith("-100") && cleanFrag.length > 4) {
+                                cleanFrag.substring(4)
+                            } else {
+                                cleanFrag.removePrefix("-")
+                            }
+                            "-$peerNum"
+                        } else {
+                            cleanFrag
+                        }
                         return TelegramDestinationInfo(
                             rawUrl = clean,
                             targetIdentifier = webkId,
                             webkPeerId = webkId,
                             username = null,
-                            suggestedTitle = "Telegram Channel ($webkId)",
+                            peerType = if (isNegative) "channel" else "user",
+                            suggestedTitle = if (isNegative) "Telegram Channel ($webkId)" else "Telegram User ($webkId)",
                             webkRouteHash = "#$webkId"
                         )
                     }
@@ -82,9 +93,10 @@ object TelegramLinkParser {
             }
 
             // Case 3: t.me/c/123456789/456 (private channel post)
-            if (path.startsWith("c/")) {
-                val parts = path.removePrefix("c/").split('/')
+            if (path.startsWith("c/", ignoreCase = true)) {
+                val parts = path.substring(2).split('/')
                 val rawChannelId = parts.getOrNull(0) ?: ""
+                if (!rawChannelId.matches(Regex("\\d+"))) return null
                 val postId = parts.getOrNull(1)?.toIntOrNull()
                 val webkId = "-$rawChannelId"
                 val routeHash = if (postId != null) "#/im?p=$webkId&post=$postId" else "#$webkId"
@@ -94,14 +106,16 @@ object TelegramLinkParser {
                     webkPeerId = webkId,
                     username = null,
                     postId = postId,
+                    peerType = "channel",
                     suggestedTitle = "Study Channel ($webkId)",
                     webkRouteHash = routeHash
                 )
             }
 
             // Case 4: t.me/+hash or t.me/joinchat/hash (invite links)
-            if (path.startsWith("+") || path.startsWith("joinchat/")) {
-                val invite = if (path.startsWith("+")) path.substring(1) else path.removePrefix("joinchat/")
+            if (path.startsWith("+") || path.startsWith("joinchat/", ignoreCase = true)) {
+                val invite = if (path.startsWith("+")) path.substring(1) else path.substring(9)
+                if (invite.isEmpty()) return null
                 return TelegramDestinationInfo(
                     rawUrl = clean,
                     targetIdentifier = invite,
@@ -113,10 +127,44 @@ object TelegramLinkParser {
                 )
             }
 
+            // Case 4b: t.me/addlist/<hash> (folder invite links)
+            if (path.startsWith("addlist/", ignoreCase = true)) {
+                val slug = path.substring(8).substringBefore('/').trim()
+                if (slug.isEmpty()) return null
+                return TelegramDestinationInfo(
+                    rawUrl = clean,
+                    targetIdentifier = "addlist/$slug",
+                    webkPeerId = null,
+                    username = null,
+                    inviteHash = slug,
+                    suggestedTitle = "Telegram Folder ($slug)",
+                    webkRouteHash = "#?tgaddr=" + java.net.URLEncoder.encode("tg://addlist?slug=$slug", "UTF-8")
+                )
+            }
+
+            // Case 4c: t.me/s/<user> or t.me/s/<user>/<postId> (web preview channel links)
+            if (path.startsWith("s/", ignoreCase = true)) {
+                val parts = path.substring(2).split('/').filter { it.isNotEmpty() }
+                val user = parts.getOrNull(0)?.removePrefix("@") ?: ""
+                if (user.isEmpty()) return null
+                val postId = parts.getOrNull(1)?.toIntOrNull()
+                val routeHash = if (postId != null) "#/im?p=@$user&post=$postId" else "#@$user"
+                return TelegramDestinationInfo(
+                    rawUrl = clean,
+                    targetIdentifier = user,
+                    webkPeerId = null,
+                    username = user,
+                    postId = postId,
+                    suggestedTitle = "Study Resource (@$user)",
+                    webkRouteHash = routeHash
+                )
+            }
+
             // Case 5: t.me/username or t.me/username/123
             if (path.isNotEmpty()) {
                 val parts = path.split('/')
                 val user = parts[0].removePrefix("@")
+                if (user.isEmpty()) return null
                 val postId = parts.getOrNull(1)?.toIntOrNull()
                 val routeHash = if (postId != null) "#/im?p=@$user&post=$postId" else "#@$user"
                 return TelegramDestinationInfo(
@@ -137,20 +185,32 @@ object TelegramLinkParser {
 
     private fun parseTgScheme(tgUrl: String): TelegramDestinationInfo? {
         val clean = tgUrl.trim()
-        val withoutScheme = clean.removePrefix("tg://").removePrefix("tg:")
+        val withoutScheme = when {
+            clean.startsWith("tg://", ignoreCase = true) -> clean.substring(5)
+            clean.startsWith("tg:", ignoreCase = true) -> clean.substring(3)
+            else -> clean
+        }
+        val hostPart = withoutScheme.substringBefore("?").substringBefore("/").lowercase(Locale.US)
+        val query = withoutScheme.substringAfter("?", "")
 
-        if (withoutScheme.startsWith("resolve")) {
-            val query = withoutScheme.substringAfter("?", "")
-            var domain: String? = null
-            var post: Int? = null
+        fun queryParam(name: String): String? {
             for (param in query.split("&")) {
-                val kv = param.split("=")
-                if (kv.size == 2) {
-                    if (kv[0] == "domain") domain = kv[1]
-                    if (kv[0] == "post") post = kv[1].toIntOrNull()
+                val eq = param.indexOf('=')
+                if (eq > 0) {
+                    val key = param.substring(0, eq).lowercase(Locale.US)
+                    if (key == name) {
+                        val value = param.substring(eq + 1)
+                        if (value.isNotEmpty()) return value
+                    }
                 }
             }
-            if (domain != null) {
+            return null
+        }
+
+        if (hostPart == "resolve") {
+            val domain = queryParam("domain")?.removePrefix("@")
+            val post = queryParam("post")?.toIntOrNull()
+            if (!domain.isNullOrEmpty()) {
                 val route = if (post != null) "#/im?p=@$domain&post=$post" else "#@$domain"
                 return TelegramDestinationInfo(
                     rawUrl = tgUrl,
@@ -162,9 +222,9 @@ object TelegramLinkParser {
                     webkRouteHash = route
                 )
             }
-        } else if (withoutScheme.startsWith("join")) {
-            val invite = withoutScheme.substringAfter("invite=", "").substringBefore("&")
-            if (invite.isNotEmpty()) {
+        } else if (hostPart == "join") {
+            val invite = queryParam("invite")
+            if (!invite.isNullOrEmpty()) {
                 return TelegramDestinationInfo(
                     rawUrl = tgUrl,
                     targetIdentifier = invite,
@@ -172,6 +232,19 @@ object TelegramLinkParser {
                     username = null,
                     inviteHash = invite,
                     suggestedTitle = "Telegram Group (Invite: $invite)",
+                    webkRouteHash = "#?tgaddr=" + java.net.URLEncoder.encode(tgUrl, "UTF-8")
+                )
+            }
+        } else if (hostPart == "addlist") {
+            val slug = queryParam("slug")
+            if (!slug.isNullOrEmpty()) {
+                return TelegramDestinationInfo(
+                    rawUrl = tgUrl,
+                    targetIdentifier = "addlist/$slug",
+                    webkPeerId = null,
+                    username = null,
+                    inviteHash = slug,
+                    suggestedTitle = "Telegram Folder ($slug)",
                     webkRouteHash = "#?tgaddr=" + java.net.URLEncoder.encode(tgUrl, "UTF-8")
                 )
             }

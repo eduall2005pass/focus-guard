@@ -2,6 +2,7 @@ package com.focusguard.study.filter
 
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import com.focusguard.data.repository.AllowlistRepository
@@ -14,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 sealed class CoolingOffEvent {
@@ -60,6 +62,10 @@ class StudyCoolingOffManager(
         const val ESCALATED_LOCKOUT_MINUTES = 60         // 1 hour
 
         private val STORAGE_LOCK = Any()
+        private val DPC_LOCK = Any()
+        private val dpcExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "FocusGuard-CoolingOff-DPC").apply { isDaemon = true }
+        }
         private val pathVersions = ConcurrentHashMap<String, AtomicLong>()
 
         @Volatile
@@ -76,6 +82,8 @@ class StudyCoolingOffManager(
 
     private val violationTimestamps = mutableListOf<Long>()
     private var lockoutUntil: Long = 0L
+    private var lockoutUntilElapsed: Long = 0L
+    private var lockoutStartElapsed: Long = 0L
     private var lockoutReason: String = ""
     private var triggerCountToday: Int = 0
     private var lastTriggerDay: Long = 0L
@@ -87,6 +95,61 @@ class StudyCoolingOffManager(
         synchronized(STORAGE_LOCK) {
             syncFromDiskIfNeeded()
             pruneExpired()
+        }
+    }
+
+    private fun monotonicNow(): Long {
+        return try {
+            val elapsed = SystemClock.elapsedRealtime()
+            if (elapsed > 0L) elapsed else System.nanoTime() / 1_000_000L
+        } catch (_: Throwable) {
+            System.nanoTime() / 1_000_000L
+        }
+    }
+
+    private fun computeRemainingMillis(
+        now: Long = System.currentTimeMillis(),
+        elapsed: Long = monotonicNow()
+    ): Long {
+        val wallRemaining = if (lockoutUntil > now) lockoutUntil - now else 0L
+        val monoRemaining = if (lockoutUntilElapsed > 0L && elapsed >= lockoutStartElapsed && lockoutUntilElapsed > elapsed) {
+            lockoutUntilElapsed - elapsed
+        } else {
+            0L
+        }
+        return maxOf(wallRemaining, monoRemaining)
+    }
+
+    private fun extendLockout(now: Long, durationMillis: Long) {
+        val elapsed = monotonicNow()
+        val newWallUntil = now + durationMillis
+        val prevMonoUntil = if (lockoutUntilElapsed > 0L && elapsed >= lockoutStartElapsed) {
+            lockoutUntilElapsed
+        } else {
+            0L
+        }
+        val newMonoUntil = elapsed + durationMillis
+        lockoutUntil = maxOf(lockoutUntil, newWallUntil)
+        lockoutStartElapsed = elapsed
+        lockoutUntilElapsed = maxOf(prevMonoUntil, newMonoUntil)
+    }
+
+    private fun runDpcSerialized(action: (Context) -> Unit) {
+        val ctx = context ?: return
+        val task = {
+            synchronized(DPC_LOCK) {
+                action(ctx)
+            }
+        }
+        val isMainThread = try {
+            Looper.myLooper() == Looper.getMainLooper()
+        } catch (_: Throwable) {
+            false
+        }
+        if (isMainThread) {
+            dpcExecutor.execute { task() }
+        } else {
+            task()
         }
     }
 
@@ -141,14 +204,13 @@ class StudyCoolingOffManager(
     fun isCoolingOffActive(): Boolean = synchronized(STORAGE_LOCK) {
         syncFromDiskIfNeeded()
         pruneExpired()
-        System.currentTimeMillis() < lockoutUntil
+        computeRemainingMillis() > 0L
     }
 
     fun getRemainingMillis(): Long = synchronized(STORAGE_LOCK) {
         syncFromDiskIfNeeded()
         pruneExpired()
-        val now = System.currentTimeMillis()
-        if (now < lockoutUntil) lockoutUntil - now else 0L
+        computeRemainingMillis()
     }
 
     fun getLockoutReason(): String = synchronized(STORAGE_LOCK) {
@@ -171,7 +233,8 @@ class StudyCoolingOffManager(
     fun getRemainingUntilLock(): Int = synchronized(STORAGE_LOCK) {
         syncFromDiskIfNeeded()
         pruneExpired()
-        (THRESHOLD_ATTEMPTS - violationTimestamps.size).coerceAtLeast(0)
+        val activeThreshold = PolicyConfigRepository.cachedConfig.coolingOffThreshold
+        (activeThreshold - violationTimestamps.size).coerceAtLeast(0)
     }
 
     /**
@@ -184,8 +247,9 @@ class StudyCoolingOffManager(
         pruneExpired()
 
         // If already in emergency restricted mode, keep active
-        if (now < lockoutUntil) {
-            val remainingMin = ((lockoutUntil - now) / 60000L).toInt() + 1
+        val existingRemaining = computeRemainingMillis(now)
+        if (existingRemaining > 0L) {
+            val remainingMin = (existingRemaining / 60000L).toInt() + 1
             return@synchronized CoolingOffEvent.Triggered(lockoutUntil, remainingMin)
         }
 
@@ -194,31 +258,24 @@ class StudyCoolingOffManager(
 
         val activeThreshold = context?.let {
             PolicyConfigRepository.getInstance(it).getConfig().coolingOffThreshold
-        } ?: THRESHOLD_ATTEMPTS
+        } ?: PolicyConfigRepository.cachedConfig.coolingOffThreshold
 
         if (violationTimestamps.size >= activeThreshold) {
             val durationMinutes = context?.let {
                 PolicyConfigRepository.getInstance(it).getConfig().coolingOffDurationMinutes
             } ?: EMERGENCY_RESTRICTION_MINUTES
 
-            lockoutUntil = now + (durationMinutes * 60 * 1000L)
+            extendLockout(now, durationMinutes * 60 * 1000L)
             lockoutReason = "1-hour cooling-off mode is active. Only Phone, SMS, Maps, Notes, Files, Music, and Islamic apps are available."
             violationTimestamps.clear()
             saveState()
 
-            context?.let { ctx ->
-                val enforceBlock = {
-                    try {
-                        val dpc = DevicePolicyController(ctx)
-                        dpc.enforceEmergencyRestrictedPolicy(true)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Emergency policy enforcement notice: ${e.message}")
-                    }
-                }
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    Thread { enforceBlock() }.start()
-                } else {
-                    enforceBlock()
+            runDpcSerialized { ctx ->
+                try {
+                    val dpc = DevicePolicyController(ctx)
+                    dpc.enforceEmergencyRestrictedPolicy(true)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Emergency policy enforcement notice: ${e.message}")
                 }
             }
 
@@ -237,28 +294,20 @@ class StudyCoolingOffManager(
     fun adminClearLockout() {
         synchronized(STORAGE_LOCK) {
             syncFromDiskIfNeeded()
-            val wasActive = System.currentTimeMillis() < lockoutUntil
             lockoutUntil = 0L
+            lockoutUntilElapsed = 0L
+            lockoutStartElapsed = 0L
             lockoutReason = ""
             violationTimestamps.clear()
             saveState()
 
-            if (wasActive) {
-                context?.let { ctx ->
-                    val revertBlock = {
-                        try {
-                            val customAllowedPackages = getCustomAllowedPackages(ctx)
-                            val dpc = DevicePolicyController(ctx)
-                            dpc.enforceEmergencyRestrictedPolicy(false, customAllowedPackages)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Error reverting emergency policy: ${e.message}")
-                        }
-                    }
-                    if (Looper.myLooper() == Looper.getMainLooper()) {
-                        Thread { revertBlock() }.start()
-                    } else {
-                        revertBlock()
-                    }
+            runDpcSerialized { ctx ->
+                try {
+                    val customAllowedPackages = getCustomAllowedPackages(ctx)
+                    val dpc = DevicePolicyController(ctx)
+                    dpc.enforceEmergencyRestrictedPolicy(false, customAllowedPackages)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error reverting emergency policy: ${e.message}")
                 }
             }
             Log.i(TAG, "Admin cleared emergency cooling-off lockout.")
@@ -273,13 +322,17 @@ class StudyCoolingOffManager(
         syncFromDiskIfNeeded()
         val safeMinutes = durationMinutes.coerceIn(15, 360)
         val now = System.currentTimeMillis()
-        lockoutUntil = now + (safeMinutes * 60_000L)
-        val hoursLabel = if (safeMinutes % 60 == 0) "${safeMinutes / 60}h" else "${safeMinutes}m"
-        lockoutReason = "Instant Focus Block ($hoursLabel) is active. Only essential apps and GTC are available."
+        val prevRemaining = computeRemainingMillis(now)
+        val newDurationMillis = safeMinutes * 60_000L
+        extendLockout(now, newDurationMillis)
+        if (newDurationMillis >= prevRemaining || lockoutReason.isBlank()) {
+            val hoursLabel = if (safeMinutes % 60 == 0) "${safeMinutes / 60}h" else "${safeMinutes}m"
+            lockoutReason = "Instant Focus Block ($hoursLabel) is active. Only essential apps and GTC are available."
+        }
         violationTimestamps.clear()
         saveState()
 
-        context?.let { ctx ->
+        runDpcSerialized { ctx ->
             try {
                 val dpc = DevicePolicyController(ctx)
                 dpc.enforceEmergencyRestrictedPolicy(true)
@@ -287,19 +340,24 @@ class StudyCoolingOffManager(
                 Log.w(TAG, "Instant Focus Block enforcement notice: ${e.message}")
             }
         }
-        Log.i(TAG, "Instant Focus Block activated for $safeMinutes minutes until $lockoutUntil")
-        CoolingOffEvent.Triggered(lockoutUntil, safeMinutes)
+        val effectiveMinutes = ((computeRemainingMillis(now) + 59_999L) / 60_000L).toInt().coerceAtLeast(safeMinutes)
+        Log.i(TAG, "Instant Focus Block activated for $effectiveMinutes minutes until $lockoutUntil")
+        CoolingOffEvent.Triggered(lockoutUntil, effectiveMinutes)
     }
 
     fun forceTriggerLockout(durationMinutes: Int = EMERGENCY_RESTRICTION_MINUTES) {
         synchronized(STORAGE_LOCK) {
             syncFromDiskIfNeeded()
             val now = System.currentTimeMillis()
-            lockoutUntil = now + (durationMinutes * 60 * 1000L)
-            lockoutReason = "Cooling-off mode is active for $durationMinutes minutes. Only essential apps are available."
+            val prevRemaining = computeRemainingMillis(now)
+            val newDurationMillis = durationMinutes * 60 * 1000L
+            extendLockout(now, newDurationMillis)
+            if (newDurationMillis >= prevRemaining || lockoutReason.isBlank()) {
+                lockoutReason = "Cooling-off mode is active for $durationMinutes minutes. Only essential apps are available."
+            }
             violationTimestamps.clear()
             saveState()
-            context?.let { ctx ->
+            runDpcSerialized { ctx ->
                 try {
                     DevicePolicyController(ctx).enforceEmergencyRestrictedPolicy(true)
                 } catch (_: Exception) {}
@@ -309,12 +367,16 @@ class StudyCoolingOffManager(
 
     private fun pruneExpired() {
         val now = System.currentTimeMillis()
+        val elapsed = monotonicNow()
         violationTimestamps.removeAll { now - it > WINDOW_MILLIS }
-        if (now >= lockoutUntil && lockoutUntil != 0L) {
+        val hadLockout = lockoutUntil != 0L || lockoutUntilElapsed != 0L
+        if (hadLockout && computeRemainingMillis(now, elapsed) == 0L) {
             lockoutUntil = 0L
+            lockoutUntilElapsed = 0L
+            lockoutStartElapsed = 0L
             lockoutReason = ""
             saveState()
-            context?.let { ctx ->
+            runDpcSerialized { ctx ->
                 try {
                     val customAllowedPackages = getCustomAllowedPackages(ctx)
                     val dpc = DevicePolicyController(ctx)
@@ -339,6 +401,8 @@ class StudyCoolingOffManager(
         if (!fileExists) {
             violationTimestamps.clear()
             lockoutUntil = 0L
+            lockoutUntilElapsed = 0L
+            lockoutStartElapsed = 0L
             lockoutReason = ""
             triggerCountToday = 0
             lastTriggerDay = 0L
@@ -352,6 +416,8 @@ class StudyCoolingOffManager(
             val content = storageFile.readText()
             val json = JSONObject(content)
             lockoutUntil = json.optLong("lockoutUntil", 0L)
+            lockoutUntilElapsed = json.optLong("lockoutUntilElapsed", 0L)
+            lockoutStartElapsed = json.optLong("lockoutStartElapsed", 0L)
             lockoutReason = json.optString("lockoutReason", "")
             triggerCountToday = json.optInt("triggerCountToday", 0)
             lastTriggerDay = json.optLong("lastTriggerDay", 0L)
@@ -376,6 +442,8 @@ class StudyCoolingOffManager(
             storageFile.parentFile?.mkdirs()
             val json = JSONObject()
             json.put("lockoutUntil", lockoutUntil)
+            json.put("lockoutUntilElapsed", lockoutUntilElapsed)
+            json.put("lockoutStartElapsed", lockoutStartElapsed)
             json.put("lockoutReason", lockoutReason)
             json.put("triggerCountToday", triggerCountToday)
             json.put("lastTriggerDay", lastTriggerDay)

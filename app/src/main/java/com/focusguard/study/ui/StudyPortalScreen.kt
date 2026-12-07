@@ -79,6 +79,25 @@ fun StudyPortalScreen(
     val coolingOffManager = remember(context) { com.focusguard.study.filter.StudyCoolingOffManager.getInstance(context) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
 
+    LaunchedEffect(coolingOffManager) {
+        while (true) {
+            val active = coolingOffManager.isCoolingOffActive()
+            isCoolingOffActive = active
+            if (active) {
+                val isViewingGtc = viewMode == StudyViewMode.WEBSITE_VIEW &&
+                    activeWebsite?.let { isGtcWebsite(it) } == true
+                if (!isViewingGtc && viewMode != StudyViewMode.PORTAL_HOME) {
+                    viewMode = StudyViewMode.PORTAL_HOME
+                    activeWebsite = null
+                    pageTitle = "Dashboard"
+                }
+                showAddWebsiteDialog = false
+                pendingTelegramApproval = null
+            }
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+
     val customFilterRepository = remember { com.focusguard.study.filter.CustomBlockedFilterRepository(context) }
     var blockedKeywordCount by remember { mutableIntStateOf(customFilterRepository.getTotalKeywordCount()) }
     var blockedDomainCount by remember { mutableIntStateOf(customFilterRepository.getTotalDomainCount()) }
@@ -258,8 +277,10 @@ fun StudyPortalScreen(
                                 viewMode = StudyViewMode.TELEGRAM_STUDY
                             },
                             onOpenTelegramLogin = {
-                                pageTitle = "Telegram Authentication"
-                                viewMode = StudyViewMode.TELEGRAM_LOGIN
+                                requireAdminCredential("Telegram Authentication") {
+                                    pageTitle = "Telegram Authentication"
+                                    viewMode = StudyViewMode.TELEGRAM_LOGIN
+                                }
                             },
                             onAddWebsiteClicked = {
                                 showAddWebsiteDialog = true
@@ -275,15 +296,22 @@ fun StudyPortalScreen(
 
                     StudyViewMode.WEBSITE_VIEW -> {
                         if (activeWebsite != null) {
-                            FullscreenStudyBrowser(
-                                website = activeWebsite!!,
-                                approvedHosts = websiteRegistry.getAllowedHosts(),
-                                onClose = {
-                                    viewMode = StudyViewMode.PORTAL_HOME
-                                    activeWebsite = null
-                                },
-                                onExplicitAttempt = { badWord -> handleExplicitAttempt(badWord) }
-                            )
+                            val effectiveApprovedHosts = if (isCoolingOffActive && isGtcWebsite(activeWebsite!!)) {
+                                setOf("guessthecase.eu.org")
+                            } else {
+                                websiteRegistry.getAllowedHosts()
+                            }
+                            key(activeWebsite!!.id, isCoolingOffActive) {
+                                FullscreenStudyBrowser(
+                                    website = activeWebsite!!,
+                                    approvedHosts = effectiveApprovedHosts,
+                                    onClose = {
+                                        viewMode = StudyViewMode.PORTAL_HOME
+                                        activeWebsite = null
+                                    },
+                                    onExplicitAttempt = { badWord -> handleExplicitAttempt(badWord) }
+                                )
+                            }
                         } else {
                             ControlledStudyWebView(
                                 initialUrl = activeUrl,
@@ -297,8 +325,7 @@ fun StudyPortalScreen(
                                         viewMode = StudyViewMode.TELEGRAM_STUDY
                                         Toast.makeText(context, "Opening approved study resource...", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        activeTelegramRoute = destInfo.webkRouteHash
-                                        viewMode = StudyViewMode.TELEGRAM_STUDY
+                                        pendingTelegramApproval = destInfo
                                     }
                                 },
                                 onTitleChanged = { title ->
@@ -327,7 +354,7 @@ fun StudyPortalScreen(
                             if (telegramRegistry.isApproved(destInfo.targetIdentifier)) {
                                 activeTelegramRoute = destInfo.webkRouteHash
                             } else {
-                                activeTelegramRoute = destInfo.webkRouteHash
+                                pendingTelegramApproval = destInfo
                             }
                         },
                         onUnapprovedTelegramPeer = { peerId, peerType, title, username, sourceUrl ->
@@ -354,6 +381,7 @@ fun StudyPortalScreen(
                         approvedHosts = websiteRegistry.getAllowedHosts(),
                         isTelegramMode = true,
                         isTelegramLoginFlow = true,
+                        onExplicitAttempt = { badWord -> handleExplicitAttempt(badWord) },
                         onTelegramLoginCompleted = {
                             Toast.makeText(context, "Telegram authentication successful! Transitioning to Study Mode.", Toast.LENGTH_LONG).show()
                             viewMode = StudyViewMode.TELEGRAM_STUDY
@@ -1629,90 +1657,66 @@ fun CoolingOffScreen(
     }
 }
 
+private fun launchAllowlistedPackage(context: Context, packages: List<String>, notFoundMessage: String) {
+    val pm = context.packageManager
+    val intent = packages.firstNotNullOfOrNull { pkg -> pm.getLaunchIntentForPackage(pkg) }
+    if (intent != null) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } else {
+        Toast.makeText(context, notFoundMessage, Toast.LENGTH_SHORT).show()
+    }
+}
+
 private fun launchEmergencyApp(context: Context, appType: String) {
     try {
         when (appType) {
-            "phone" -> {
-                val intent = Intent(Intent.ACTION_DIAL).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
-            "sms" -> {
-                val intent = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_APP_MESSAGING)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
-            "maps" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
-                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                context.startActivity(intent)
-            }
-            "notes" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.samsung.android.app.notes")
-                    ?: context.packageManager.getLaunchIntentForPackage("com.google.android.keep")
-                if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                } else {
-                    Toast.makeText(context, "Notes app not found", Toast.LENGTH_SHORT).show()
-                }
-            }
-            "files" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.sec.android.app.myfiles")
-                    ?: context.packageManager.getLaunchIntentForPackage("com.google.android.apps.nbu.files")
-                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        type = "*/*"
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                context.startActivity(intent)
-            }
-            "music" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.sec.android.app.music")
-                    ?: Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_APP_MUSIC)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                context.startActivity(intent)
-            }
-            "quran" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.greentech.quran")
-                    ?: context.packageManager.getLaunchIntentForPackage("com.quran.labs.androidquran")
-                if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                } else {
-                    Toast.makeText(context, "Al Quran app is not installed", Toast.LENGTH_SHORT).show()
-                }
-            }
-            "hadith" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.ihadis.ihadis")
-                    ?: context.packageManager.getLaunchIntentForPackage("com.hadithbd")
-                if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                } else {
-                    Toast.makeText(context, "Al Hadith app is not installed", Toast.LENGTH_SHORT).show()
-                }
-            }
-            "muslimbangla" -> {
-                val intent = context.packageManager.getLaunchIntentForPackage("com.tos.namajtime")
-                    ?: context.packageManager.getLaunchIntentForPackage("com.muslimbangla")
-                if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                } else {
-                    Toast.makeText(context, "Muslim Bangla app is not installed", Toast.LENGTH_SHORT).show()
-                }
-            }
+            "phone" -> launchAllowlistedPackage(
+                context,
+                listOf("com.samsung.android.dialer", "com.google.android.dialer", "com.android.dialer"),
+                "Phone app is not installed"
+            )
+            "sms" -> launchAllowlistedPackage(
+                context,
+                listOf("com.samsung.android.messaging", "com.google.android.apps.messaging", "com.android.mms"),
+                "Messages app is not installed"
+            )
+            "maps" -> launchAllowlistedPackage(
+                context,
+                listOf("com.google.android.apps.maps"),
+                "Google Maps is not installed"
+            )
+            "notes" -> launchAllowlistedPackage(
+                context,
+                listOf("com.samsung.android.app.notes", "com.google.android.keep"),
+                "Notes app not found"
+            )
+            "files" -> launchAllowlistedPackage(
+                context,
+                listOf("com.sec.android.app.myfiles", "com.google.android.apps.nbu.files"),
+                "Approved Files app is not installed"
+            )
+            "music" -> launchAllowlistedPackage(
+                context,
+                listOf("com.sec.android.app.music"),
+                "Samsung Music is not installed"
+            )
+            "quran" -> launchAllowlistedPackage(
+                context,
+                listOf("com.greentech.quran", "com.quran.labs.androidquran"),
+                "Al Quran app is not installed"
+            )
+            "hadith" -> launchAllowlistedPackage(
+                context,
+                listOf("com.ihadis.ihadis", "com.hadithbd"),
+                "Al Hadith app is not installed"
+            )
+            "muslimbangla" -> launchAllowlistedPackage(
+                context,
+                listOf("com.tos.namajtime", "com.muslimbangla"),
+                "Muslim Bangla app is not installed"
+            )
         }
-
-
     } catch (e: Exception) {
         Toast.makeText(context, "Could not open app: ${e.message}", Toast.LENGTH_SHORT).show()
     }

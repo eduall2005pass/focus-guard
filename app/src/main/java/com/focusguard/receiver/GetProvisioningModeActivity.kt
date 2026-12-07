@@ -12,7 +12,7 @@ class GetProvisioningModeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val resultIntent = Intent()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             resultIntent.putExtra(
                 DevicePolicyManager.EXTRA_PROVISIONING_MODE,
                 DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE

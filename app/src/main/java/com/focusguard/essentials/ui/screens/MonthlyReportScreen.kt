@@ -90,25 +90,27 @@ fun MonthlyReportScreen(
         today = LocalDate.now()
     }
 
-    suspend fun fetchMonthData(ym: String) {
-        val data = repository.getMonthlyReport(ym)
-        val settings = repository.getQazaSettings()
-        if (currentSelectedYearMonth == ym) {
-            reportData = data
-            qazaSettings = settings
-        }
-    }
-
-    LaunchedEffect(selectedYearMonth) {
-        fetchMonthData(selectedYearMonth)
-    }
-
     val parsedYm = remember(selectedYearMonth, today) {
         try {
             YearMonth.parse(selectedYearMonth)
         } catch (e: Exception) {
             YearMonth.from(today)
         }
+    }
+    val safeYearMonth = remember(parsedYm) { parsedYm.toString() }
+    val currentSafeYearMonth by rememberUpdatedState(safeYearMonth)
+
+    suspend fun fetchMonthData(ym: String) {
+        val data = repository.getMonthlyReport(ym)
+        val settings = repository.getQazaSettings()
+        if (currentSafeYearMonth == ym || currentSelectedYearMonth == ym) {
+            reportData = data
+            qazaSettings = settings
+        }
+    }
+
+    LaunchedEffect(safeYearMonth, today, resumeTick) {
+        fetchMonthData(safeYearMonth)
     }
 
     val monthNameText = remember(parsedYm) {
@@ -311,7 +313,7 @@ fun MonthlyReportScreen(
                         MetricPill(
                             title = "Salah Completed",
                             value = "${data.totalSalahCompleted} / ${data.totalSalahPossible}",
-                            subtitle = if (data.totalSalahPossible > 0) "${((data.totalSalahCompleted.toFloat() / data.totalSalahPossible) * 100).toInt()}%" else "0%",
+                            subtitle = if (data.totalSalahPossible > 0) "${((data.totalSalahCompleted.toFloat() / data.totalSalahPossible) * 100f).toInt().coerceIn(0, 100)}%" else "0%",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
@@ -399,6 +401,7 @@ fun MonthlyReportScreen(
                     )
 
                     data.salahConsistency.forEach { stat ->
+                        val safePct = if (stat.percentage.isFinite()) stat.percentage.coerceIn(0f, 100f) else 0f
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -413,7 +416,7 @@ fun MonthlyReportScreen(
                                     color = DarkForestText
                                 )
                                 Text(
-                                    text = "${stat.completedDays} / ${stat.totalDays} days (${stat.percentage.toInt()}%)",
+                                    text = "${stat.completedDays} / ${stat.totalDays} days (${safePct.toInt()}%)",
                                     fontFamily = IslamicSansFont,
                                     fontSize = 11.5.sp,
                                     color = MutedSlateText
@@ -421,7 +424,7 @@ fun MonthlyReportScreen(
                             }
 
                             LinearProgressIndicator(
-                                progress = { (stat.percentage / 100f).coerceIn(0f, 1f) },
+                                progress = { (safePct / 100f).coerceIn(0f, 1f) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(7.dp)
@@ -740,7 +743,7 @@ fun MonthlyReportScreen(
             // 5. MONTHLY ACTIVITY CALENDAR (Heatmap)
             // ========================================================
             MonthlyActivityCalendar(
-                yearMonth = selectedYearMonth,
+                yearMonth = safeYearMonth,
                 activityIntensityMap = data.dailyActivityIntensity,
                 selectedDate = "",
                 onSelectDate = { tappedDate ->
@@ -753,7 +756,7 @@ fun MonthlyReportScreen(
             // ========================================================
             MonthlyTuitionOverviewCard(
                 repository = repository,
-                yearMonth = selectedYearMonth
+                yearMonth = safeYearMonth
             )
 
             // ========================================================
@@ -761,7 +764,7 @@ fun MonthlyReportScreen(
             // ========================================================
             MonthlyStreakReportCard(
                 parsedYm = parsedYm,
-                selectedYearMonth = selectedYearMonth,
+                selectedYearMonth = safeYearMonth,
                 today = today,
                 refreshKey = resumeTick
             )
@@ -775,7 +778,7 @@ fun MonthlyReportScreen(
             settings = qazaSettings,
             monthlySummary = reportData?.qazaSummary,
             onSaveSettings = { updated ->
-                val targetYm = selectedYearMonth
+                val targetYm = safeYearMonth
                 coroutineScope.launch {
                     repository.saveQazaSettings(updated)
                     fetchMonthData(targetYm)

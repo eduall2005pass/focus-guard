@@ -6,7 +6,7 @@ import java.util.regex.Pattern
 /**
  * Focus Input Filter ported directly from Focus-Control (focus-reminder.py).
  * Blocks explicit adult text from ever being typed or sent in the study browser.
- * Normalization defeats leetspeak, spacing, and zero-width obfuscations.
+ * Normalization defeats leetspeak, spacing, homoglyph, and zero-width obfuscations.
  */
 object FocusInputFilter {
 
@@ -20,15 +20,47 @@ object FocusInputFilter {
 
     // Tokens too risky for compact substring matching -> whole-word match only
     val BLOCK_WORD_ONLY: Set<String> = setOf(
-        "sex", "anal", "cum", "dick", "cock", "nude", "xxx",
-        "magi", "randi", "bhabi", "mms", "fuck", "cuda"
+        "sex", "anal", "anus", "cum", "dick", "cock", "nude", "xxx",
+        "magi", "randi", "bhabi", "mms", "fuck", "cuda", "rapist"
     )
 
-    // Leetspeak transliteration mapping
+    // Leetspeak and Cyrillic/Greek homoglyph transliteration mapping
     private val LEET_MAP: Map<Char, Char> = mapOf(
         '0' to 'o', '1' to 'i', '3' to 'e', '4' to 'a', '5' to 's',
         '6' to 'g', '7' to 't', '8' to 'b', '9' to 'g', '@' to 'a',
-        '$' to 's', '!' to 'i', '|' to 'i'
+        '$' to 's', '!' to 'i', '|' to 'i',
+        // Common Cyrillic lowercase homoglyphs
+        '\u0430' to 'a', // а
+        '\u0435' to 'e', // е
+        '\u0451' to 'e', // ё
+        '\u043E' to 'o', // о
+        '\u0440' to 'p', // р
+        '\u0441' to 'c', // с
+        '\u0443' to 'y', // у
+        '\u0445' to 'x', // х
+        '\u0456' to 'i', // і
+        '\u0458' to 'j', // ј
+        '\u0455' to 's', // ѕ
+        '\u043A' to 'k', // к
+        '\u043C' to 'm', // м
+        '\u0442' to 't', // т
+        '\u043D' to 'h', // н
+        '\u0432' to 'b', // в
+        '\u0433' to 'r', // г
+        '\u043F' to 'n', // п
+        '\u045E' to 'y', // ў
+        // Common Greek lowercase homoglyphs
+        '\u03B1' to 'a', // α
+        '\u03B5' to 'e', // ε
+        '\u03BF' to 'o', // ο
+        '\u03C1' to 'p', // ρ
+        '\u03C5' to 'u', // υ
+        '\u03C7' to 'x', // χ
+        '\u03B9' to 'i', // ι
+        '\u03BA' to 'k', // κ
+        '\u03BD' to 'v', // ν
+        '\u03C4' to 't', // τ
+        '\u03B7' to 'n'  // η
     )
 
     val BLOCKED_INPUT_WORDS: List<String> = listOf(
@@ -237,9 +269,10 @@ object FocusInputFilter {
             val compWord = item.compactWord
             if (compWord.isEmpty()) continue
 
+            val isWordOnly = BLOCK_WORD_ONLY.contains(word)
             val minLen = when {
                 isBangla(compWord) -> 2
-                BLOCK_WORD_ONLY.contains(word) || item.isCustom -> 3
+                isWordOnly || item.isCustom -> 3
                 else -> 4
             }
             if (compWord.length < minLen) continue
@@ -253,14 +286,14 @@ object FocusInputFilter {
                     if (at < 0) break
                     val end = at + compWord.length
 
-                    // Strict word boundary checks to eliminate in-word blocking:
-                    // Left boundary: starts at index 0 or was preceded by a non-letter/whitespace gap
-                    val isLeftBoundary = (at == 0) || (at < gaps.size && gaps[at])
-                    // Right boundary: ends at text end or was followed by a non-letter/whitespace gap
-                    val isRightBoundary = (end >= comp.length) || (end < gaps.size && gaps[end])
-
-                    // Match ONLY if bounded on both sides (never block internal substrings of legitimate words)
-                    if (isLeftBoundary && isRightBoundary) {
+                    if (isWordOnly) {
+                        // Strict both-sides word boundary check ONLY for BLOCK_WORD_ONLY terms
+                        val isLeftBoundary = (at == 0) || (at < gaps.size && gaps[at])
+                        val isRightBoundary = (end >= comp.length) || (end < gaps.size && gaps[end])
+                        if (isLeftBoundary && isRightBoundary) {
+                            return word
+                        }
+                    } else {
                         return word
                     }
 
@@ -297,19 +330,33 @@ object FocusInputFilter {
         val jsonCustom = org.json.JSONArray(customList).toString()
         return """
 (function () {
-  if (window.__focusInputFilter) { return; }
+  var INCOMING_RAW = $jsonWords;
+  var INCOMING_CUSTOM = $jsonCustom;
+  if (window.__focusInputFilter) {
+    if (typeof window.__focusUpdateWords === 'function') {
+      try { window.__focusUpdateWords(INCOMING_RAW, INCOMING_CUSTOM); } catch (e) {}
+    } else if (typeof window.__focusAddWord === 'function') {
+      INCOMING_CUSTOM.forEach(function (w) { window.__focusAddWord(w); });
+    }
+    return;
+  }
   window.__focusInputFilter = true;
-  var RAW = $jsonWords;
-  var CUSTOM_LIST = $jsonCustom;
+  var RAW = [];
   var CUSTOM = {};
-  CUSTOM_LIST.forEach(function (w) { CUSTOM[w] = 1; });
   var ZERO = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g;
-  var LEET = {'0':'o','1':'i','3':'e','4':'a','5':'s','6':'g','7':'t','8':'b','9':'g',
-              '@':'a','$':'s','!':'i','|':'i'};
+  var LEET = {
+    '0':'o','1':'i','3':'e','4':'a','5':'s','6':'g','7':'t','8':'b','9':'g',
+    '@':'a','$':'s','!':'i','|':'i',
+    '\u0430':'a','\u0435':'e','\u0451':'e','\u043e':'o','\u0440':'p','\u0441':'c',
+    '\u0443':'y','\u0445':'x','\u0456':'i','\u0458':'j','\u0455':'s','\u043a':'k',
+    '\u043c':'m','\u0442':'t','\u043d':'h','\u0432':'b','\u0433':'r','\u043f':'n','\u045e':'y',
+    '\u03b1':'a','\u03b5':'e','\u03bf':'o','\u03c1':'p','\u03c5':'u','\u03c7':'x',
+    '\u03b9':'i','\u03ba':'k','\u03bd':'v','\u03c4':'t','\u03b7':'n'
+  };
   function norm(s) {
     s = String(s || '').toLowerCase().replace(ZERO, '');
     try { s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
-    return s.replace(/[013456789@$!|]/g, function (c) { return LEET[c] || c; });
+    return s.replace(/[013456789@$!|\u0430\u0435\u0451\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u043a\u043c\u0442\u043d\u0432\u0433\u043f\u045e\u03b1\u03b5\u03bf\u03c1\u03c5\u03c7\u03b9\u03ba\u03bd\u03c4\u03b7]/g, function (c) { return LEET[c] || c; });
   }
   function spaced(s) {
     return ' ' + norm(s).replace(/[^a-z0-9\u0980-\u09FF]+/g, ' ').trim() + ' ';
@@ -335,14 +382,23 @@ object FocusInputFilter {
     var raw = sqMap(s, false), col = sqMap(s, true);
     return raw.c === col.c ? [raw] : [raw, col];
   }
-  var BAN = RAW.map(norm);
+  var BAN = [];
   var BANC = [];
-  RAW.forEach(function (w) {
-    var seen = {};
-    [sqMap(w, false).c, sqMap(w, true).c].forEach(function (c) {
-      if (c && !seen[c]) { seen[c] = 1; BANC.push({ w: w, c: c }); }
+  function rebuildWordTables(rawList, customList) {
+    RAW = (rawList || []).slice();
+    CUSTOM = {};
+    (customList || []).forEach(function (w) { CUSTOM[String(w).toLowerCase()] = 1; });
+    BAN = RAW.map(norm);
+    BANC = [];
+    RAW.forEach(function (w) {
+      var seen = {};
+      [sqMap(w, false).c, sqMap(w, true).c].forEach(function (c) {
+        if (c && !seen[c]) { seen[c] = 1; BANC.push({ w: w, c: c }); }
+      });
     });
-  });
+  }
+  rebuildWordTables(INCOMING_RAW, INCOMING_CUSTOM);
+  window.__focusUpdateWords = rebuildWordTables;
   window.__focusAddWord = function (w) {
     if (!w) { return; }
     w = String(w).toLowerCase();
@@ -356,8 +412,8 @@ object FocusInputFilter {
       });
     }
   };
-  var WORD_ONLY = {'sex':1,'anal':1,'cum':1,'dick':1,'cock':1,'nude':1,'xxx':1,
-                   'magi':1,'randi':1,'bhabi':1,'mms':1,'fuck':1,'cuda':1};
+  var WORD_ONLY = {'sex':1,'anal':1,'anus':1,'cum':1,'dick':1,'cock':1,'nude':1,'xxx':1,
+                   'magi':1,'randi':1,'bhabi':1,'mms':1,'fuck':1,'cuda':1,'rapist':1};
   function hit(text) {
     if (!text) { return null; }
     var t = spaced(text);
@@ -369,7 +425,8 @@ object FocusInputFilter {
     var variants = sqVariants(text);
     for (i = 0; i < BANC.length; i++) {
       var word = BANC[i].w, cw = BANC[i].c;
-      var minL = /[\u0980-\u09FF]/.test(cw) ? 2 : ((WORD_ONLY[word] || CUSTOM[word]) ? 3 : 4);
+      var isWordOnly = !!WORD_ONLY[word];
+      var minL = /[\u0980-\u09FF]/.test(cw) ? 2 : ((isWordOnly || CUSTOM[word]) ? 3 : 4);
       if (cw.length < minL) { continue; }
       for (var v = 0; v < variants.length; v++) {
         var cm = variants[v], pos = 0;
@@ -378,11 +435,13 @@ object FocusInputFilter {
           if (at < 0) { break; }
           var end = at + cw.length;
 
-          // Strict boundary check to eliminate in-word blocking
-          var isLeftBoundary = (at === 0) || (at < cm.g.length && cm.g[at]);
-          var isRightBoundary = (end >= cm.c.length) || (end < cm.g.length && cm.g[end]);
-
-          if (isLeftBoundary && isRightBoundary) {
+          if (isWordOnly) {
+            var isLeftBoundary = (at === 0) || (at < cm.g.length && cm.g[at]);
+            var isRightBoundary = (end >= cm.c.length) || (end < cm.g.length && cm.g[end]);
+            if (isLeftBoundary && isRightBoundary) {
+              return word;
+            }
+          } else {
             return word;
           }
           pos = at + 1;
@@ -414,6 +473,9 @@ object FocusInputFilter {
     d.__t = setTimeout(function () { d.style.display = 'none'; }, 2600);
   }
 
+  function getEventTarget(e) {
+    return (e.composedPath && e.composedPath()[0]) || e.target;
+  }
   function editable(el) {
     return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable);
   }
@@ -429,7 +491,7 @@ object FocusInputFilter {
   initElement(document.activeElement);
 
   document.addEventListener('focusin', function (e) {
-    var el = e.target;
+    var el = getEventTarget(e);
     if (editable(el)) {
       var cur = el.isContentEditable ? el.innerHTML : el.value;
       lastGood.set(el, hit(val(el)) ? '' : cur);
@@ -437,7 +499,7 @@ object FocusInputFilter {
   }, true);
 
   document.addEventListener('input', function (e) {
-    var el = e.target;
+    var el = getEventTarget(e);
     if (!editable(el)) { return; }
     var bad = hit(val(el));
     if (bad) {
@@ -453,8 +515,9 @@ object FocusInputFilter {
   }, true);
 
   document.addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter' || !editable(e.target)) { return; }
-    var badEnter = hit(val(e.target));
+    var el = getEventTarget(e);
+    if (e.key !== 'Enter' || !editable(el)) { return; }
+    var badEnter = hit(val(el));
     if (badEnter) {
       e.preventDefault();
       e.stopImmediatePropagation();

@@ -1,11 +1,13 @@
 package com.focusguard.accessibility
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
 import com.focusguard.policy.PolicyConfigRepository
 
 /**
@@ -22,6 +24,18 @@ class AccessibilityServiceWatcher(
     private val serviceComponent = "${context.packageName}/com.focusguard.accessibility.WhatsAppCommunityAccessibilityService"
     private val shortComponent = "${context.packageName}/.accessibility.WhatsAppCommunityAccessibilityService"
 
+    @Volatile
+    private var isWatching: Boolean = false
+
+    private val retry150Runnable = Runnable { ensureEnabled() }
+    private val retry500Runnable = Runnable { ensureEnabled() }
+    private val showDialogRunnable = Runnable {
+        AdminActionNotAllowedActivity.show(
+            context,
+            "Action not allowed. Focus Guard accessibility protection is locked by your device administrator."
+        )
+    }
+
     fun startWatching() {
         try {
             context.contentResolver.registerContentObserver(
@@ -34,13 +48,22 @@ class AccessibilityServiceWatcher(
                 false,
                 this
             )
+            isWatching = true
             ensureEnabled()
         } catch (e: Exception) {
+            isWatching = false
+            try {
+                context.contentResolver.unregisterContentObserver(this)
+            } catch (_: Exception) {}
             Log.w("FocusGuard_Watcher", "Could not register accessibility observer: ${e.message}")
         }
     }
 
     fun stopWatching() {
+        isWatching = false
+        handler.removeCallbacks(retry150Runnable)
+        handler.removeCallbacks(retry500Runnable)
+        handler.removeCallbacks(showDialogRunnable)
         try {
             context.contentResolver.unregisterContentObserver(this)
         } catch (_: Exception) {}
@@ -48,86 +71,138 @@ class AccessibilityServiceWatcher(
 
     override fun onChange(selfChange: Boolean) {
         super.onChange(selfChange)
+        if (selfChange) return
         val wasRestored = ensureEnabled()
         if (wasRestored) {
-            handler.postDelayed({ ensureEnabled() }, 150L)
-            handler.postDelayed({ ensureEnabled() }, 500L)
-            handler.post {
-                AdminActionNotAllowedActivity.show(
-                    context,
-                    "Action not allowed. Focus Guard accessibility protection is locked by your device administrator."
-                )
-            }
+            handler.removeCallbacks(retry150Runnable)
+            handler.removeCallbacks(retry500Runnable)
+            handler.removeCallbacks(showDialogRunnable)
+            handler.postDelayed(retry150Runnable, 150L)
+            handler.postDelayed(retry500Runnable, 500L)
+            handler.post(showDialogRunnable)
         }
     }
 
     fun ensureEnabled(): Boolean {
-        val lockAccessibility = try {
-            PolicyConfigRepository.getInstance(context).getConfig().lockAccessibilityService
-        } catch (_: Exception) {
-            PolicyConfigRepository.cachedConfig.lockAccessibilityService
+        synchronized(ensureLock) {
+            val lockAccessibility = try {
+                PolicyConfigRepository.getInstance(context).getConfig().lockAccessibilityService
+            } catch (_: Exception) {
+                PolicyConfigRepository.cachedConfig.lockAccessibilityService
+            }
+            if (!lockAccessibility) return false
+
+            return try {
+                val enabledServices = Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ) ?: ""
+
+                val servicesList = enabledServices.split(":").filter { it.isNotBlank() }
+                val hasOurService = servicesList.any { it == serviceComponent || it == shortComponent }
+                val masterEnabled = Settings.Secure.getInt(
+                    context.contentResolver,
+                    Settings.Secure.ACCESSIBILITY_ENABLED,
+                    0
+                ) == 1
+
+                if (hasOurService && masterEnabled && isServiceBound()) {
+                    return false
+                }
+
+                if (hasOurService && masterEnabled) {
+                    // Service string is present in Settings, but AccessibilityManager reports it unbound/crashed.
+                    // Toggle it out and back in while preserving all other enabled services to trigger rebind.
+                    val withoutOurService = servicesList.filterNot { it == serviceComponent || it == shortComponent }
+                    Settings.Secure.putString(
+                        context.contentResolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        withoutOurService.joinToString(":")
+                    )
+                    val readded = (withoutOurService + serviceComponent).joinToString(":")
+                    Settings.Secure.putString(
+                        context.contentResolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        readded
+                    )
+                    Settings.Secure.putInt(
+                        context.contentResolver,
+                        Settings.Secure.ACCESSIBILITY_ENABLED,
+                        1
+                    )
+                    Log.i("FocusGuard_Watcher", "Re-bound Focus Guard Accessibility Service after detecting unbound state.")
+                    return true
+                }
+
+                val updated = if (hasOurService) {
+                    enabledServices
+                } else {
+                    (servicesList + serviceComponent).joinToString(":")
+                }
+                Settings.Secure.putString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    updated
+                )
+                Settings.Secure.putInt(
+                    context.contentResolver,
+                    Settings.Secure.ACCESSIBILITY_ENABLED,
+                    1
+                )
+                Log.i("FocusGuard_Watcher", "Auto-restored Focus Guard Accessibility Service.")
+                true
+            } catch (e: Exception) {
+                Log.w("FocusGuard_Watcher", "Error ensuring accessibility: ${e.message}")
+                false
+            }
         }
-        if (!lockAccessibility) return false
+    }
 
+    private fun isServiceBound(): Boolean {
         return try {
-            val enabledServices = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: ""
-
-            val servicesList = enabledServices.split(":").filter { it.isNotBlank() }
-            val hasOurService = servicesList.any { it == serviceComponent || it == shortComponent }
-            val masterEnabled = Settings.Secure.getInt(
-                context.contentResolver,
-                Settings.Secure.ACCESSIBILITY_ENABLED,
-                0
-            ) == 1
-
-            if (hasOurService && masterEnabled) {
-                return false
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return true
+            val enabledList = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            enabledList.any { info ->
+                val id = info.id
+                id == serviceComponent ||
+                    id == shortComponent ||
+                    info.resolveInfo?.serviceInfo?.let { si ->
+                        si.packageName == context.packageName &&
+                            si.name == WhatsAppCommunityAccessibilityService::class.java.name
+                    } == true
             }
-
-            val updated = if (hasOurService) {
-                enabledServices
-            } else {
-                (servicesList + serviceComponent).joinToString(":")
-            }
-            Settings.Secure.putString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                updated
-            )
-            Settings.Secure.putInt(
-                context.contentResolver,
-                Settings.Secure.ACCESSIBILITY_ENABLED,
-                1
-            )
-            Log.i("FocusGuard_Watcher", "Auto-restored Focus Guard Accessibility Service.")
-            true
         } catch (e: Exception) {
-            Log.w("FocusGuard_Watcher", "Error ensuring accessibility: ${e.message}")
-            false
+            Log.w("FocusGuard_Watcher", "Could not query AccessibilityManager: ${e.message}")
+            true
         }
     }
 
     companion object {
+        private val ensureLock = Any()
+
         @Volatile
         private var globalWatcher: AccessibilityServiceWatcher? = null
 
         fun startGlobal(context: Context) {
             val appCtx = context.applicationContext
-            if (globalWatcher != null) {
-                globalWatcher?.ensureEnabled()
+            globalWatcher?.let { existing ->
+                existing.ensureEnabled()
                 return
             }
             synchronized(this) {
-                if (globalWatcher == null) {
-                    globalWatcher = AccessibilityServiceWatcher(
-                        appCtx,
-                        Handler(Looper.getMainLooper())
-                    ).apply {
-                        startWatching()
-                    }
+                val existing = globalWatcher
+                if (existing != null) {
+                    existing.ensureEnabled()
+                    return
+                }
+                val candidate = AccessibilityServiceWatcher(
+                    appCtx,
+                    Handler(Looper.getMainLooper())
+                )
+                candidate.startWatching()
+                if (candidate.isWatching) {
+                    globalWatcher = candidate
                 }
             }
         }
@@ -140,6 +215,9 @@ class AccessibilityServiceWatcher(
             }
             if (!lockAccessibility) return false
 
+            if (globalWatcher == null) {
+                startGlobal(context)
+            }
             val watcher = globalWatcher
             if (watcher != null) {
                 return watcher.ensureEnabled()

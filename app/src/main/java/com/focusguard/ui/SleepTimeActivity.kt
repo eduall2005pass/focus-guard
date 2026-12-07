@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -78,15 +79,39 @@ class SleepTimeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DowntimeManager.ensureConfigLoaded(applicationContext)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setTurnScreenOn(false)
         setShowWhenLocked(false)
         enableEdgeToEdge()
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!DowntimeManager.isDowntimeActive(applicationContext)) {
+                    isEnabled = false
+                    finish()
+                }
+            }
+        })
+
         blockedAppLabel = extractBlockedAppLabel(intent)
 
         setContent {
-            SleepTimeScreen(blockedAppName = blockedAppLabel)
+            SleepTimeScreen(
+                blockedAppName = blockedAppLabel,
+                onDowntimeEnded = {
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
+                }
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!DowntimeManager.isDowntimeActive(applicationContext)) {
+            finish()
         }
     }
 
@@ -228,7 +253,10 @@ private fun formatHourMinute12(hour: Int, minute: Int): String {
 }
 
 @Composable
-private fun SleepTimeScreen(blockedAppName: String?) {
+private fun SleepTimeScreen(
+    blockedAppName: String?,
+    onDowntimeEnded: () -> Unit
+) {
     val context = LocalContext.current
     remember(context) { PolicyConfigRepository.getInstance(context) }
     val policyConfig by PolicyConfigRepository.configFlow.collectAsState()
@@ -239,6 +267,13 @@ private fun SleepTimeScreen(blockedAppName: String?) {
         while (true) {
             nowMillis = System.currentTimeMillis()
             delay(30_000L)
+        }
+    }
+
+    LaunchedEffect(nowMillis, policyConfig) {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        if (!DowntimeManager.isDowntimeActive(context, cal)) {
+            onDowntimeEnded()
         }
     }
 
@@ -518,13 +553,17 @@ private fun computeSleepProgress(nowMillis: Long, config: PolicyConfig): Pair<St
     val startMins = config.downtimeStartHour * 60 + config.downtimeStartMinute
     val endMins = config.downtimeEndHour * 60 + config.downtimeEndMinute
 
-    val totalDowntimeMins = (if (startMins < endMins) {
+    if (startMins == endMins) {
+        return "Unlocked" to 1.0f
+    }
+
+    val totalDowntimeMins = (if (startMins <= endMins) {
         endMins - startMins
     } else {
         (1440 - startMins) + endMins
     }).coerceAtLeast(1)
 
-    val rawElapsed = if (startMins < endMins) {
+    val rawElapsed = if (startMins <= endMins) {
         (nowMins - startMins).coerceIn(0, totalDowntimeMins)
     } else {
         val elapsed = if (nowMins >= startMins) {

@@ -130,12 +130,16 @@ data class DailyQazaRecord(
         SalahType.ISHA -> ishaCompleted
     }
 
+    private fun safeAdd(current: Int, delta: Int): Int {
+        return (current.toLong() + delta.toLong()).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
     fun copyWithIncrement(type: SalahType, delta: Int): DailyQazaRecord = when (type) {
-        SalahType.FAJR -> copy(fajrCompleted = maxOf(0, fajrCompleted + delta), updatedAt = System.currentTimeMillis())
-        SalahType.DHUHR -> copy(dhuhrCompleted = maxOf(0, dhuhrCompleted + delta), updatedAt = System.currentTimeMillis())
-        SalahType.ASR -> copy(asrCompleted = maxOf(0, asrCompleted + delta), updatedAt = System.currentTimeMillis())
-        SalahType.MAGHRIB -> copy(maghribCompleted = maxOf(0, maghribCompleted + delta), updatedAt = System.currentTimeMillis())
-        SalahType.ISHA -> copy(ishaCompleted = maxOf(0, ishaCompleted + delta), updatedAt = System.currentTimeMillis())
+        SalahType.FAJR -> copy(fajrCompleted = safeAdd(fajrCompleted, delta), updatedAt = System.currentTimeMillis())
+        SalahType.DHUHR -> copy(dhuhrCompleted = safeAdd(dhuhrCompleted, delta), updatedAt = System.currentTimeMillis())
+        SalahType.ASR -> copy(asrCompleted = safeAdd(asrCompleted, delta), updatedAt = System.currentTimeMillis())
+        SalahType.MAGHRIB -> copy(maghribCompleted = safeAdd(maghribCompleted, delta), updatedAt = System.currentTimeMillis())
+        SalahType.ISHA -> copy(ishaCompleted = safeAdd(ishaCompleted, delta), updatedAt = System.currentTimeMillis())
     }
 
     fun copyWithCount(type: SalahType, count: Int): DailyQazaRecord = when (type) {

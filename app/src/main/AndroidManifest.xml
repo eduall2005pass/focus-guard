@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -15,6 +16,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".FocusGuardApp"
@@ -40,8 +44,6 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
                 <action android:name="android.app.action.DEVICE_ADMIN_DISABLED" />
                 <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
@@ -55,7 +57,6 @@
                 <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="com.focusguard.action.ENFORCE_POLICY" />
             </intent-filter>
         </receiver>
 
@@ -69,7 +70,12 @@
                 <action android:name="android.intent.action.PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.PACKAGE_REMOVED" />
                 <action android:name="android.intent.action.PACKAGE_FULLY_REMOVED" />
+                <action android:name="android.intent.action.PACKAGE_CHANGED" />
                 <data android:scheme="package" />
+            </intent-filter>
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.PACKAGES_UNSUSPENDED" />
+                <action android:name="android.intent.action.EXTERNAL_APPLICATIONS_AVAILABLE" />
             </intent-filter>
         </receiver>
 
@@ -110,13 +116,20 @@
         <receiver
             android:name=".policy.DowntimeAlarmReceiver"
             android:exported="false"
-            android:directBootAware="true" />
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Translucent Admin Action Not Allowed Overlay Activity -->
         <activity
             android:name=".accessibility.AdminActionNotAllowedActivity"
             android:exported="false"
             android:excludeFromRecents="true"
+            android:resizeableActivity="false"
+            android:taskAffinity=""
             android:launchMode="singleTop"
             android:directBootAware="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
@@ -125,6 +138,8 @@
         <activity
             android:name=".ui.SleepTimeActivity"
             android:exported="true"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="false"
             android:launchMode="singleTop"
             android:directBootAware="true"
             android:theme="@style/Theme.FocusGuard">

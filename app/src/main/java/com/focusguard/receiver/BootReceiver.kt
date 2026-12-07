@@ -3,6 +3,7 @@ package com.focusguard.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import com.focusguard.accessibility.AccessibilityServiceWatcher
@@ -23,9 +24,9 @@ class BootReceiver : BroadcastReceiver() {
     private fun isUserUnlocked(context: Context): Boolean {
         return try {
             val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
-            userManager?.isUserUnlocked ?: true
+            userManager?.isUserUnlocked ?: false
         } catch (_: Exception) {
-            true
+            false
         }
     }
 
@@ -33,40 +34,8 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action
         val appCtx = context.applicationContext
 
-        if (action == "com.focusguard.action.ENFORCE_POLICY") {
-            Log.i(TAG, "Received ENFORCE_POLICY maintenance broadcast. Enforcing all policies.")
-            val controller = DevicePolicyController(appCtx)
-            if (controller.isDeviceOwner()) {
-                val pendingResult = goAsync()
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        val completed = withTimeoutOrNull(8000L) {
-                            val customAllowed = if (isUserUnlocked(appCtx)) {
-                                AllowlistRepository(appCtx).customAllowedPackagesFlow.first()
-                            } else {
-                                emptySet()
-                            }
-                            controller.enforceAllPolicies(customAllowed)
-                            Log.i(TAG, "Maintenance policy enforcement completed successfully.")
-                        }
-                        if (completed == null) {
-                            Log.w(TAG, "Maintenance policy enforcement exceeded time limit; released receiver.")
-                        }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error enforcing policies on maintenance broadcast", e)
-                    } finally {
-                        try {
-                            pendingResult.finish()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-            }
-            return
-        }
-
         if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
-            Log.i(TAG, "Received LOCKED_BOOT_COMPLETED (Direct Boot). Offloading accessibility & downtime enforcement.")
+            Log.i(TAG, "Received LOCKED_BOOT_COMPLETED (Direct Boot). Offloading accessibility & policy enforcement.")
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
@@ -78,8 +47,16 @@ class BootReceiver : BroadcastReceiver() {
                         AccessibilityWatchdogService.start(appCtx)
                         DowntimeScheduler.scheduleNextTransitions(appCtx)
                         val controller = DevicePolicyController(appCtx)
-                        if (controller.isDeviceOwner() && DowntimeManager.isDowntimeActive()) {
-                            controller.enforceNightlyDowntimePolicy(emptySet())
+                        if (controller.isDeviceOwner()) {
+                            if (controller.checkAndRemediateSafeMode()) {
+                                Log.w(TAG, "Safe Mode intercepted during Direct Boot! Device reboot triggered back to normal mode.")
+                                return@withTimeoutOrNull
+                            }
+                            if (DowntimeManager.isDowntimeActive()) {
+                                controller.enforceNightlyDowntimePolicy(emptySet())
+                            } else {
+                                controller.enforceAllPolicies(emptySet())
+                            }
                         }
                     }
                     if (completed == null) {
@@ -101,6 +78,23 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_USER_UNLOCKED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
+            if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_USER_UNLOCKED) {
+                val now = SystemClock.elapsedRealtime()
+                val shouldSkip = synchronized(BootReceiver::class.java) {
+                    val elapsed = now - lastBootEnforcementElapsedMs
+                    if (lastBootEnforcementElapsedMs != 0L && elapsed in 0 until BOOT_DEDUP_WINDOW_MS) {
+                        true
+                    } else {
+                        lastBootEnforcementElapsedMs = now
+                        false
+                    }
+                }
+                if (shouldSkip) {
+                    Log.d(TAG, "Skipping duplicate $action within ${BOOT_DEDUP_WINDOW_MS}ms window.")
+                    return
+                }
+            }
+
             Log.i(TAG, "Received boot/unlock/replacement broadcast: $action. Re-asserting policies.")
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
@@ -150,5 +144,9 @@ class BootReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "FocusGuard_BootReceiver"
+        private const val BOOT_DEDUP_WINDOW_MS = 5_000L
+
+        @Volatile
+        private var lastBootEnforcementElapsedMs: Long = 0L
     }
 }

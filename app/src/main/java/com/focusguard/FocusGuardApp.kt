@@ -25,11 +25,23 @@ class FocusGuardApp : Application() {
         Log.i("FocusGuardApp", "Focus Guard initialized.")
         try {
             AccessibilityServiceWatcher.startGlobal(this)
+        } catch (e: Exception) {
+            Log.w("FocusGuardApp", "AccessibilityServiceWatcher.startGlobal notice: ${e.message}")
+        }
+        try {
             AccessibilityServiceWatcher.ensureEnabledNow(this)
+        } catch (e: Exception) {
+            Log.w("FocusGuardApp", "AccessibilityServiceWatcher.ensureEnabledNow notice: ${e.message}")
+        }
+        try {
             AccessibilityWatchdogService.scheduleAlarm(this)
+        } catch (e: Exception) {
+            Log.w("FocusGuardApp", "AccessibilityWatchdogService.scheduleAlarm notice: ${e.message}")
+        }
+        try {
             DowntimeScheduler.scheduleNextTransitions(this)
         } catch (e: Exception) {
-            Log.w("FocusGuardApp", "Watchdog/Downtime startup notice: ${e.message}")
+            Log.w("FocusGuardApp", "DowntimeScheduler.scheduleNextTransitions notice: ${e.message}")
         }
         try {
             FastInstallSuspender.getInstance(this).startWatching()

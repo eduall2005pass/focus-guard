@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focusguard.accessibility.WhatsAppCommunityAccessibilityService
 import com.focusguard.essentials.ui.theme.*
 import com.focusguard.study.filter.AddFilterResult
 import com.focusguard.study.filter.CustomBlockedFilterRepository
@@ -27,11 +28,11 @@ fun ExplicitFilterCard(
     customFilterRepository: CustomBlockedFilterRepository? = null
 ) {
     val context = LocalContext.current
-    val actualRepo = customFilterRepository ?: remember { CustomBlockedFilterRepository(context) }
-    var blockedKeywordCount by remember { mutableIntStateOf(actualRepo.getTotalKeywordCount()) }
-    var blockedDomainCount by remember { mutableIntStateOf(actualRepo.getTotalDomainCount()) }
-    var customKeywordCount by remember { mutableIntStateOf(actualRepo.getCustomKeywordCount()) }
-    var customDomainCount by remember { mutableIntStateOf(actualRepo.getCustomDomainCount()) }
+    val actualRepo = customFilterRepository ?: remember(context) { CustomBlockedFilterRepository(context) }
+    var blockedKeywordCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getTotalKeywordCount()) }
+    var blockedDomainCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getTotalDomainCount()) }
+    var customKeywordCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getCustomKeywordCount()) }
+    var customDomainCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getCustomDomainCount()) }
 
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var showAddDomainDialog by remember { mutableStateOf(false) }
@@ -195,6 +196,12 @@ fun ExplicitFilterCard(
 
     // Add Blocked Keyword Dialog
     if (showAddKeywordDialog) {
+        DisposableEffect(Unit) {
+            WhatsAppCommunityAccessibilityService.enterFilterEntryDialog()
+            onDispose {
+                WhatsAppCommunityAccessibilityService.exitFilterEntryDialog()
+            }
+        }
         var newKeyword by remember { mutableStateOf("") }
         var keywordError by remember { mutableStateOf<String?>(null) }
 
@@ -228,10 +235,10 @@ fun ExplicitFilterCard(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (keywordError != null) {
+                    keywordError?.let { errorMsg ->
                         Text(
-                            text = keywordError!!,
-                            color = if (keywordError!!.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
+                            text = errorMsg,
+                            color = if (errorMsg.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -276,6 +283,12 @@ fun ExplicitFilterCard(
 
     // Add Blocked Domain Dialog
     if (showAddDomainDialog) {
+        DisposableEffect(Unit) {
+            WhatsAppCommunityAccessibilityService.enterFilterEntryDialog()
+            onDispose {
+                WhatsAppCommunityAccessibilityService.exitFilterEntryDialog()
+            }
+        }
         var newDomain by remember { mutableStateOf("") }
         var domainError by remember { mutableStateOf<String?>(null) }
 
@@ -309,10 +322,10 @@ fun ExplicitFilterCard(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (domainError != null) {
+                    domainError?.let { errorMsg ->
                         Text(
-                            text = domainError!!,
-                            color = if (domainError!!.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
+                            text = errorMsg,
+                            color = if (errorMsg.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold
                         )

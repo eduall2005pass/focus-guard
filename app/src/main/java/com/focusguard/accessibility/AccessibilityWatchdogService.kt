@@ -16,21 +16,23 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.os.UserManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.focusguard.R
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.installer.FastInstallSuspender
-import com.focusguard.policy.PolicyConfigRepository
-import kotlinx.coroutines.flow.first
 import com.focusguard.policy.DowntimeManager
+import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.StudyCoolingOffManager
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -44,6 +46,7 @@ class AccessibilityWatchdogService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isSweepRunning = AtomicBoolean(false)
     private val isDowntimeSyncRunning = AtomicBoolean(false)
+    @Volatile
     private var lastDowntimeActive: Boolean? = null
     private var tickCount = 0
     private var dynamicPackageReceiver: BroadcastReceiver? = null
@@ -53,21 +56,25 @@ class AccessibilityWatchdogService : Service() {
             try {
                 AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
                 PolicyConfigRepository.getInstance(applicationContext).getConfig()
-                val isDowntimeNow = DowntimeManager.isDowntimeActive()
+                val isDowntimeNow = DowntimeManager.isDowntimeActive(applicationContext)
                 if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
                     val prev = lastDowntimeActive
-                    lastDowntimeActive = isDowntimeNow
                     serviceScope.launch {
                         try {
                             val controller = DevicePolicyController(applicationContext)
                             if (controller.isDeviceOwner()) {
-                                val customAllowed = try {
-                                    AllowlistRepository(applicationContext).customAllowedPackagesFlow.first()
-                                } catch (_: Exception) {
+                                val customAllowed = if (isUserUnlocked()) {
+                                    AllowlistRepository(applicationContext)
+                                        .customAllowedPackagesFlow
+                                        .first()
+                                } else {
                                     emptySet()
                                 }
                                 controller.enforceNightlyDowntimePolicy(customAllowed)
+                                lastDowntimeActive = isDowntimeNow
                                 Log.i(TAG, "Watchdog enforced downtime transition ($prev -> $isDowntimeNow).")
+                            } else {
+                                lastDowntimeActive = isDowntimeNow
                             }
                         } catch (e: Exception) {
                             Log.w(TAG, "Watchdog downtime sync error: ${e.message}")
@@ -125,9 +132,14 @@ class AccessibilityWatchdogService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        scheduleAlarm(applicationContext)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         isRunning = false
-        handler.removeCallbacks(heartbeatRunnable)
+        handler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
         try {
             dynamicPackageReceiver?.let { unregisterReceiver(it) }
@@ -145,12 +157,26 @@ class AccessibilityWatchdogService : Service() {
         try {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context, intent: Intent?) {
-                    val pkg = intent?.data?.schemeSpecificPart ?: return
-                    val controller = DevicePolicyController(applicationContext)
-                    if (controller.isDeviceOwner()) {
-                        controller.suspendImmediatelyIfUnauthorized(pkg)
-                        handler.postDelayed({ controller.suspendImmediatelyIfUnauthorized(pkg) }, 150L)
-                        handler.postDelayed({ controller.suspendImmediatelyIfUnauthorized(pkg) }, 600L)
+                    val action = intent?.action ?: return
+                    if (action == Intent.ACTION_PACKAGE_ADDED &&
+                        intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                    ) {
+                        return
+                    }
+                    val pkg = intent.data?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
+                    serviceScope.launch {
+                        try {
+                            val controller = DevicePolicyController(applicationContext)
+                            if (controller.isDeviceOwner()) {
+                                controller.suspendImmediatelyIfUnauthorized(pkg)
+                                delay(150L)
+                                controller.suspendImmediatelyIfUnauthorized(pkg)
+                                delay(450L)
+                                controller.suspendImmediatelyIfUnauthorized(pkg)
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Dynamic package suspension error for $pkg: ${e.message}")
+                        }
                     }
                 }
             }
@@ -171,9 +197,18 @@ class AccessibilityWatchdogService : Service() {
         }
     }
 
+    private fun isUserUnlocked(): Boolean {
+        return try {
+            val um = getSystemService(UserManager::class.java)
+            um == null || um.isUserUnlocked
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun sweepUnauthorizedApps() {
         try {
-            StudyCoolingOffManager(applicationContext).isCoolingOffActive()
+            StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive()
         } catch (_: Exception) {}
 
         try {
@@ -182,7 +217,7 @@ class AccessibilityWatchdogService : Service() {
 
             val policyConfig = PolicyConfigRepository.getInstance(applicationContext).getConfig()
             val pm = applicationContext.packageManager
-            val allowlistRepo = AllowlistRepository(applicationContext)
+            val allowlistRepo = if (isUserUnlocked()) AllowlistRepository(applicationContext) else null
             val installedApps = pm.getInstalledApplications(0)
 
             for (appInfo in installedApps) {
@@ -194,7 +229,7 @@ class AccessibilityWatchdogService : Service() {
                     isBlockedOverride || (
                         !isAllowedOverride && (
                             DevicePolicyController.RESTRICTED_SYSTEM_PACKAGES.contains(pkgName) ||
-                                allowlistRepo.isExplicitlyBlocked(pkgName)
+                                (allowlistRepo?.isExplicitlyBlocked(pkgName) == true)
                         )
                     )
                 )
@@ -248,6 +283,7 @@ class AccessibilityWatchdogService : Service() {
             true
         } catch (e: Exception) {
             Log.w(TAG, "Could not elevate watchdog to foreground: ${e.message}")
+            scheduleAlarm(applicationContext)
             stopSelf()
             false
         }
@@ -290,11 +326,30 @@ class AccessibilityWatchdogService : Service() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 val triggerAt = SystemClock.elapsedRealtime() + ALARM_INTERVAL_MS
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAt,
-                    pi
-                )
+                val canUseExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    alarmManager.canScheduleExactAlarms()
+                if (canUseExact) {
+                    try {
+                        alarmManager.setExactAndAllowWhileIdle(
+                            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                            triggerAt,
+                            pi
+                        )
+                    } catch (se: SecurityException) {
+                        Log.w(TAG, "Exact alarm denied, falling back to inexact: ${se.message}")
+                        alarmManager.setAndAllowWhileIdle(
+                            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                            triggerAt,
+                            pi
+                        )
+                    }
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pi
+                    )
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not schedule watchdog alarm: ${e.message}")
             }

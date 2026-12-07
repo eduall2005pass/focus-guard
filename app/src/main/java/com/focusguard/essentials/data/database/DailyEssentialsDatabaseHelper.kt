@@ -1,8 +1,11 @@
 package com.focusguard.essentials.data.database
 
+import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -137,14 +140,19 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
 
-        // Prepopulate default qaza row if not present
-        db.execSQL(
-            """
-            INSERT OR IGNORE INTO $TABLE_QAZA_SETTINGS 
-            (id, is_configured, start_date, fajr_initial, dhuhr_initial, asr_initial, maghrib_initial, isha_initial, updated_at)
-            VALUES (1, 0, '2026-11-01', 0, 0, 0, 0, 0, ${System.currentTimeMillis()});
-            """.trimIndent()
-        )
+        // Prepopulate default qaza row if not present using parameterized ContentValues
+        val defaultQaza = ContentValues().apply {
+            put("id", 1)
+            put("is_configured", 0)
+            put("start_date", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
+            put("fajr_initial", 0)
+            put("dhuhr_initial", 0)
+            put("asr_initial", 0)
+            put("maghrib_initial", 0)
+            put("isha_initial", 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.insertWithOnConflict(TABLE_QAZA_SETTINGS, null, defaultQaza, SQLiteDatabase.CONFLICT_IGNORE)
 
         createTuitionTables(db)
     }

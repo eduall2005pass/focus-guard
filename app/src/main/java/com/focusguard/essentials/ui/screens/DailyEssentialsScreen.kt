@@ -81,8 +81,11 @@ fun DailyEssentialsScreen(
 
     LaunchedEffect(selectedDate) {
         isLoadingDay = true
-        fetchDateData(selectedDate)
-        isLoadingDay = false
+        try {
+            fetchDateData(selectedDate)
+        } finally {
+            isLoadingDay = false
+        }
     }
 
     val parsedDate = remember(selectedDate) {
@@ -284,16 +287,20 @@ fun DailyEssentialsScreen(
                 fontSize = 14.sp,
                 color = DarkForestText,
                 modifier = Modifier.clickable {
-                    DatePickerDialog(
-                        context,
-                        { _, year, month, dayOfMonth ->
-                            val picked = LocalDate.of(year, month + 1, dayOfMonth)
-                            onDateChanged(picked.format(DateTimeFormatter.ISO_LOCAL_DATE))
-                        },
-                        parsedDate.year,
-                        parsedDate.monthValue - 1,
-                        parsedDate.dayOfMonth
-                    ).show()
+                    try {
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, dayOfMonth ->
+                                val picked = LocalDate.of(year, month + 1, dayOfMonth)
+                                onDateChanged(picked.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                            },
+                            parsedDate.year,
+                            parsedDate.monthValue - 1,
+                            parsedDate.dayOfMonth
+                        ).show()
+                    } catch (_: Exception) {
+                        // Ignore if activity window is unavailable
+                    }
                 }
             )
 
@@ -393,7 +400,7 @@ fun DailyEssentialsScreen(
                 val targetDate = selectedDate
                 coroutineScope.launch {
                     val updated = repository.incrementDailyQaza(targetDate, type, delta)
-                    val ym = targetDate.substring(0, 7)
+                    val ym = targetDate.take(7)
                     val summary = repository.getMonthlyQazaSummary(ym)
                     if (currentSelectedDate == targetDate) {
                         dayData = dayData.copy(qaza = updated)
@@ -405,7 +412,7 @@ fun DailyEssentialsScreen(
                 val targetDate = selectedDate
                 coroutineScope.launch {
                     val updated = repository.setDailyQazaCount(targetDate, type, count)
-                    val ym = targetDate.substring(0, 7)
+                    val ym = targetDate.take(7)
                     val summary = repository.getMonthlyQazaSummary(ym)
                     if (currentSelectedDate == targetDate) {
                         dayData = dayData.copy(qaza = updated)
@@ -495,7 +502,7 @@ fun DailyEssentialsScreen(
                 val targetDate = selectedDate
                 coroutineScope.launch {
                     repository.saveQazaSettings(updatedSettings)
-                    val ym = targetDate.substring(0, 7)
+                    val ym = targetDate.take(7)
                     val summary = repository.getMonthlyQazaSummary(ym)
                     if (currentSelectedDate == targetDate) {
                         qazaSettings = updatedSettings

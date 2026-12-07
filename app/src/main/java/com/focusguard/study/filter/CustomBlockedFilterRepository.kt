@@ -129,10 +129,14 @@ class CustomBlockedFilterRepository(
             return AddFilterResult.Error("Domain cannot be empty")
         }
 
-        // Clean domain: strip scheme, path, query parameters, port
+        // Clean domain: strip scheme, path, query parameters, fragment, userinfo@, port, trailing dots
         var cleanDomain = trimmed.lowercase()
         cleanDomain = cleanDomain.removePrefix("https://").removePrefix("http://")
-        cleanDomain = cleanDomain.split("/")[0].split("?")[0].split("#")[0].split(":")[0].trim()
+        cleanDomain = cleanDomain.split("/")[0].split("?")[0].split("#")[0]
+        if (cleanDomain.contains("@")) {
+            cleanDomain = cleanDomain.substringAfterLast("@")
+        }
+        cleanDomain = cleanDomain.split(":")[0].trim().trimEnd('.')
 
         if (cleanDomain.isEmpty()) {
             return AddFilterResult.Error("Please enter a valid domain")

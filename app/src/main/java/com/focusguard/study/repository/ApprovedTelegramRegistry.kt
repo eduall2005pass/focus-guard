@@ -125,6 +125,26 @@ class ApprovedTelegramRegistry(
         }
     }
 
+    private fun matchesApprovedDestination(
+        dest: ApprovedTelegramDestination,
+        clean: String,
+        numeric: Boolean,
+        isNegative: Boolean,
+        cleanWebK: String?
+    ): Boolean {
+        if (dest.approvedStatus != "APPROVED") return false
+        if (numeric) {
+            val destIsUser = dest.peerType.equals("user", ignoreCase = true)
+            // Prevent positive user IDs from colliding with negative channel/group IDs
+            if (isNegative && destIsUser) return false
+            if (!isNegative && !destIsUser) return false
+            return (cleanWebK != null && dest.webkPeerId == cleanWebK) ||
+                dest.peerId.equals(clean, ignoreCase = true) ||
+                dest.webkPeerId == clean
+        }
+        return dest.username != null && dest.username.equals(clean, ignoreCase = true)
+    }
+
     /**
      * Checks if a destination target (by webkPeerId, peerId, or username) is approved.
      */
@@ -132,16 +152,12 @@ class ApprovedTelegramRegistry(
         if (target.isNullOrBlank()) return false
         val clean = target.trim().lowercase().removePrefix("@").removePrefix("#")
         val numeric = clean.matches(Regex("-?\\d+"))
-        val cleanWebK = if (numeric) normalizeToWebKPeerId(clean) else null
+        val isNegative = clean.startsWith("-")
+        val cleanWebK = if (numeric) normalizeToWebKPeerId(clean, isChatOrChannel = isNegative) else null
         val destinations = loadApprovedDestinations()
 
         return destinations.any { dest ->
-            dest.approvedStatus == "APPROVED" && (
-                (cleanWebK != null && dest.webkPeerId == cleanWebK) ||
-                dest.peerId.equals(clean, ignoreCase = true) ||
-                dest.webkPeerId == clean ||
-                (dest.username != null && dest.username.equals(clean, ignoreCase = true))
-            )
+            matchesApprovedDestination(dest, clean, numeric, isNegative, cleanWebK)
         }
     }
 
@@ -152,16 +168,12 @@ class ApprovedTelegramRegistry(
         if (target.isNullOrBlank()) return null
         val clean = target.trim().lowercase().removePrefix("@").removePrefix("#")
         val numeric = clean.matches(Regex("-?\\d+"))
-        val cleanWebK = if (numeric) normalizeToWebKPeerId(clean) else null
+        val isNegative = clean.startsWith("-")
+        val cleanWebK = if (numeric) normalizeToWebKPeerId(clean, isChatOrChannel = isNegative) else null
         val destinations = loadApprovedDestinations()
 
         return destinations.find { dest ->
-            dest.approvedStatus == "APPROVED" && (
-                (cleanWebK != null && dest.webkPeerId == cleanWebK) ||
-                dest.peerId.equals(clean, ignoreCase = true) ||
-                dest.webkPeerId == clean ||
-                (dest.username != null && dest.username.equals(clean, ignoreCase = true))
-            )
+            matchesApprovedDestination(dest, clean, numeric, isNegative, cleanWebK)
         }
     }
 

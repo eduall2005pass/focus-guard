@@ -39,25 +39,26 @@ object StudyDownloadInterceptor {
 
   // Intercept click on anchors
   document.addEventListener('click', function(e) {
-    var a = e.target.closest('a');
+    var a = e.target && e.target.closest ? e.target.closest('a') : null;
     if (!a) return;
 
-    var href = a.getAttribute('href') || '';
+    var rawHref = (a.getAttribute('href') || '').trim();
+    var hrefLower = rawHref.toLowerCase();
     var downloadAttr = a.getAttribute('download') || '';
 
     // 1. Intercept blob: hrefs
-    if (href.indexOf('blob:') === 0) {
+    if (hrefLower.indexOf('blob:') === 0) {
       e.preventDefault();
       e.stopPropagation();
-      convertBlobAndSend(href, downloadAttr, '');
+      convertBlobAndSend(rawHref, downloadAttr, '');
       return;
     }
 
     // 2. Intercept intent: download URLs (common in @googledrive/index and 1DM buttons)
-    if (href.indexOf('intent:') === 0) {
+    if (hrefLower.indexOf('intent:') === 0) {
       e.preventDefault();
       e.stopPropagation();
-      var match = href.match(/^intent:(https?:\/\/[^#]+)/i);
+      var match = rawHref.match(/^intent:(https?:\/\/[^#]+)/i);
       if (match && match[1]) {
         var directUrl = match[1];
         if (window.StudyDownloadBridge && window.StudyDownloadBridge.triggerDownload) {
@@ -71,9 +72,12 @@ object StudyDownloadInterceptor {
   // Hook window.open for blob downloads
   var origOpen = window.open;
   window.open = function(url, target, features) {
-    if (typeof url === 'string' && url.indexOf('blob:') === 0) {
-      convertBlobAndSend(url, '', '');
-      return null;
+    if (typeof url === 'string') {
+      var trimmedUrl = url.trim();
+      if (trimmedUrl.toLowerCase().indexOf('blob:') === 0) {
+        convertBlobAndSend(trimmedUrl, '', '');
+        return null;
+      }
     }
     return origOpen.apply(this, arguments);
   };

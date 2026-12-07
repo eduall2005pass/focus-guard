@@ -11,6 +11,7 @@ import android.webkit.*
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -30,7 +31,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.focusguard.study.filter.CoolingOffEvent
 import com.focusguard.study.filter.FocusInputFilter
+import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.filter.StudyNavigationGuard
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.theme.DarkBackground
@@ -53,6 +56,16 @@ private fun isAllowedHttpScheme(rawUrl: String?): Boolean {
     return scheme == "http" || scheme == "https"
 }
 
+private fun isGtcUrl(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val host = try {
+        Uri.parse(rawUrl.trim()).host?.trim()?.lowercase(Locale.US)?.removePrefix("www.")
+    } catch (_: Exception) {
+        null
+    }
+    return host == "guessthecase.eu.org"
+}
+
 /**
  * Restricted In-App WebView Activity for App Logins & Web Authentication.
  *
@@ -69,6 +82,8 @@ class RestrictedAuthWebViewActivity : ComponentActivity() {
     private var targetUrl: String = ""
     private var webView: WebView? = null
     private var cachedApprovedHosts: Set<String> = emptySet()
+    private var approvedHostsState by mutableStateOf<Set<String>>(emptySet())
+    private var popupBackHandler: (() -> Boolean)? = null
 
     private fun extractUrlFromIntent(intent: Intent?): String {
         val dataString = intent?.dataString?.trim()
@@ -91,7 +106,20 @@ class RestrictedAuthWebViewActivity : ComponentActivity() {
             return
         }
 
-        cachedApprovedHosts = StudyWebsiteRegistry(this).getAllowedHosts()
+        val coolingOffManager = StudyCoolingOffManager.getInstance(this)
+        val isCoolingOff = coolingOffManager.isCoolingOffActive()
+        if (isCoolingOff && !isGtcUrl(targetUrl)) {
+            Toast.makeText(this, "Focus Guard: Cooling-off mode is active. Only GTC is available.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+
+        cachedApprovedHosts = if (isCoolingOff) {
+            setOf("guessthecase.eu.org")
+        } else {
+            StudyWebsiteRegistry(this).getAllowedHosts()
+        }
+        approvedHostsState = cachedApprovedHosts
         val isAllowed = StudyNavigationGuard.isNavPermitted(targetUrl, cachedApprovedHosts, telegramMode = false)
         if (!isAllowed) {
             Toast.makeText(this, "Focus Guard: Domain not allowed ($targetUrl)", Toast.LENGTH_SHORT).show()
@@ -103,9 +131,10 @@ class RestrictedAuthWebViewActivity : ComponentActivity() {
             FocusGuardTheme {
                 RestrictedAuthScreen(
                     initialUrl = targetUrl,
-                    approvedHosts = cachedApprovedHosts,
+                    approvedHosts = approvedHostsState,
                     onClose = { finish() },
-                    onRegisterWebView = { wv -> webView = wv }
+                    onRegisterWebView = { wv -> webView = wv },
+                    onRegisterPopupBackHandler = { handler -> popupBackHandler = handler }
                 )
             }
         }
@@ -116,8 +145,20 @@ class RestrictedAuthWebViewActivity : ComponentActivity() {
         setIntent(intent)
         val newUrl = extractUrlFromIntent(intent)
         if (newUrl.isNotBlank()) {
-            val hosts = cachedApprovedHosts.ifEmpty { StudyWebsiteRegistry(this).getAllowedHosts() }
-            if (StudyNavigationGuard.isNavPermitted(newUrl, hosts, telegramMode = false)) {
+            val coolingOffManager = StudyCoolingOffManager.getInstance(this)
+            val isCoolingOff = coolingOffManager.isCoolingOffActive()
+            if (isCoolingOff && !isGtcUrl(newUrl)) {
+                Toast.makeText(this, "Focus Guard: Cooling-off mode is active. Only GTC is available.", Toast.LENGTH_LONG).show()
+                finish()
+                return
+            }
+            cachedApprovedHosts = if (isCoolingOff) {
+                setOf("guessthecase.eu.org")
+            } else {
+                StudyWebsiteRegistry(this).getAllowedHosts()
+            }
+            approvedHostsState = cachedApprovedHosts
+            if (StudyNavigationGuard.isNavPermitted(newUrl, cachedApprovedHosts, telegramMode = false)) {
                 targetUrl = newUrl
                 webView?.loadUrl(newUrl)
             } else {
@@ -128,6 +169,9 @@ class RestrictedAuthWebViewActivity : ComponentActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (popupBackHandler?.invoke() == true) {
+            return
+        }
         if (webView?.canGoBack() == true) {
             webView?.goBack()
         } else {
@@ -160,8 +204,10 @@ private fun RestrictedAuthScreen(
     initialUrl: String,
     approvedHosts: Set<String>,
     onClose: () -> Unit,
-    onRegisterWebView: (WebView) -> Unit
+    onRegisterWebView: (WebView) -> Unit,
+    onRegisterPopupBackHandler: ((() -> Boolean)?) -> Unit
 ) {
+    val latestApprovedHosts by rememberUpdatedState(approvedHosts)
     var currentTitle by remember { mutableStateOf("Secure Login") }
     var currentHost by remember { mutableStateOf(try { Uri.parse(initialUrl).host ?: "" } catch (_: Exception) { "" }) }
     var loadProgress by remember { mutableFloatStateOf(0f) }
@@ -192,8 +238,24 @@ private fun RestrictedAuthScreen(
         }
     }
 
+    fun handlePopupBack(): Boolean {
+        val activePopup = popupOverlayWebView ?: return false
+        if (activePopup.canGoBack()) {
+            activePopup.goBack()
+        } else {
+            destroyPopupWebView(activePopup)
+        }
+        return true
+    }
+
+    BackHandler(enabled = popupOverlayWebView != null) {
+        handlePopupBack()
+    }
+
     DisposableEffect(Unit) {
+        onRegisterPopupBackHandler { handlePopupBack() }
         onDispose {
+            onRegisterPopupBackHandler(null)
             val popups = activePopupWebViews.toList()
             activePopupWebViews.clear()
             popups.forEach { popup ->
@@ -318,6 +380,37 @@ private fun RestrictedAuthScreen(
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
 
+                        val coolingOffManager = StudyCoolingOffManager.getInstance(appCtx)
+                        fun handleExplicitViolation(explicitHit: String) {
+                            when (val event = coolingOffManager.recordViolation(explicitHit)) {
+                                is CoolingOffEvent.Warning -> {
+                                    Toast.makeText(
+                                        appCtx,
+                                        "Focus Guard: Explicit content blocked (${event.currentAttempts}/10)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                is CoolingOffEvent.Triggered -> {
+                                    Toast.makeText(
+                                        appCtx,
+                                        "1-hour cooling-off mode activated due to repeated blocked inputs.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    onClose()
+                                }
+                            }
+                        }
+
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onExplicitAttempt(detectedWord: String) {
+                                    post { handleExplicitViolation(detectedWord) }
+                                }
+                            },
+                            "FocusInputBridge"
+                        )
+
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val uri = request?.url ?: return true
@@ -332,12 +425,12 @@ private fun RestrictedAuthScreen(
                                 // Real-time explicit filter check
                                 val explicitHit = FocusInputFilter.explicitHit(url)
                                 if (explicitHit != null) {
-                                    Toast.makeText(appCtx, "Focus Guard: Explicit website blocked ($explicitHit)", Toast.LENGTH_SHORT).show()
+                                    handleExplicitViolation(explicitHit)
                                     return true
                                 }
 
                                 // Domain permit check
-                                val isAllowed = StudyNavigationGuard.isNavPermitted(url, approvedHosts, telegramMode = false)
+                                val isAllowed = StudyNavigationGuard.isNavPermitted(url, latestApprovedHosts, telegramMode = false)
                                 if (!isAllowed) {
                                     Toast.makeText(appCtx, "Focus Guard: Domain not allowed ($url)", Toast.LENGTH_SHORT).show()
                                     return true
@@ -358,14 +451,14 @@ private fun RestrictedAuthScreen(
                                 val permitted = if (isMain) {
                                     StudyNavigationGuard.isNavPermitted(
                                         urlStr,
-                                        approvedHosts,
+                                        latestApprovedHosts,
                                         telegramMode = false,
                                         mainFrame = true
                                     )
                                 } else {
                                     StudyNavigationGuard.isSubframeRequestPermitted(
                                         urlStr,
-                                        approvedHosts,
+                                        latestApprovedHosts,
                                         request.requestHeaders,
                                         telegramMode = false
                                     )
@@ -390,6 +483,9 @@ private fun RestrictedAuthScreen(
                                 url?.let {
                                     currentHost = try { Uri.parse(it).host ?: "" } catch (_: Exception) { "" }
                                 }
+                                try {
+                                    view?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                } catch (_: Exception) {}
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -397,6 +493,9 @@ private fun RestrictedAuthScreen(
                                 view?.title?.let { t ->
                                     if (t.isNotBlank() && !t.startsWith("http")) currentTitle = t
                                 }
+                                try {
+                                    view?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                } catch (_: Exception) {}
                             }
                         }
 
@@ -418,6 +517,7 @@ private fun RestrictedAuthScreen(
                                 isUserGesture: Boolean,
                                 resultMsg: Message?
                             ): Boolean {
+                                if (!isUserGesture) return false
                                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                 val popupWv = WebView(ctx).apply {
                                     layoutParams = FrameLayout.LayoutParams(
@@ -443,6 +543,16 @@ private fun RestrictedAuthScreen(
                                     CookieManager.getInstance().setAcceptCookie(true)
                                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
+                                    addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun onExplicitAttempt(detectedWord: String) {
+                                                post { handleExplicitViolation(detectedWord) }
+                                            }
+                                        },
+                                        "FocusInputBridge"
+                                    )
+
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onCloseWindow(window: WebView?) {
                                             destroyPopupWebView(window ?: this@apply)
@@ -459,11 +569,11 @@ private fun RestrictedAuthScreen(
                                             }
                                             val explicitHit = FocusInputFilter.explicitHit(popupUrl)
                                             if (explicitHit != null) {
-                                                Toast.makeText(appCtx, "Focus Guard: Explicit website blocked ($explicitHit)", Toast.LENGTH_SHORT).show()
+                                                handleExplicitViolation(explicitHit)
                                                 v?.let { destroyPopupWebView(it) }
                                                 return true
                                             }
-                                            if (!StudyNavigationGuard.isNavPermitted(popupUrl, approvedHosts, telegramMode = false)) {
+                                            if (!StudyNavigationGuard.isNavPermitted(popupUrl, latestApprovedHosts, telegramMode = false)) {
                                                 Toast.makeText(appCtx, "Focus Guard: Domain not allowed", Toast.LENGTH_SHORT).show()
                                                 v?.let { destroyPopupWebView(it) }
                                                 return true
@@ -472,8 +582,37 @@ private fun RestrictedAuthScreen(
                                             return false
                                         }
 
+                                        override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                            super.onPageStarted(v, url, favicon)
+                                            if (url != null) {
+                                                val parsedHost = try { Uri.parse(url).host } catch (_: Exception) { null }
+                                                if (!parsedHost.isNullOrBlank()) {
+                                                    popupOverlayHost = parsedHost
+                                                }
+                                                val explicitHit = FocusInputFilter.explicitHit(url)
+                                                if (explicitHit != null) {
+                                                    v?.stopLoading()
+                                                    handleExplicitViolation(explicitHit)
+                                                    v?.let { destroyPopupWebView(it) }
+                                                    return
+                                                }
+                                                if (!StudyNavigationGuard.isNavPermitted(url, latestApprovedHosts, telegramMode = false)) {
+                                                    v?.stopLoading()
+                                                    Toast.makeText(appCtx, "Focus Guard: Domain not allowed", Toast.LENGTH_SHORT).show()
+                                                    v?.let { destroyPopupWebView(it) }
+                                                    return
+                                                }
+                                            }
+                                            try {
+                                                v?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                            } catch (_: Exception) {}
+                                        }
+
                                         override fun onPageFinished(v: WebView?, url: String?) {
                                             super.onPageFinished(v, url)
+                                            try {
+                                                v?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                            } catch (_: Exception) {}
                                             try {
                                                 CookieManager.getInstance().flush()
                                             } catch (_: Exception) {}
@@ -484,14 +623,14 @@ private fun RestrictedAuthScreen(
                                             val permitted = if (req.isForMainFrame) {
                                                 StudyNavigationGuard.isNavPermitted(
                                                     reqUrl,
-                                                    approvedHosts,
+                                                    latestApprovedHosts,
                                                     telegramMode = false,
                                                     mainFrame = true
                                                 )
                                             } else {
                                                 StudyNavigationGuard.isSubframeRequestPermitted(
                                                     reqUrl,
-                                                    approvedHosts,
+                                                    latestApprovedHosts,
                                                     req.requestHeaders,
                                                     telegramMode = false
                                                 )

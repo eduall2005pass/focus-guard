@@ -37,9 +37,9 @@ fun StudyResourcesCard(
     onOpenAllSites: () -> Unit
 ) {
     val context = LocalContext.current
-    val actualRegistry = websiteRegistry ?: remember { StudyWebsiteRegistry(context) }
+    val actualRegistry = websiteRegistry ?: remember(context) { StudyWebsiteRegistry(context) }
     val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
-    var websitesList by remember { mutableStateOf(actualRegistry.loadWebsites()) }
+    var websitesList by remember(actualRegistry) { mutableStateOf(actualRegistry.loadWebsites()) }
     var showAddDialog by remember { mutableStateOf(false) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
     var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
@@ -200,7 +200,16 @@ fun StudyResourcesCard(
 
                 OutlinedButton(
                     onClick = {
-                        if (!isCoolingOffActive) {
+                        if (coolingOffManager.isCoolingOffActive()) {
+                            isCoolingOffActive = true
+                            remainingMillis = coolingOffManager.getRemainingMillis()
+                            val remaining = formatCoolingOffTime(remainingMillis)
+                            Toast.makeText(
+                                context,
+                                "Cooling-off active ($remaining remaining) — Adding sites is disabled",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
                             showAddDialog = true
                         }
                     },
@@ -223,6 +232,18 @@ fun StudyResourcesCard(
         AddStudySiteDialog(
             onDismiss = { showAddDialog = false },
             onAdd = { title, url, note ->
+                if (coolingOffManager.isCoolingOffActive()) {
+                    isCoolingOffActive = true
+                    remainingMillis = coolingOffManager.getRemainingMillis()
+                    showAddDialog = false
+                    val remaining = formatCoolingOffTime(remainingMillis)
+                    Toast.makeText(
+                        context,
+                        "Cooling-off active ($remaining remaining) — Adding sites is disabled",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@AddStudySiteDialog
+                }
                 val result = actualRegistry.addWebsite(title, url, note)
                 if (result.isSuccess) {
                     websitesList = actualRegistry.loadWebsites()
@@ -300,6 +321,7 @@ private fun AddStudySiteDialog(
                         onAdd(title.trim(), url.trim(), note.trim().ifBlank { null })
                     }
                 },
+                enabled = title.isNotBlank() && url.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
                 shape = RoundedCornerShape(8.dp)
             ) {

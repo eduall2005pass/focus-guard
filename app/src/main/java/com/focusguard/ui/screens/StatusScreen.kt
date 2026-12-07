@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
+import com.focusguard.data.security.SecurityPinManager
+import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.StudyCoolingOffManager
@@ -51,7 +53,10 @@ fun StatusScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val pinManager = remember(context) { SecurityPinManager(context) }
     var showIrreversibleConfirmationDialog by remember { mutableStateOf(false) }
+    var showEnforcePinDialog by remember { mutableStateOf(false) }
+    var showAccessibilityPinDialog by remember { mutableStateOf(false) }
     var isStartingBlock by remember { mutableStateOf(false) }
 
     remember(context) { PolicyConfigRepository.getInstance(context) }
@@ -173,7 +178,11 @@ fun StatusScreen(
                 Button(
                     onClick = {
                         if (status.isDeviceOwner) {
-                            showIrreversibleConfirmationDialog = true
+                            if (!pinManager.isPinSet()) {
+                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showEnforcePinDialog = true
+                            }
                         }
                     },
                     enabled = !isEnforcing && status.isDeviceOwner,
@@ -366,17 +375,27 @@ fun StatusScreen(
                                     if (isStartingBlock) return@Button
                                     isStartingBlock = true
                                     scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            StudyCoolingOffManager.getInstance(context).activateManualFocusBlock(mins)
+                                        val (activated, actualRemaining) = withContext(Dispatchers.IO) {
+                                            val mgr = StudyCoolingOffManager.getInstance(context)
+                                            mgr.activateManualFocusBlock(mins)
+                                            mgr.isCoolingOffActive() to mgr.getRemainingMillis()
                                         }
-                                        isCoolingOffActive = true
-                                        remainingMillis = mins * 60_000L
+                                        isCoolingOffActive = activated
+                                        remainingMillis = actualRemaining
                                         isStartingBlock = false
-                                        Toast.makeText(
-                                            context,
-                                            "Instant Focus Block active for $label (only essential apps & GTC available).",
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                        if (activated) {
+                                            Toast.makeText(
+                                                context,
+                                                "Instant Focus Block active for $label (only essential apps & GTC available).",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                "Could not activate Instant Focus Block. Please try again.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                     }
                                 },
                                 enabled = !isStartingBlock,
@@ -561,7 +580,7 @@ fun StatusScreen(
 
                 // Dynamic Status Notice
                 if (isCoolingOffActive) {
-                    val remainingMinutes = ((remainingMillis / 60000L).toInt() + 1).coerceAtLeast(1)
+                    val remainingMinutes = ((remainingMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -616,12 +635,11 @@ fun StatusScreen(
 
         // Collapsible Protection Rules Section
         var rulesExpanded by remember { mutableStateOf(false) }
-        val activeRulesCount = remember(status) {
+        val ruleStates = remember(status) {
             listOf(
                 status.isDeviceOwner,
                 status.isAdbDebuggingBlocked,
                 status.baselinePackageCount > 0,
-                status.isPolicyPermanentlyLocked,
                 status.isPolicyPermanentlyLocked,
                 status.isPrivateDnsLocked || status.privateDnsHost != null,
                 status.isVpnRestricted,
@@ -629,8 +647,10 @@ fun StatusScreen(
                 status.isUnknownSourcesBlocked,
                 status.isSafeBootDisallowed,
                 isAccessibilityServiceEnabled(context)
-            ).count { it }
+            )
         }
+        val activeRulesCount = ruleStates.count { it }
+        val totalRulesCount = ruleStates.size
 
         Card(
             modifier = Modifier
@@ -666,7 +686,7 @@ fun StatusScreen(
                             )
                         )
                         Text(
-                            text = "$activeRulesCount / 11 Active • Tap to ${if (rulesExpanded) "hide" else "expand"}",
+                            text = "$activeRulesCount / $totalRulesCount Active • Tap to ${if (rulesExpanded) "hide" else "expand"}",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 11.5.sp,
                                 color = TextSecondary
@@ -763,7 +783,11 @@ fun StatusScreen(
                     isActive = isAccessibilityServiceEnabled(context),
                     actionText = if (!isAccessibilityServiceEnabled(context)) "Enable in Settings" else null,
                     onAction = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        if (!pinManager.isPinSet()) {
+                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showAccessibilityPinDialog = true
+                        }
                     }
                 )
             }
@@ -797,7 +821,7 @@ fun StatusScreen(
                                 "• Focus Guard cannot be uninstalled or turned off.\n" +
                                 "• App data/cache clearing, disabling, and force-stopping from Settings will be blocked across apps.\n" +
                                 "• Browsers, social media, and unapproved apps will be hidden.\n" +
-                                "• Private DNS will be enforced to high.kahfguard.com.\n" +
+                                "• Private DNS will be enforced to ${livePolicyConfig.privateDnsHost}.\n" +
                                 "• Sideloading APKs will be blocked.\n\n" +
                                 "The ONLY escape route to remove these restrictions is a full device Factory Reset.",
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 12.sp)
@@ -825,6 +849,36 @@ fun StatusScreen(
             },
             containerColor = DarkSurface,
             shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    if (showEnforcePinDialog) {
+        EnterSecurityPinDialog(
+            pinManager = pinManager,
+            onPinVerified = {
+                showEnforcePinDialog = false
+                showIrreversibleConfirmationDialog = true
+            },
+            onCancel = { showEnforcePinDialog = false }
+        )
+    }
+
+    if (showAccessibilityPinDialog) {
+        EnterSecurityPinDialog(
+            pinManager = pinManager,
+            onPinVerified = {
+                showAccessibilityPinDialog = false
+                try {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Unable to open Accessibility Settings: ${e.message ?: "Unavailable"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onCancel = { showAccessibilityPinDialog = false }
         )
     }
 }

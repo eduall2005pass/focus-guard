@@ -79,6 +79,7 @@ fun TuitionTrackerCard(
     var newTuitionName by remember { mutableStateOf("") }
     var isAddingTuition by remember { mutableStateOf(false) }
     var isUpdatingSalary by remember { mutableStateOf(false) }
+    var isDeletingTuition by remember { mutableStateOf(false) }
     var salaryConfirmTarget by remember { mutableStateOf<DailyEssentialsRepository.TuitionEntry?>(null) }
     var deleteConfirmTarget by remember { mutableStateOf<DailyEssentialsRepository.TuitionEntry?>(null) }
 
@@ -279,6 +280,7 @@ fun TuitionTrackerCard(
                                         modifier = Modifier
                                             .size(15.dp)
                                             .clickable {
+                                                isDeletingTuition = false
                                                 deleteConfirmTarget = item
                                             }
                                     )
@@ -548,7 +550,9 @@ fun TuitionTrackerCard(
     // Delete Tuition Confirmation Dialog
     deleteConfirmTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { deleteConfirmTarget = null },
+            onDismissRequest = {
+                if (!isDeletingTuition) deleteConfirmTarget = null
+            },
             title = {
                 Text(
                     text = "Remove Tuition?",
@@ -568,18 +572,31 @@ fun TuitionTrackerCard(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        coroutineScope.launch {
-                            repository.deleteTuition(target.id)
-                            refreshNonce++
-                            deleteConfirmTarget = null
+                        if (!isDeletingTuition) {
+                            isDeletingTuition = true
+                            coroutineScope.launch {
+                                try {
+                                    repository.deleteTuition(target.id)
+                                    refreshNonce++
+                                    deleteConfirmTarget = null
+                                } finally {
+                                    isDeletingTuition = false
+                                }
+                            }
                         }
-                    }
+                    },
+                    enabled = !isDeletingTuition
                 ) {
-                    Text("Remove", color = RedSoftText, fontWeight = FontWeight.Bold)
+                    Text(if (isDeletingTuition) "Removing..." else "Remove", color = RedSoftText, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteConfirmTarget = null }) {
+                TextButton(
+                    onClick = {
+                        if (!isDeletingTuition) deleteConfirmTarget = null
+                    },
+                    enabled = !isDeletingTuition
+                ) {
                     Text("Cancel", color = MutedSlateText)
                 }
             },

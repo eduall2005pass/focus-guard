@@ -7,6 +7,7 @@ import com.focusguard.data.model.AppCategory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 
 data class ApprovedAppEntry(
     val packageName: String,
@@ -23,22 +24,30 @@ data class ApprovedAppEntry(
 
 class ApprovedAppRegistry(private val context: Context) {
 
-    private val registryFile: File by lazy {
-        val dir = try {
-            val um = context.getSystemService(UserManager::class.java)
-            if (um != null && !um.isUserUnlocked) {
-                context.createDeviceProtectedStorageContext().filesDir
-            } else {
-                context.filesDir
-            }
+    private val appContext: Context = context.applicationContext
+
+    private val storageDir: File by lazy {
+        try {
+            appContext.createDeviceProtectedStorageContext().filesDir
         } catch (_: Exception) {
-            context.createDeviceProtectedStorageContext().filesDir
+            appContext.filesDir
         }
-        File(dir, "approved_app_registry.json")
+    }
+
+    private val registryFile: File by lazy {
+        File(storageDir, REGISTRY_FILE_NAME)
     }
 
     companion object {
         private const val TAG = "FocusGuard_Registry"
+        private const val REGISTRY_FILE_NAME = "approved_app_registry.json"
+        private const val KEY_ENTRIES = "entries"
+        private const val KEY_REMOVED_PREDEFINED = "removed_predefined"
+
+        private val FILE_LOCK = Any()
+
+        @Volatile
+        private var ceMigrationChecked = false
 
         fun getPredefinedEntries(): List<ApprovedAppEntry> = listOf(
             // Communication
@@ -158,34 +167,84 @@ class ApprovedAppRegistry(private val context: Context) {
         )
     }
 
+    private fun ensureMigratedFromCeIfUnlockedLocked() {
+        if (ceMigrationChecked) return
+        try {
+            val um = appContext.getSystemService(UserManager::class.java)
+            if (um != null && um.isUserUnlocked) {
+                ceMigrationChecked = true
+                val ceFile = File(appContext.filesDir, REGISTRY_FILE_NAME)
+                val deFile = registryFile
+                if (!deFile.exists() && ceFile.exists() && ceFile.canonicalPath != deFile.canonicalPath) {
+                    deFile.parentFile?.mkdirs()
+                    val tempFile = File(deFile.parentFile, "$REGISTRY_FILE_NAME.migrate.tmp")
+                    ceFile.copyTo(tempFile, overwrite = true)
+                    if (!tempFile.renameTo(deFile)) {
+                        ceFile.copyTo(deFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    Log.i(TAG, "Migrated approved app registry from CE storage to DE storage.")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "CE-to-DE registry migration notice: ${e.message}")
+        }
+    }
+
     /**
      * Initializes the approved application registry with pre-approved packages
      * if the registry does not already exist.
      */
     fun initializeRegistryIfNotExists(): Int {
-        if (registryFile.exists()) {
-            val count = loadRegistry().size
-            Log.i(TAG, "Approved app registry already exists with $count packages.")
-            return count
-        }
+        synchronized(FILE_LOCK) {
+            ensureMigratedFromCeIfUnlockedLocked()
+            if (registryFile.exists()) {
+                val count = loadRegistryInternalLocked().first.size
+                Log.i(TAG, "Approved app registry already exists with $count packages.")
+                return count
+            }
 
-        val predefinedEntries = getPredefinedEntries()
-        saveRegistry(predefinedEntries)
-        Log.i(TAG, "Initialized Approved App Registry with ${predefinedEntries.size} packages.")
-        return predefinedEntries.size
+            val predefinedEntries = getPredefinedEntries()
+            saveRegistryLocked(predefinedEntries, emptySet())
+            Log.i(TAG, "Initialized Approved App Registry with ${predefinedEntries.size} packages.")
+            return predefinedEntries.size
+        }
     }
 
     /**
      * Loads all entries in the approved registry.
      */
     fun loadRegistry(): Map<String, ApprovedAppEntry> {
+        return synchronized(FILE_LOCK) {
+            loadRegistryInternalLocked().first
+        }
+    }
+
+    private fun loadRegistryInternalLocked(): Pair<MutableMap<String, ApprovedAppEntry>, MutableSet<String>> {
+        ensureMigratedFromCeIfUnlockedLocked()
         if (!registryFile.exists()) {
-            initializeRegistryIfNotExists()
+            val predefinedEntries = getPredefinedEntries()
+            saveRegistryLocked(predefinedEntries, emptySet())
+            Log.i(TAG, "Initialized Approved App Registry with ${predefinedEntries.size} packages.")
         }
         val result = mutableMapOf<String, ApprovedAppEntry>()
+        val removedPredefined = mutableSetOf<String>()
         try {
-            val jsonString = registryFile.readText()
-            val array = JSONArray(jsonString)
+            val jsonString = registryFile.readText().trim()
+            val array: JSONArray = if (jsonString.startsWith("{")) {
+                val root = JSONObject(jsonString)
+                val removedArr = root.optJSONArray(KEY_REMOVED_PREDEFINED)
+                if (removedArr != null) {
+                    for (i in 0 until removedArr.length()) {
+                        val pkg = removedArr.optString(i, "").trim()
+                        if (pkg.isNotEmpty()) removedPredefined.add(pkg)
+                    }
+                }
+                root.optJSONArray(KEY_ENTRIES) ?: JSONArray()
+            } else {
+                JSONArray(jsonString)
+            }
+
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)
                 val catStr = obj.optString("category", AppCategory.CUSTOM_ALLOWED.name)
@@ -224,26 +283,48 @@ class ApprovedAppRegistry(private val context: Context) {
                 }
             }
 
-            // Ensure all predefined entries exist in registry
+            // Ensure all predefined entries exist in registry unless explicitly removed (non-essential only)
             for (pre in getPredefinedEntries()) {
-                if (!result.containsKey(pre.packageName)) {
+                if (!result.containsKey(pre.packageName) &&
+                    (!removedPredefined.contains(pre.packageName) || pre.isEssential)
+                ) {
                     result[pre.packageName] = pre
                     modified = true
                 }
             }
 
             if (modified) {
-                saveRegistry(result.values.toList())
+                saveRegistryLocked(result.values.toList(), removedPredefined)
                 Log.i(TAG, "Synchronized approved registry with predefined entries.")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed reading approved app registry", e)
         }
-        return result
+        return Pair(result, removedPredefined)
     }
 
     fun isApproved(packageName: String): Boolean {
         return loadRegistry().containsKey(packageName)
+    }
+
+    /**
+     * Verifies whether an installed package's signing certificate matches the expected
+     * certificate recorded in the approved registry.
+     * Returns false if the package is not approved or if a pinned expected certificate
+     * does not match actualCertSha256.
+     */
+    fun isSigningCertValid(packageName: String, actualCertSha256: String?): Boolean {
+        val entry = loadRegistry()[packageName] ?: return false
+        val expected = entry.expectedSigningCertificateSha256?.takeIf { it.isNotBlank() } ?: return true
+        val actual = actualCertSha256?.takeIf { it.isNotBlank() } ?: run {
+            Log.w(TAG, "Missing actual signing certificate for $packageName while expected=$expected")
+            return false
+        }
+        val matches = expected.equals(actual, ignoreCase = true)
+        if (!matches) {
+            Log.w(TAG, "Signing certificate mismatch for $packageName! Expected=$expected, Actual=$actual")
+        }
+        return matches
     }
 
     fun getApprovedPackages(): Set<String> {
@@ -259,60 +340,93 @@ class ApprovedAppRegistry(private val context: Context) {
         category: AppCategory = AppCategory.CUSTOM_ALLOWED,
         certSha256: String? = null
     ): Boolean {
-        val trimmed = packageName.trim()
-        if (trimmed.isEmpty()) return false
+        synchronized(FILE_LOCK) {
+            val trimmed = packageName.trim()
+            if (trimmed.isEmpty()) return false
 
-        val currentMap = loadRegistry().toMutableMap()
-        val finalName = displayName ?: trimmed
-        val entry = ApprovedAppEntry(
-            packageName = trimmed,
-            displayName = finalName,
-            category = category,
-            isCustomAdded = true,
-            expectedSigningCertificateSha256 = certSha256,
-            isCurrentlyInstalled = true
-        )
-        currentMap[trimmed] = entry
-        saveRegistry(currentMap.values.toList())
-        Log.i(TAG, "Permanently approved package $trimmed in registry.")
-        return true
+            val (currentMap, removedPredefined) = loadRegistryInternalLocked()
+            removedPredefined.remove(trimmed)
+            val finalName = displayName ?: trimmed
+            val entry = ApprovedAppEntry(
+                packageName = trimmed,
+                displayName = finalName,
+                category = category,
+                isCustomAdded = true,
+                expectedSigningCertificateSha256 = certSha256?.takeIf { it.isNotBlank() },
+                isCurrentlyInstalled = true
+            )
+            currentMap[trimmed] = entry
+            saveRegistryLocked(currentMap.values.toList(), removedPredefined)
+            Log.i(TAG, "Permanently approved package $trimmed in registry.")
+            return true
+        }
     }
 
     /**
-     * Removes an administrator-added package from the registry.
+     * Removes an administrator-added or non-essential predefined package from the registry.
      * Essential packages cannot be removed.
      */
     fun removeApprovedPackage(packageName: String): Boolean {
-        val currentMap = loadRegistry().toMutableMap()
-        val entry = currentMap[packageName] ?: return false
-        if (entry.isEssential) {
-            Log.w(TAG, "Cannot remove essential package $packageName from registry.")
-            return false
+        synchronized(FILE_LOCK) {
+            val (currentMap, removedPredefined) = loadRegistryInternalLocked()
+            val entry = currentMap[packageName] ?: return false
+            if (entry.isEssential) {
+                Log.w(TAG, "Cannot remove essential package $packageName from registry.")
+                return false
+            }
+            currentMap.remove(packageName)
+            val isPredefinedPkg = entry.isPredefined || getPredefinedEntries().any { it.packageName == packageName }
+            if (isPredefinedPkg) {
+                removedPredefined.add(packageName)
+            }
+            saveRegistryLocked(currentMap.values.toList(), removedPredefined)
+            Log.i(TAG, "Removed package $packageName from approved registry (predefined=$isPredefinedPkg).")
+            return true
         }
-        currentMap.remove(packageName)
-        saveRegistry(currentMap.values.toList())
-        Log.i(TAG, "Removed package $packageName from approved registry.")
-        return true
     }
 
     /**
      * Updates the installed state of an approved package.
      * Crucial: When an app is uninstalled, its record remains in the registry!
      * Only isCurrentlyInstalled is toggled to false, so it remains reinstallable at any time.
+     * If an expected signing certificate is already pinned, it will NOT be overwritten by a mismatched cert.
      */
     fun markInstalledState(packageName: String, isInstalled: Boolean, certSha256: String? = null) {
-        val currentMap = loadRegistry().toMutableMap()
-        val entry = currentMap[packageName] ?: return
-        val updated = entry.copy(
-            isCurrentlyInstalled = isInstalled,
-            expectedSigningCertificateSha256 = certSha256 ?: entry.expectedSigningCertificateSha256
-        )
-        currentMap[packageName] = updated
-        saveRegistry(currentMap.values.toList())
-        Log.i(TAG, "Updated installed status for $packageName: isInstalled=$isInstalled")
+        synchronized(FILE_LOCK) {
+            val (currentMap, removedPredefined) = loadRegistryInternalLocked()
+            val entry = currentMap[packageName] ?: return
+            val existingCert = entry.expectedSigningCertificateSha256?.takeIf { it.isNotBlank() }
+            val incomingCert = certSha256?.takeIf { it.isNotBlank() }
+            val resolvedCert = when {
+                existingCert != null -> {
+                    if (incomingCert != null && !existingCert.equals(incomingCert, ignoreCase = true)) {
+                        Log.w(
+                            TAG,
+                            "Refusing to overwrite pinned signing certificate for $packageName! Expected=$existingCert, Incoming=$incomingCert"
+                        )
+                    }
+                    existingCert
+                }
+                incomingCert != null -> incomingCert
+                else -> entry.expectedSigningCertificateSha256
+            }
+            val updated = entry.copy(
+                isCurrentlyInstalled = isInstalled,
+                expectedSigningCertificateSha256 = resolvedCert
+            )
+            currentMap[packageName] = updated
+            saveRegistryLocked(currentMap.values.toList(), removedPredefined)
+            Log.i(TAG, "Updated installed status for $packageName: isInstalled=$isInstalled")
+        }
     }
 
-    private fun saveRegistry(entries: List<ApprovedAppEntry>) {
+    private fun saveRegistry(entries: List<ApprovedAppEntry>, removedPredefined: Set<String> = emptySet()) {
+        synchronized(FILE_LOCK) {
+            saveRegistryLocked(entries, removedPredefined)
+        }
+    }
+
+    private fun saveRegistryLocked(entries: List<ApprovedAppEntry>, removedPredefined: Set<String>) {
         val array = JSONArray()
         for (entry in entries) {
             val obj = JSONObject().apply {
@@ -329,6 +443,26 @@ class ApprovedAppRegistry(private val context: Context) {
             }
             array.put(obj)
         }
-        registryFile.writeText(array.toString(2))
+        val removedArray = JSONArray()
+        for (pkg in removedPredefined.sorted()) {
+            removedArray.put(pkg)
+        }
+        val root = JSONObject().apply {
+            put(KEY_ENTRIES, array)
+            put(KEY_REMOVED_PREDEFINED, removedArray)
+        }
+
+        val target = registryFile
+        target.parentFile?.mkdirs()
+        val tmpFile = File(target.parentFile, "${target.name}.tmp")
+        val bytes = root.toString(2).toByteArray(Charsets.UTF_8)
+        FileOutputStream(tmpFile).use { fos ->
+            fos.write(bytes)
+            fos.fd.sync()
+        }
+        if (!tmpFile.renameTo(target)) {
+            tmpFile.copyTo(target, overwrite = true)
+            tmpFile.delete()
+        }
     }
 }

@@ -19,6 +19,10 @@ class StudyWebsiteRegistry(
 
     companion object {
         private const val TAG = "FocusGuard_StudyWeb"
+        private val IPV4_OR_NUMERIC_HOST_REGEX = Regex(
+            "^(?:0x[0-9a-f]+|0[0-7]+|\\d+)(?:\\.(?:0x[0-9a-f]+|0[0-7]+|\\d+)){0,3}$",
+            RegexOption.IGNORE_CASE
+        )
 
         val PREDEFINED_WEBSITES = listOf(
             ApprovedWebsite(
@@ -94,6 +98,12 @@ class StudyWebsiteRegistry(
                 note = "Medical competitive exam preparation & MCQs"
             )
         )
+    }
+
+    private fun isRawIpAddress(host: String): Boolean {
+        val h = host.trim()
+        if (h.startsWith("[") || h.contains(":")) return true
+        return IPV4_OR_NUMERIC_HOST_REGEX.matches(h)
     }
 
     @Synchronized
@@ -251,7 +261,7 @@ class StudyWebsiteRegistry(
 
         val (host, _) = StudyNavigationGuard.parseUriHostAndPath(targetUrl)
 
-        if (host.isNullOrEmpty()) {
+        if (host.isNullOrEmpty() || !host.contains(".") || isRawIpAddress(host)) {
             return Result.failure(IllegalArgumentException("Invalid URL or domain"))
         }
 
@@ -318,7 +328,7 @@ class StudyWebsiteRegistry(
 
         val (rawHost, _) = StudyNavigationGuard.parseUriHostAndPath(targetUrl)
         val host = rawHost?.lowercase(Locale.US)?.trim()?.trimEnd('.') ?: ""
-        if (host.isBlank() || !host.contains(".")) {
+        if (host.isBlank() || !host.contains(".") || isRawIpAddress(host)) {
             return Result.failure(IllegalArgumentException("Please enter a valid website URL"))
         }
 

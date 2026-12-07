@@ -15,12 +15,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.data.model.AppCategory
 import com.focusguard.data.model.AppItem
+import com.focusguard.data.security.SecurityPinManager
+import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -32,8 +36,13 @@ fun AllowedAppsScreen(
     onRemoveCustomPackage: ((String) -> Unit)? = null,
     onReinstallPackage: ((String) -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val pinManager = remember(context) { SecurityPinManager(context) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<AppCategory?>(null) }
+    var pendingDeleteApp by remember { mutableStateOf<AppItem?>(null) }
+    var pendingReinstallApp by remember { mutableStateOf<AppItem?>(null) }
+    var pendingPinAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val filteredApps = remember(installedApps, searchQuery, selectedCategory) {
         installedApps.filter { app ->
@@ -158,12 +167,112 @@ fun AllowedAppsScreen(
                     AppItemRow(
                         app = app,
                         isCustom = isCustom,
-                        onDeleteCustom = { onRemoveCustomPackage?.invoke(app.packageName) },
-                        onReinstall = { onReinstallPackage?.invoke(app.packageName) }
+                        onDeleteCustom = { pendingDeleteApp = app },
+                        onReinstall = { pendingReinstallApp = app }
                     )
                 }
             }
         }
+    }
+
+    pendingDeleteApp?.let { targetApp ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteApp = null },
+            title = {
+                Text(
+                    text = "Remove Custom App",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Remove ${targetApp.displayName} (${targetApp.packageName}) from the custom allowed apps list?",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteApp = null
+                        if (!pinManager.isPinSet()) {
+                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                        } else {
+                            pendingPinAction = { onRemoveCustomPackage?.invoke(targetApp.packageName) }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GuardRed,
+                        contentColor = TextPrimary
+                    )
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteApp = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = DarkSurface,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    pendingReinstallApp?.let { targetApp ->
+        AlertDialog(
+            onDismissRequest = { pendingReinstallApp = null },
+            title = {
+                Text(
+                    text = "Reinstall Approved App",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Open the app store to install or reinstall ${targetApp.displayName} (${targetApp.packageName})?",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingReinstallApp = null
+                        if (!pinManager.isPinSet()) {
+                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                        } else {
+                            pendingPinAction = { onReinstallPackage?.invoke(targetApp.packageName) }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GuardGreenContainer,
+                        contentColor = GuardGreenText
+                    )
+                ) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingReinstallApp = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = DarkSurface,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    if (pendingPinAction != null) {
+        EnterSecurityPinDialog(
+            pinManager = pinManager,
+            onPinVerified = {
+                val action = pendingPinAction
+                pendingPinAction = null
+                action?.invoke()
+            },
+            onCancel = { pendingPinAction = null }
+        )
     }
 }
 

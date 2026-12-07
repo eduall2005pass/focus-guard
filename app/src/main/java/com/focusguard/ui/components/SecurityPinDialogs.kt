@@ -28,7 +28,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SetSecurityPinDialog(
-    pinManager: SecurityPinManager = SecurityPinManager(LocalContext.current),
+    pinManager: SecurityPinManager = LocalContext.current.let { ctx -> remember(ctx) { SecurityPinManager(ctx) } },
     allowDismiss: Boolean = false,
     onPinSetSuccess: () -> Unit,
     onDismiss: () -> Unit = {}
@@ -144,7 +144,7 @@ fun SetSecurityPinDialog(
 
 @Composable
 fun EnterSecurityPinDialog(
-    pinManager: SecurityPinManager = SecurityPinManager(LocalContext.current),
+    pinManager: SecurityPinManager = LocalContext.current.let { ctx -> remember(ctx) { SecurityPinManager(ctx) } },
     onPinVerified: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -252,7 +252,7 @@ fun EnterSecurityPinDialog(
 
 @Composable
 fun ChangeSecurityPinDialog(
-    pinManager: SecurityPinManager = SecurityPinManager(LocalContext.current),
+    pinManager: SecurityPinManager = LocalContext.current.let { ctx -> remember(ctx) { SecurityPinManager(ctx) } },
     allowDismiss: Boolean = true,
     onDismiss: () -> Unit
 ) {
@@ -262,6 +262,11 @@ fun ChangeSecurityPinDialog(
     var confirmNewPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lockoutSeconds by remember { mutableIntStateOf(pinManager.getRemainingLockoutSeconds()) }
+
+    fun handleDismiss() {
+        SecurityPinManager.lockSession()
+        onDismiss()
+    }
 
     LaunchedEffect(lockoutSeconds) {
         if (lockoutSeconds > 0) {
@@ -273,7 +278,7 @@ fun ChangeSecurityPinDialog(
     FocusGuardTheme {
         AlertDialog(
             onDismissRequest = {
-                if (allowDismiss) onDismiss()
+                if (allowDismiss) handleDismiss()
             },
             properties = DialogProperties(
                 dismissOnBackPress = allowDismiss,
@@ -362,6 +367,7 @@ fun ChangeSecurityPinDialog(
                             return@Button
                         }
                         if (!pinManager.verifyPin(oldPin)) {
+                            oldPin = ""
                             val updatedLockout = pinManager.getRemainingLockoutSeconds()
                             if (updatedLockout > 0) {
                                 lockoutSeconds = updatedLockout
@@ -381,7 +387,7 @@ fun ChangeSecurityPinDialog(
                         }
                         if (pinManager.setPin(newPin)) {
                             Toast.makeText(context, "PIN changed successfully", Toast.LENGTH_SHORT).show()
-                            onDismiss()
+                            handleDismiss()
                         } else {
                             errorMessage = "Could not change PIN"
                         }
@@ -396,7 +402,7 @@ fun ChangeSecurityPinDialog(
             },
             dismissButton = if (allowDismiss) {
                 {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = { handleDismiss() }) {
                         Text("Cancel", color = TextMuted)
                     }
                 }
@@ -416,8 +422,8 @@ fun SecurityThreeDotMenu(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val actualPinManager = pinManager ?: remember { SecurityPinManager(context) }
-    val actualDpcController = dpcController ?: remember { DevicePolicyController(context) }
+    val actualPinManager = pinManager ?: remember(context) { SecurityPinManager(context) }
+    val actualDpcController = dpcController ?: remember(context) { DevicePolicyController(context) }
 
     var showPinDialog by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
@@ -437,6 +443,7 @@ fun SecurityThreeDotMenu(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            SecurityPinManager.lockSession()
         }
     }
 

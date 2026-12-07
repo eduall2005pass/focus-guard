@@ -77,18 +77,24 @@ fun ReadingCard(
             Toast.makeText(context, "Please enter a book name", Toast.LENGTH_SHORT).show()
             return
         }
-        val pages = pagesInput.toIntOrNull() ?: 1
-        if (pages <= 0) {
+        val pages = if (pagesInput.isBlank()) {
+            1
+        } else {
+            pagesInput.toIntOrNull()
+        }
+        if (pages == null || pages <= 0) {
             Toast.makeText(context, "Please enter at least 1 page", Toast.LENGTH_SHORT).show()
             return
         }
-        val totalPages = totalPagesInput.toIntOrNull() ?: 0
+        val totalPages = totalPagesInput.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
         val existingToday = readingsToday.firstOrNull {
             it.bookTitle.equals(trimmedTitle, ignoreCase = true)
         }
         if (existingToday != null) {
-            val accumulatedPages = existingToday.pagesRead + pages
+            val accumulatedPages = (existingToday.pagesRead.toLong() + pages.toLong())
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
             val effectiveTotalPages = if (totalPages > 0) totalPages else existingToday.totalPages
             onAddReading(existingToday.bookTitle, accumulatedPages, effectiveTotalPages)
             Toast.makeText(
@@ -200,6 +206,7 @@ fun ReadingCard(
                                     isAddingNew = false
                                     bookNameInput = ""
                                     pagesInput = ""
+                                    totalPagesInput = ""
                                     showSuggestions = false
                                 }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -293,7 +300,7 @@ fun ReadingCard(
                             BasicTextField(
                                 value = pagesInput,
                                 onValueChange = {
-                                    if (it.all { ch -> ch.isDigit() }) pagesInput = it
+                                    if (it.all { ch -> ch in '0'..'9' } && it.length <= 5) pagesInput = it
                                 },
                                 textStyle = TextStyle(
                                     fontFamily = IslamicSansFont,
@@ -471,7 +478,7 @@ fun ReadingCard(
 
     // Edit Reading Record Dialog
     editingRecord?.let { record ->
-        var editPages by remember(record.id) { mutableStateOf(record.pagesRead.toString()) }
+        var editPages by remember(record.id, record.pagesRead) { mutableStateOf(record.pagesRead.toString()) }
 
         AlertDialog(
             onDismissRequest = { editingRecord = null },
@@ -493,7 +500,9 @@ fun ReadingCard(
                     )
                     OutlinedTextField(
                         value = editPages,
-                        onValueChange = { if (it.all { ch -> ch.isDigit() }) editPages = it },
+                        onValueChange = {
+                            if (it.all { ch -> ch in '0'..'9' } && it.length <= 5) editPages = it
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -512,7 +521,11 @@ fun ReadingCard(
             confirmButton = {
                 Button(
                     onClick = {
-                        val parsed = editPages.toIntOrNull() ?: record.pagesRead
+                        val parsed = editPages.toIntOrNull()
+                        if (parsed == null || parsed <= 0) {
+                            Toast.makeText(context, "Please enter at least 1 page", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         onAddReading(record.bookTitle, parsed, record.totalPages)
                         Toast.makeText(context, "✓ Updated reading for '${record.bookTitle}'!", Toast.LENGTH_SHORT).show()
                         editingRecord = null

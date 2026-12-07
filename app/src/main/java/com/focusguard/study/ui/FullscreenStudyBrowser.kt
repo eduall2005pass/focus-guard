@@ -60,6 +60,7 @@ fun FullscreenStudyBrowser(
     val activePopupWebViews = remember { mutableListOf<WebView>() }
     var popupOverlayWebView by remember { mutableStateOf<WebView?>(null) }
     var popupOverlayHost by remember { mutableStateOf("Sign In") }
+    val latestOnExplicitAttempt by rememberUpdatedState(onExplicitAttempt)
 
     fun destroyPopupWebView(popup: WebView) {
         if (popupOverlayWebView === popup) {
@@ -292,7 +293,7 @@ fun FullscreenStudyBrowser(
                             setSupportZoom(true)
                             builtInZoomControls = true
                             displayZoomControls = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             setSupportMultipleWindows(true)
                             javaScriptCanOpenWindowsAutomatically = true
 
@@ -346,7 +347,7 @@ fun FullscreenStudyBrowser(
                             object {
                                 @JavascriptInterface
                                 fun onExplicitAttempt(detectedWord: String) {
-                                    post { onExplicitAttempt(detectedWord) }
+                                    post { latestOnExplicitAttempt(detectedWord) }
                                 }
                             },
                             "FocusInputBridge"
@@ -354,6 +355,16 @@ fun FullscreenStudyBrowser(
 
                         // Downloads
                         setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+                            val explicitHit = FocusInputFilter.explicitHit(url)
+                            if (explicitHit != null) {
+                                onExplicitAttempt(explicitHit)
+                                Toast.makeText(appCtx, "Download blocked: explicit content detected", Toast.LENGTH_SHORT).show()
+                                return@setDownloadListener
+                            }
+                            if (!StudyNavigationGuard.isNavPermitted(url, approvedHosts)) {
+                                Toast.makeText(appCtx, "Download URL blocked by policy", Toast.LENGTH_SHORT).show()
+                                return@setDownloadListener
+                            }
                             downloadMgr.startDownload(url, userAgent, contentDisposition, mimetype, contentLength)
                         }
 
@@ -394,17 +405,14 @@ fun FullscreenStudyBrowser(
                                 fileChooserCallback?.onReceiveValue(null)
                                 fileChooserCallback = filePathCallback
 
-                                val intent = try {
-                                    fileChooserParams?.createIntent()?.apply {
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                    } ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        type = "*/*"
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                    }
-                                } catch (_: Exception) {
-                                    Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        type = "*/*"
-                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                val allowedMimeTypes = arrayOf("application/pdf", "image/*", "text/plain")
+                                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_MIME_TYPES, allowedMimeTypes)
+                                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                                     }
                                 }
 
@@ -425,6 +433,7 @@ fun FullscreenStudyBrowser(
                                 isUserGesture: Boolean,
                                 resultMsg: Message?
                             ): Boolean {
+                                if (!isUserGesture) return false
                                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                 val popupWv = WebView(ctx).apply {
                                     layoutParams = ViewGroup.LayoutParams(
@@ -438,7 +447,7 @@ fun FullscreenStudyBrowser(
                                         useWideViewPort = true
                                         loadWithOverviewMode = true
                                         setSupportMultipleWindows(false)
-                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                         allowFileAccess = false
                                         allowContentAccess = false
                                         @Suppress("DEPRECATION")
@@ -450,6 +459,16 @@ fun FullscreenStudyBrowser(
                                     }
                                     CookieManager.getInstance().setAcceptCookie(true)
                                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                                    addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun onExplicitAttempt(detectedWord: String) {
+                                                post { latestOnExplicitAttempt(detectedWord) }
+                                            }
+                                        },
+                                        "FocusInputBridge"
+                                    )
 
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onCloseWindow(window: WebView?) {
@@ -493,12 +512,19 @@ fun FullscreenStudyBrowser(
                                                     v?.stopLoading()
                                                     Toast.makeText(appCtx, "Navigation blocked: Unapproved domain", Toast.LENGTH_SHORT).show()
                                                     v?.let { destroyPopupWebView(it) }
+                                                    return
                                                 }
                                             }
+                                            try {
+                                                v?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                            } catch (_: Exception) {}
                                         }
 
                                         override fun onPageFinished(v: WebView?, url: String?) {
                                             super.onPageFinished(v, url)
+                                            try {
+                                                v?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                            } catch (_: Exception) {}
                                             try {
                                                 CookieManager.getInstance().flush()
                                             } catch (_: Exception) {}
@@ -550,7 +576,7 @@ fun FullscreenStudyBrowser(
                                 view: WebView?,
                                 request: WebResourceRequest?
                             ): Boolean {
-                                val targetUrl = request?.url?.toString() ?: return false
+                                val targetUrl = request?.url?.toString() ?: return true
                                 val scheme = request.url.scheme?.lowercase(Locale.US) ?: ""
 
                                 // Intercept 1DM / intent URLs from cloud drive indexes

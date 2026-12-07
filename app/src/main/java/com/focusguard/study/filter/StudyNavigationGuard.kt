@@ -1,5 +1,6 @@
 package com.focusguard.study.filter
 
+import java.net.IDN
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
@@ -74,17 +75,18 @@ object StudyNavigationGuard {
         "*.bing.com", "*.duckduckgo.com", "*.yahoo.com", "*.yandex.com",
         "*.yandex.ru", "*.ecosia.org", "*.qwant.com", "*.startpage.com",
         "*.naver.com", "*.daum.net", "*.baidu.com", "*.brave.com",
+        "*.ask.com", "*.aol.com",
         "*.sogou.com", "*.sogou.net", "*.seznam.cz", "*.kagi.com",
         "*.mojeek.com", "*.swisscows.com", "*.metager.de", "*.yep.com",
         "*.you.com", "*.phind.com", "*.perplexity.ai", "*.komo.ai",
         "*.andisearch.com", "*.360.cn", "*.so.com", "*.nifty.com",
-        "*.facebook.com", "*.instagram.com", "*.threads.net", "*.twitter.com",
+        "*.facebook.com", "*.fb.com", "*.instagram.com", "*.threads.net", "*.threads.com", "*.twitter.com",
         "*.x.com", "*.tiktok.com", "*.reddit.com", "*.snapchat.com",
         "*.pinterest.com", "*.linkedin.com", "*.discord.com", "*.whatsapp.com",
         "*.whatsapp.net", "*.twitch.tv", "*.tumblr.com", "*.mastodon.social",
         "*.bsky.app", "*.vk.com", "*.ok.ru", "*.wechat.com", "*.weibo.com",
         "*.quora.com", "*.medium.com", "*.kooapp.com", "*.pornhub.com",
-        "*.xvideos.com", "*.xnxx.com", "*.xhamster.com", "*.redtube.com",
+        "*.xvideos.com", "*.xvideos2.com", "*.xnxx.com", "*.xhamster.com", "*.xhamsterlive.com", "*.redtube.com",
         "*.youporn.com", "*.youjizz.com", "*.eporner.com", "*.spankbang.com",
         "*.tube8.com", "*.chaturbate.com", "*.onlyfans.com", "*.brazzers.com",
         "*.nhentai.net", "*.tipsnetbd.com", "*.viralbd.com", "*.sabitabhabi.com"
@@ -177,15 +179,16 @@ object StudyNavigationGuard {
     val CATEGORICAL_BLOCKED_HOSTS: Set<String> = setOf(
         "bing.com", "duckduckgo.com", "yahoo.com", "yandex.com", "yandex.ru", "ecosia.org",
         "qwant.com", "startpage.com", "naver.com", "daum.net", "baidu.com", "brave.com",
+        "ask.com", "aol.com",
         "sogou.com", "sogou.net", "seznam.cz", "kagi.com", "mojeek.com", "swisscows.com",
         "metager.de", "yep.com", "you.com", "phind.com", "perplexity.ai", "komo.ai",
         "andisearch.com", "360.cn", "so.com", "nifty.com",
-        "facebook.com", "instagram.com", "threads.net", "twitter.com", "x.com", "t.co",
+        "facebook.com", "fb.com", "instagram.com", "threads.net", "threads.com", "twitter.com", "x.com", "t.co",
         "tiktok.com", "reddit.com", "redd.it", "snapchat.com", "pinterest.com", "pin.it",
         "linkedin.com", "discord.com", "discord.gg", "whatsapp.com", "whatsapp.net",
         "twitch.tv", "tumblr.com", "mastodon.social", "bsky.app", "vk.com", "ok.ru",
         "wechat.com", "weibo.com", "quora.com", "medium.com", "kooapp.com",
-        "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
+        "pornhub.com", "xvideos.com", "xvideos2.com", "xnxx.com", "xhamster.com", "xhamsterlive.com", "redtube.com",
         "youporn.com", "youjizz.com", "eporner.com", "spankbang.com", "tube8.com",
         "chaturbate.com", "onlyfans.com", "brazzers.com", "rule34.xxx", "nhentai.net",
         "tipsnetbd.com", "viralbd.com", "sabitabhabi.com"
@@ -225,6 +228,44 @@ object StudyNavigationGuard {
     @Synchronized
     internal fun clearCustomDomains() {
         customBlockedHosts.clear()
+    }
+
+    private fun normalizeHost(rawHost: String?): String? {
+        val cleaned = rawHost?.trim()?.lowercase(Locale.US)?.trimEnd('.')
+        if (cleaned.isNullOrEmpty()) return null
+        val unicodeHost = try {
+            IDN.toUnicode(cleaned)
+        } catch (_: Exception) {
+            cleaned
+        }
+        return unicodeHost.trim().lowercase(Locale.US).trimEnd('.').ifEmpty { null }
+    }
+
+    private fun hasExplicitUrlHit(rawUrl: String): Boolean {
+        val uLower = rawUrl.lowercase(Locale.US)
+        if (FocusInputFilter.explicitHit(uLower) != null) return true
+        val decoded = try {
+            URLDecoder.decode(rawUrl, "UTF-8").lowercase(Locale.US)
+        } catch (_: Exception) {
+            return false
+        }
+        return decoded != uLower && FocusInputFilter.explicitHit(decoded) != null
+    }
+
+    private fun isBlockedDataOrBlobUri(uLower: String): Boolean {
+        if (uLower.startsWith("data:")) {
+            val mediaType = uLower.removePrefix("data:")
+                .trimStart()
+                .substringBefore(';')
+                .substringBefore(',')
+                .replace(Regex("\\s+"), "")
+            return mediaType == "text/html" ||
+                mediaType == "image/svg+xml" ||
+                mediaType == "application/xhtml+xml" ||
+                mediaType == "text/xml" ||
+                mediaType == "application/xml"
+        }
+        return false
     }
 
     fun isHostBlocked(hostRaw: String?): Boolean {
@@ -305,7 +346,7 @@ object StudyNavigationGuard {
             if (uri.rawUserInfo != null || rawAuthority == null || rawAuthority.contains('@') || rawAuthority.contains('\\')) {
                 return Pair(null, null)
             }
-            val host = uri.host?.trim()?.lowercase(Locale.US)?.trimEnd('.')
+            val host = normalizeHost(uri.host)
             if (host.isNullOrEmpty()) Pair(null, null) else Pair(host, uri.path)
         } catch (_: Exception) {
             // Regex fallback if URI constructor rejects special characters in path/query
@@ -320,8 +361,8 @@ object StudyNavigationGuard {
                 } else {
                     authority.substringBefore(":")
                 }
-                val host = rawHost.trim().lowercase(Locale.US).trimEnd('.')
-                if (host.isEmpty()) Pair(null, null) else Pair(host, match.groupValues[2])
+                val host = normalizeHost(rawHost)
+                if (host.isNullOrEmpty()) Pair(null, null) else Pair(host, match.groupValues[2])
             } else {
                 Pair(null, null)
             }
@@ -375,14 +416,12 @@ object StudyNavigationGuard {
         if (!isDriveOrDocs) return false
 
         val p = (path ?: "").lowercase(Locale.US)
-        if (p.contains("/uc") || p.contains("/download") || p.contains("/view") || p.contains("/preview") || p.contains("/file/d/")) {
-            return true
+        if (p.contains("/view") || p.contains("/preview") || p.contains("/file/d/")) {
+            return false
         }
-        if (uLower.contains("export=download") || uLower.contains("id=") || uLower.contains("download=true")) {
-            return true
-        }
-        if (uLower.contains("export=download") || uLower.contains("/download?")) return true
-        return false
+        val query = uLower.substringAfter("?", "")
+        val hasExportDownload = query.split("&").any { it == "export=download" }
+        return hasExportDownload || uLower.contains("uc?export=download")
     }
 
     private fun extractPathExtension(path: String?): String {
@@ -446,7 +485,7 @@ object StudyNavigationGuard {
         val uLower = u.lowercase(Locale.US)
 
         // 1. Explicit content in URL is forbidden
-        if (FocusInputFilter.explicitHit(uLower) != null) {
+        if (hasExplicitUrlHit(u)) {
             return false
         }
 
@@ -507,10 +546,10 @@ object StudyNavigationGuard {
         if (uLower == "about:blank" || uLower == "about:srcdoc") return true
         if (uLower.startsWith("file://")) return false
         if (uLower.startsWith("data:") || uLower.startsWith("blob:")) {
-            return !uLower.startsWith("data:text/html") && !uLower.startsWith("data:image/svg+xml")
+            return !isBlockedDataOrBlobUri(uLower)
         }
 
-        if (FocusInputFilter.explicitHit(uLower) != null) return false
+        if (hasExplicitUrlHit(u)) return false
 
         val (host, path) = parseUriHostAndPath(u)
         if (host.isNullOrEmpty()) return false
@@ -552,15 +591,15 @@ object StudyNavigationGuard {
         val u = uriString.trim()
         val uLower = u.lowercase(Locale.US)
 
-        // Safe browser internal schemes
-        if (uLower == "about:blank" || uLower == "about:srcdoc") return true
+        // Safe browser internal schemes (block about:blank / about:srcdoc on mainFrame)
+        if (uLower == "about:blank" || uLower == "about:srcdoc") return !mainFrame
         if (uLower.startsWith("file://")) return false
         if (uLower.startsWith("data:") || uLower.startsWith("blob:")) {
-            return !mainFrame && !uLower.startsWith("data:text/html") && !uLower.startsWith("data:image/svg+xml")
+            return !mainFrame && !isBlockedDataOrBlobUri(uLower)
         }
 
         // Check if explicit content keyword is contained in the URL or query parameters
-        if (FocusInputFilter.explicitHit(uLower) != null) {
+        if (hasExplicitUrlHit(u)) {
             return false
         }
 
@@ -604,11 +643,18 @@ object StudyNavigationGuard {
             "github.com", "*.github.com",
             "*.firebaseapp.com", "firebaseapp.com",
             "*.firebaseio.com", "firebaseio.com",
+            "*.web.app", "web.app",
+            "*.supabase.co", "supabase.co",
+            "*.supabase.in", "supabase.in",
+            "*.unpkg.com", "unpkg.com",
+            "*.jsdelivr.net", "jsdelivr.net",
+            "*.googleusercontent.com", "googleusercontent.com",
+            "*.cloudflare.com", "cloudflare.com",
             "*.amazonaws.com", "*.s3.amazonaws.com",
             "*.cloudfront.net", "cloudfront.net",
             "*.b-cdn.net", "*.digitaloceanspaces.com"
         )
-        if (mainFrame) {
+        if (mainFrame && !directDriveDownload) {
             if (subresourceOnlyHosts.any { pattern -> matchesHostPattern(host, pattern) }) {
                 if (!approvedHosts.any { pattern -> matchesHostPattern(host, pattern) }) {
                     return false

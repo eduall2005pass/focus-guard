@@ -570,7 +570,15 @@ private fun EssentialsProfileScreen(
                 ) {
                     Button(
                         onClick = {
-                            backupCreateLauncher.launch(FocusGuardBackupManager.suggestedFileName())
+                            try {
+                                backupCreateLauncher.launch(FocusGuardBackupManager.suggestedFileName())
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    "Could not open file picker: ${e.message ?: "No document provider available"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         },
                         enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(
@@ -617,11 +625,11 @@ private fun EssentialsProfileScreen(
                     OutlinedButton(
                         onClick = {
                             val actualPinMgr = pinManager ?: SecurityPinManager(context)
-                        if (!actualPinMgr.isPinSet()) {
-                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
-                        } else {
-                            showRestorePinDialog = true
-                        })
+                            if (!actualPinMgr.isPinSet()) {
+                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showRestorePinDialog = true
+                            }
                         },
                         enabled = !isBusy,
                         border = BorderStroke(1.dp, WarmCardBorder),
@@ -781,7 +789,15 @@ private fun EssentialsProfileScreen(
             pinManager = pinManager ?: SecurityPinManager(context),
             onPinVerified = {
                 showRestorePinDialog = false
-                backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*")
+                try {
+                    backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Could not open file picker: ${e.message ?: "No document provider available"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             },
             onCancel = { showRestorePinDialog = false }
         )

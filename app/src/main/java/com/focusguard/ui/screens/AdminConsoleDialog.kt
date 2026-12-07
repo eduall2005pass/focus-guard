@@ -53,6 +53,7 @@ import com.focusguard.accessibility.WhatsAppCommunityAccessibilityService
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.data.repository.ApprovedAppRegistry
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
@@ -191,6 +192,33 @@ fun AdminConsoleDialog(
             saveAndApply(dismissAfter = true)
         } else {
             onDismiss()
+        }
+    }
+
+    fun persistTimerChangeAndEvaluate(
+        pkg: String,
+        updatedLimits: Map<String, Int>,
+        resetUsage: Boolean = false,
+        onApplied: () -> Unit = {}
+    ) {
+        draft = draft.copy(dailyLimitsMinutes = updatedLimits)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val liveConfig = policyRepo.getConfig()
+                policyRepo.saveConfig(liveConfig.copy(dailyLimitsMinutes = updatedLimits))
+                if (resetUsage) {
+                    AppUsageLimitManager(context).resetTodayUsage(pkg)
+                }
+                if (dpcController.isDeviceOwner()) {
+                    val customAllowed = try {
+                        AllowlistRepository(context).customAllowedPackagesFlow.first()
+                    } catch (_: Exception) {
+                        emptySet()
+                    }
+                    dpcController.evaluatePackage(pkg, customAllowed)
+                }
+            }
+            onApplied()
         }
     }
 
@@ -354,12 +382,13 @@ fun AdminConsoleDialog(
                             AdminTab.TIMERS -> AppTimersTab(
                                 draft = draft,
                                 scannedApps = scannedApps,
-                                dpcController = dpcController,
-                                onUpdate = { updated ->
-                                    draft = updated
-                                    scope.launch(Dispatchers.IO) {
-                                        policyRepo.saveConfig(updated)
-                                    }
+                                onApplyTimer = { pkg, updatedLimits, resetUsage, onApplied ->
+                                    persistTimerChangeAndEvaluate(
+                                        pkg = pkg,
+                                        updatedLimits = updatedLimits,
+                                        resetUsage = resetUsage,
+                                        onApplied = onApplied
+                                    )
                                 },
                                 onOpenPicker = { showTimerAppPicker = true }
                             )
@@ -455,11 +484,10 @@ fun AdminConsoleDialog(
             onSelect = { app ->
                 val updatedMap = draft.dailyLimitsMinutes.toMutableMap()
                 updatedMap[app.packageName] = 60
-                val updatedConfig = draft.copy(dailyLimitsMinutes = updatedMap)
-                draft = updatedConfig
-                scope.launch(Dispatchers.IO) {
-                    policyRepo.saveConfig(updatedConfig)
-                }
+                persistTimerChangeAndEvaluate(
+                    pkg = app.packageName,
+                    updatedLimits = updatedMap
+                )
                 Toast.makeText(context, "Added 1h daily limit for ${app.label}", Toast.LENGTH_SHORT).show()
                 showTimerAppPicker = false
             },
@@ -751,12 +779,10 @@ private fun AppsAndInstallsTab(
 private fun AppTimersTab(
     draft: PolicyConfig,
     scannedApps: List<ScannedApp>,
-    dpcController: DevicePolicyController,
-    onUpdate: (PolicyConfig) -> Unit,
+    onApplyTimer: (pkg: String, updatedLimits: Map<String, Int>, resetUsage: Boolean, onApplied: () -> Unit) -> Unit,
     onOpenPicker: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val usageManager = remember(context) { AppUsageLimitManager(context) }
     val labelMap = remember(scannedApps) {
         scannedApps.associate { it.packageName to it.label }
@@ -774,22 +800,8 @@ private fun AppTimersTab(
         usageMap = loaded
     }
 
-    fun applyTimerForPackage(pkg: String, updatedConfig: PolicyConfig, resetUsage: Boolean = false) {
-        onUpdate(updatedConfig)
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                if (resetUsage) {
-                    usageManager.resetTodayUsage(pkg)
-                }
-                if (dpcController.isDeviceOwner()) {
-                    val customAllowed = try {
-                        AllowlistRepository(context).customAllowedPackagesFlow.first()
-                    } catch (_: Exception) {
-                        emptySet()
-                    }
-                    dpcController.evaluatePackage(pkg, customAllowed)
-                }
-            }
+    fun applyTimerForPackage(pkg: String, updatedLimits: Map<String, Int>, resetUsage: Boolean = false) {
+        onApplyTimer(pkg, updatedLimits, resetUsage) {
             refreshTrigger++
             if (resetUsage) {
                 Toast.makeText(
@@ -871,7 +883,7 @@ private fun AppTimersTab(
                                     val next = (mins - step).coerceAtLeast(5)
                                     val m = draft.dailyLimitsMinutes.toMutableMap()
                                     m[pkg] = next
-                                    applyTimerForPackage(pkg, draft.copy(dailyLimitsMinutes = m))
+                                    applyTimerForPackage(pkg, m)
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -887,7 +899,7 @@ private fun AppTimersTab(
                                     val next = (mins + step).coerceAtMost(720)
                                     val m = draft.dailyLimitsMinutes.toMutableMap()
                                     m[pkg] = next
-                                    applyTimerForPackage(pkg, draft.copy(dailyLimitsMinutes = m))
+                                    applyTimerForPackage(pkg, m)
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -899,7 +911,7 @@ private fun AppTimersTab(
                             }
                             IconButton(
                                 onClick = {
-                                    applyTimerForPackage(pkg, draft, resetUsage = true)
+                                    applyTimerForPackage(pkg, draft.dailyLimitsMinutes, resetUsage = true)
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -913,7 +925,7 @@ private fun AppTimersTab(
                                 onClick = {
                                     val m = draft.dailyLimitsMinutes.toMutableMap()
                                     m.remove(pkg)
-                                    applyTimerForPackage(pkg, draft.copy(dailyLimitsMinutes = m))
+                                    applyTimerForPackage(pkg, m)
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {

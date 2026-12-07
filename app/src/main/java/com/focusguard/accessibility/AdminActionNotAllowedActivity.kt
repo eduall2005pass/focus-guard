@@ -1,13 +1,17 @@
 package com.focusguard.accessibility
 
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import com.focusguard.receiver.FocusGuardDeviceAdminReceiver
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Displays a Device Policy "Action not allowed" dialog when a user attempts to
@@ -15,31 +19,90 @@ import com.focusguard.receiver.FocusGuardDeviceAdminReceiver
  * Prefers the native system admin support details dialog when available,
  * falling back to an AlertDialog hosted by this Activity.
  */
-class AdminActionNotAllowedActivity : Activity() {
+class AdminActionNotAllowedActivity : ComponentActivity() {
 
     private var activeDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val message = intent?.getStringExtra(EXTRA_MESSAGE)
-            ?: "This setting is managed by your device administrator (Focus Guard). You can't turn off or remove access for this service."
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    navigateHomeAndFinish()
+                }
+            }
+        )
 
-        activeDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        showAdminDialog(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showAdminDialog(intent)
+    }
+
+    private fun showAdminDialog(targetIntent: Intent?) {
+        val message = targetIntent?.getStringExtra(EXTRA_MESSAGE)
+            ?: DEFAULT_MESSAGE
+
+        val existing = activeDialog
+        if (existing != null && existing.isShowing) {
+            existing.setMessage(message)
+            return
+        }
+
+        try {
+            existing?.dismiss()
+        } catch (_: Exception) {}
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Action not allowed")
             .setMessage(message)
             .setIcon(android.R.drawable.ic_lock_lock)
-            .setCancelable(true)
-            .setPositiveButton("OK") { dialog, _ ->
-                dialog.dismiss()
-                finish()
-            }
-            .setOnCancelListener {
-                finish()
+            .setCancelable(false)
+            .setPositiveButton("OK") { d, _ ->
+                d.dismiss()
+                navigateHomeAndFinish()
             }
             .create()
 
-        activeDialog?.show()
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                onBackPressedDispatcher.onBackPressed()
+                true
+            } else {
+                false
+            }
+        }
+
+        activeDialog = dialog
+        if (!isFinishing && !isDestroyed) {
+            activeDialog?.show()
+        }
+    }
+
+    private fun navigateHomeAndFinish() {
+        try {
+            activeDialog?.dismiss()
+        } catch (_: Exception) {}
+        activeDialog = null
+
+        try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            startActivity(homeIntent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not navigate to Home screen: ${e.message}")
+        }
+
+        if (!isFinishing) {
+            finish()
+        }
     }
 
     override fun onDestroy() {
@@ -53,14 +116,17 @@ class AdminActionNotAllowedActivity : Activity() {
     companion object {
         private const val TAG = "FocusGuard_AdminDialog"
         private const val EXTRA_MESSAGE = "extra_message"
+        private const val DEFAULT_MESSAGE =
+            "This setting is managed by your device administrator (Focus Guard). You can't turn off or remove access for this service."
+        private const val DEBOUNCE_MS = 800L
 
-        @Volatile
-        private var lastShownAt: Long = 0L
+        private val lastShownAt = AtomicLong(0L)
 
         fun show(context: Context, customMessage: String? = null) {
-            val now = System.currentTimeMillis()
-            if (now - lastShownAt < 800L) return
-            lastShownAt = now
+            val now = SystemClock.elapsedRealtime()
+            val prev = lastShownAt.get()
+            if (prev != 0L && now - prev < DEBOUNCE_MS) return
+            if (!lastShownAt.compareAndSet(prev, now)) return
 
             val appCtx = context.applicationContext
             try {

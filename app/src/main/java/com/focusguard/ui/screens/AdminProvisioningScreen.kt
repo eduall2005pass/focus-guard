@@ -206,13 +206,13 @@ fun AdminProvisioningScreen() {
                 }
 
                 DisclosureItem(
-                    title = "Irreversible Once Enforced & ADB Disabled",
-                    description = "When policies are enforced, USB debugging (ADB) is immediately disabled via DISALLOW_DEBUGGING_FEATURES. Focus Guard intentionally provides zero reverse or deactivation controls. The only way to reverse restrictions is a full device Factory Reset."
+                    title = "PIN-Gated Admin Console & ADB Control",
+                    description = "When policies are enforced, USB debugging (ADB) can be disabled via DISALLOW_DEBUGGING_FEATURES. Policy changes, app overrides, timers, downtime, and system restrictions (including ADB and factory-reset controls) are managed exclusively through the Security PIN-gated Admin Console."
                 )
 
                 DisclosureItem(
-                    title = "Factory Reset Is The Only Escape Route",
-                    description = "Focus Guard never attempts to brick recovery, lock the bootloader, or block factory reset. Hardware recovery factory reset remains accessible as the sole intentional escape route."
+                    title = "Factory Reset & Recovery Behavior",
+                    description = "Focus Guard never attempts to brick recovery or lock the bootloader. Factory reset protection can be toggled inside the PIN-gated Admin Console; when factory reset is not restricted, a device factory reset remains available as a recovery path."
                 )
 
                 DisclosureItem(
@@ -226,8 +226,8 @@ fun AdminProvisioningScreen() {
                 )
 
                 DisclosureItem(
-                    title = "WhatsApp Communities Limitation",
-                    description = "Android Device Owner APIs operate at the package and device level and cannot directly inspect intra-app UI. Focus Guard uses a scoped Accessibility Service (active only inside WhatsApp) to detect and exit the Communities tab."
+                    title = "WhatsApp Updates & Status Guard",
+                    description = "Android Device Owner APIs operate at the package and device level and cannot directly inspect intra-app UI. Focus Guard uses a scoped Accessibility Service (active only inside WhatsApp) to detect and exit the Updates/Status & Channels tab while keeping Chats, Communities, and Calls usable."
                 )
             }
         }

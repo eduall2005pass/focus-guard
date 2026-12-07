@@ -31,14 +31,15 @@ class PolicyConfigRepository private constructor(context: Context) {
 
     @Synchronized
     fun saveConfig(config: PolicyConfig) {
-        cachedConfig = config
-        _configFlow.value = config
-        prefs.edit().putString(KEY_CONFIG_JSON, toJson(config).toString()).apply()
+        val sanitized = config.sanitized()
+        cachedConfig = sanitized
+        _configFlow.value = sanitized
+        prefs.edit().putString(KEY_CONFIG_JSON, toJson(sanitized).toString()).apply()
     }
 
     @Synchronized
     fun updateConfig(transform: (PolicyConfig) -> PolicyConfig): PolicyConfig {
-        val updated = transform(cachedConfig)
+        val updated = transform(cachedConfig).sanitized()
         saveConfig(updated)
         return updated
     }
@@ -102,8 +103,8 @@ class PolicyConfigRepository private constructor(context: Context) {
             val arr = obj.optJSONArray(key) ?: return default
             val out = LinkedHashSet<String>()
             for (i in 0 until arr.length()) {
-                val v = arr.optString(i, "")
-                if (v.isNotBlank()) {
+                val v = arr.optString(i, "").trim()
+                if (v.isNotEmpty()) {
                     out.add(v)
                 }
             }
@@ -115,9 +116,10 @@ class PolicyConfigRepository private constructor(context: Context) {
         if (limitsObj != null) {
             val keys = limitsObj.keys()
             while (keys.hasNext()) {
-                val k = keys.next()
-                val v = limitsObj.optInt(k, 60).coerceIn(5, 720)
-                if (k.isNotBlank()) {
+                val rawKey = keys.next()
+                val k = rawKey.trim()
+                val v = limitsObj.optInt(rawKey, 60).coerceIn(5, 720)
+                if (k.isNotEmpty()) {
                     limitsMap[k] = v
                 }
             }
@@ -125,14 +127,17 @@ class PolicyConfigRepository private constructor(context: Context) {
             limitsMap.putAll(PolicyConfig.DEFAULT_DAILY_LIMITS)
         }
 
-        val privateDnsHost = obj.optString("privateDnsHost", DevicePolicyController.KAHF_GUARD_DNS_HOST)
-            .ifBlank { DevicePolicyController.KAHF_GUARD_DNS_HOST }
+        val rawDnsHost = obj.optString("privateDnsHost", DevicePolicyController.KAHF_GUARD_DNS_HOST)
+        val privateDnsHost = PolicyConfig.sanitizePrivateDnsHost(rawDnsHost)
+        val blockedOverrides = readSet("blockedOverrides", emptySet())
+        val allowedOverrides = readSet("allowedOverrides", emptySet())
+            .filterTo(LinkedHashSet()) { !blockedOverrides.contains(it) }
 
         return PolicyConfig(
             autoSuspendNewInstalls = obj.optBoolean("autoSuspendNewInstalls", true),
             blockSideloading = obj.optBoolean("blockSideloading", true),
-            allowedOverrides = readSet("allowedOverrides", emptySet()),
-            blockedOverrides = readSet("blockedOverrides", emptySet()),
+            allowedOverrides = allowedOverrides,
+            blockedOverrides = blockedOverrides,
             dailyLimitsMinutes = limitsMap,
             downtimeEnabled = obj.optBoolean("downtimeEnabled", true),
             downtimeStartHour = obj.optInt("downtimeStartHour", 23).coerceIn(0, 23),
@@ -152,7 +157,7 @@ class PolicyConfigRepository private constructor(context: Context) {
             blockPrivateSpace = obj.optBoolean("blockPrivateSpace", true),
             blockSecureFolder = obj.optBoolean("blockSecureFolder", true),
             lockAccessibilityService = obj.optBoolean("lockAccessibilityService", true)
-        )
+        ).sanitized()
     }
 
     companion object {

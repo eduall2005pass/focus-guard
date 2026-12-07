@@ -56,6 +56,7 @@ import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -140,19 +141,22 @@ class MainActivity : ComponentActivity() {
 
             if (!isPinSet) {
                 FocusGuardTheme {
-                    SetSecurityPinDialog(
-                        pinManager = pinManager,
-                        allowDismiss = false,
-                        onPinSetSuccess = {
-                            isPinSet = true
-                        },
-                        onDismiss = {}
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(DarkBackground)
+                    ) {
+                        SetSecurityPinDialog(
+                            pinManager = pinManager,
+                            allowDismiss = false,
+                            onPinSetSuccess = {
+                                isPinSet = true
+                            },
+                            onDismiss = {}
+                        )
+                    }
                 }
-            }
-
-            // When a website is open, show True Fullscreen Browser
-            if (activeFullscreenWebsite != null) {
+            } else if (activeFullscreenWebsite != null) {
                 FullscreenStudyBrowser(
                     website = activeFullscreenWebsite!!,
                     approvedHosts = studyWebsiteRegistry.getAllowedHosts(),
@@ -212,9 +216,17 @@ class MainActivity : ComponentActivity() {
         }
         try {
             if (StudyCoolingOffManager.getInstance(this).isCoolingOffActive()) {
-                val allowedPackages = customAllowedSet.toSet()
+                val openSite = activeFullscreenWebsite
+                if (openSite != null && !isGtcWebsite(openSite)) {
+                    activeFullscreenWebsite = null
+                }
                 lifecycleScope.launch(Dispatchers.IO) {
                     try {
+                        val allowedPackages = try {
+                            repository.customAllowedPackagesFlow.first()
+                        } catch (_: Exception) {
+                            customAllowedSet.toSet()
+                        }
                         controller.enforceEmergencyRestrictedPolicy(true, allowedPackages)
                     } catch (error: Exception) {
                         Log.e(TAG, "Could not restore emergency app restrictions", error)
@@ -225,7 +237,17 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Could not read the saved cooling-off state", error)
         }
         refreshStatusSafely()
-        refreshInstalledApps(customAllowedSet)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val loadedCustomSet = try {
+                repository.customAllowedPackagesFlow.first()
+            } catch (_: Exception) {
+                customAllowedSet.toSet()
+            }
+            withContext(Dispatchers.Main) {
+                customAllowedSet = loadedCustomSet
+                refreshInstalledApps(loadedCustomSet)
+            }
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -270,6 +292,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         SecurityPinManager.lockSession()
+        activeFullscreenWebsite = null
         currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
     }
 
@@ -551,8 +574,18 @@ class MainActivity : ComponentActivity() {
                             websiteRegistry = studyWebsiteRegistry,
                             onOpenWebsite = onOpenWebsite,
                             onOpenTelegram = {
-                                showTelegramInStudySites = true
-                                isWebViewMode = true
+                                val coolingOff = StudyCoolingOffManager.getInstance(this@MainActivity)
+                                if (coolingOff.isCoolingOffActive()) {
+                                    val remaining = formatCoolingOffTime(coolingOff.getRemainingMillis())
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Cooling-off active ($remaining remaining) — Telegram is blocked during Focus Block",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    showTelegramInStudySites = true
+                                    isWebViewMode = true
+                                }
                             }
                         )
                     }

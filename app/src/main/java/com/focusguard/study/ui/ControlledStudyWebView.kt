@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -72,6 +73,7 @@ fun ControlledStudyWebView(
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var lastPolicyRevision by remember { mutableIntStateOf(policyRevision) }
     val latestApprovedTelegramPeerKeys by rememberUpdatedState(approvedTelegramPeerKeys)
+    val latestOnExplicitAttempt by rememberUpdatedState(onExplicitAttempt)
     var lastInjectedApprovedKeys by remember { mutableStateOf(approvedTelegramPeerKeys) }
     var fileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val activePopupWebViews = remember { mutableListOf<WebView>() }
@@ -119,6 +121,17 @@ fun ControlledStudyWebView(
             cb?.onReceiveValue(uris)
         } else {
             cb?.onReceiveValue(null)
+        }
+    }
+
+    BackHandler(enabled = popupOverlayWebView != null) {
+        val activePopup = popupOverlayWebView
+        if (activePopup != null) {
+            if (activePopup.canGoBack()) {
+                activePopup.goBack()
+            } else {
+                destroyPopupWebView(activePopup)
+            }
         }
     }
 
@@ -210,7 +223,7 @@ fun ControlledStudyWebView(
                             setSupportZoom(true)
                             builtInZoomControls = true
                             displayZoomControls = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             setSupportMultipleWindows(true)
                             javaScriptCanOpenWindowsAutomatically = true
 
@@ -267,10 +280,15 @@ fun ControlledStudyWebView(
                         // Download listener for PDFs, documents, videos, and blobs
                         setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
                             if (url.startsWith("blob:", ignoreCase = true)) {
+                                if (!currentPageAllowed()) {
+                                    Toast.makeText(appCtx, "Download blocked by policy", Toast.LENGTH_SHORT).show()
+                                    return@setDownloadListener
+                                }
+                                val safeBlobUrl = JSONObject.quote(url)
                                 evaluateJavascript(
                                     """
                                     (function() {
-                                      fetch('$url')
+                                      fetch($safeBlobUrl)
                                         .then(function(res) { return res.blob(); })
                                         .then(function(blob) {
                                           var reader = new FileReader();
@@ -286,6 +304,16 @@ fun ControlledStudyWebView(
                                     null
                                 )
                             } else {
+                                val explicitHit = FocusInputFilter.explicitHit(url)
+                                if (explicitHit != null) {
+                                    onExplicitAttempt(explicitHit)
+                                    Toast.makeText(appCtx, "Download blocked: explicit content detected", Toast.LENGTH_SHORT).show()
+                                    return@setDownloadListener
+                                }
+                                if (!StudyNavigationGuard.isNavPermitted(url, approvedHosts, isTelegramMode)) {
+                                    Toast.makeText(appCtx, "Download URL blocked by policy", Toast.LENGTH_SHORT).show()
+                                    return@setDownloadListener
+                                }
                                 downloadMgr.startDownload(url, userAgent, contentDisposition, mimetype, contentLength)
                             }
                         }
@@ -326,7 +354,7 @@ fun ControlledStudyWebView(
                                 @JavascriptInterface
                                 fun onExplicitAttempt(detectedWord: String) {
                                     post {
-                                        onExplicitAttempt(detectedWord)
+                                        latestOnExplicitAttempt(detectedWord)
                                     }
                                 }
                             },
@@ -430,17 +458,14 @@ fun ControlledStudyWebView(
                                 fileChooserCallback?.onReceiveValue(null)
                                 fileChooserCallback = filePathCallback
 
-                                val intent = try {
-                                    fileChooserParams?.createIntent()?.apply {
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                    } ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        type = "*/*"
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                    }
-                                } catch (_: Exception) {
-                                    Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        type = "*/*"
-                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                val allowedMimeTypes = arrayOf("application/pdf", "image/*", "text/plain")
+                                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_MIME_TYPES, allowedMimeTypes)
+                                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                                     }
                                 }
 
@@ -461,6 +486,7 @@ fun ControlledStudyWebView(
                                 isUserGesture: Boolean,
                                 resultMsg: Message?
                             ): Boolean {
+                                if (!isUserGesture) return false
                                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                 val popupWv = WebView(ctx).apply {
                                     layoutParams = ViewGroup.LayoutParams(
@@ -474,7 +500,7 @@ fun ControlledStudyWebView(
                                         useWideViewPort = true
                                         loadWithOverviewMode = true
                                         setSupportMultipleWindows(false)
-                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                         allowFileAccess = false
                                         allowContentAccess = false
                                         @Suppress("DEPRECATION")
@@ -486,6 +512,16 @@ fun ControlledStudyWebView(
                                     }
                                     CookieManager.getInstance().setAcceptCookie(true)
                                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                                    addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun onExplicitAttempt(detectedWord: String) {
+                                                post { latestOnExplicitAttempt(detectedWord) }
+                                            }
+                                        },
+                                        "FocusInputBridge"
+                                    )
 
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onCloseWindow(window: WebView?) {
@@ -529,12 +565,19 @@ fun ControlledStudyWebView(
                                                     v?.stopLoading()
                                                     Toast.makeText(appCtx, "Navigation blocked: Unapproved domain", Toast.LENGTH_SHORT).show()
                                                     v?.let { destroyPopupWebView(it) }
+                                                    return
                                                 }
                                             }
+                                            try {
+                                                v?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                            } catch (_: Exception) {}
                                         }
 
                                         override fun onPageFinished(v: WebView?, url: String?) {
                                             super.onPageFinished(v, url)
+                                            try {
+                                                v?.evaluateJavascript(FocusInputFilter.buildInputFilterJs(), null)
+                                            } catch (_: Exception) {}
                                             try {
                                                 CookieManager.getInstance().flush()
                                             } catch (_: Exception) {}
@@ -586,7 +629,7 @@ fun ControlledStudyWebView(
                                 view: WebView?,
                                 request: WebResourceRequest?
                             ): Boolean {
-                                val targetUrl = request?.url?.toString() ?: return false
+                                val targetUrl = request?.url?.toString() ?: return true
                                 val scheme = request.url.scheme?.lowercase(Locale.US) ?: ""
 
                                 if (isTelegramMode && request.url.host.equals("appassets.androidplatform.net", true) &&

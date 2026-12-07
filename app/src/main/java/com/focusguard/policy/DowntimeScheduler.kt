@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import com.focusguard.ui.MainActivity
 import java.util.Calendar
 
 object DowntimeScheduler {
@@ -13,6 +14,7 @@ object DowntimeScheduler {
     private const val TAG = "FocusGuard_DowntimeSched"
     private const val REQ_START = 5201
     private const val REQ_END = 5202
+    private const val REQ_SHOW_OFFSET = 100
     const val ACTION_DOWNTIME_START = "com.focusguard.action.DOWNTIME_START"
     const val ACTION_DOWNTIME_END = "com.focusguard.action.DOWNTIME_END"
 
@@ -75,10 +77,19 @@ object DowntimeScheduler {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val showIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val showPi = PendingIntent.getActivity(
+                context,
+                requestCode + REQ_SHOW_OFFSET,
+                showIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
             if (canExact) {
                 try {
-                    val info = AlarmManager.AlarmClockInfo(target.timeInMillis, pi)
+                    val info = AlarmManager.AlarmClockInfo(target.timeInMillis, showPi)
                     alarmManager.setAlarmClock(info, pi)
                 } catch (_: Exception) {
                     alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)

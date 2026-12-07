@@ -28,9 +28,13 @@ private val Context.dataStore by preferencesDataStore(
 class AllowlistRepository(private val context: Context) {
 
     companion object {
-        private val cachedCustomAllowed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        @Volatile
+        private var cachedCustomAllowed: Set<String> = emptySet()
+
         @Volatile
         private var isCollectorStarted = false
+
+        private val collectorLock = Any()
     }
 
     private val customAllowedPackagesKey = stringSetPreferencesKey("custom_allowed_packages")
@@ -40,16 +44,33 @@ class AllowlistRepository(private val context: Context) {
     }
 
     init {
-        if (!isCollectorStarted) {
-            isCollectorStarted = true
+        val shouldStart = if (!isCollectorStarted) {
+            synchronized(collectorLock) {
+                if (!isCollectorStarted) {
+                    isCollectorStarted = true
+                    true
+                } else {
+                    false
+                }
+            }
+        } else {
+            false
+        }
+
+        if (shouldStart) {
+            val appContext = context.applicationContext
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    customAllowedPackagesFlow.collect { set ->
-                        cachedCustomAllowed.clear()
-                        cachedCustomAllowed.addAll(set)
+                    appContext.dataStore.data.map { preferences ->
+                        preferences[customAllowedPackagesKey] ?: emptySet()
+                    }.collect { set ->
+                        cachedCustomAllowed = set.toSet()
                     }
                 } catch (e: Exception) {
                     Log.e("FocusGuard_Allowlist", "Error caching custom allowed packages", e)
+                    synchronized(collectorLock) {
+                        isCollectorStarted = false
+                    }
                 }
             }
         }
@@ -364,7 +385,8 @@ class AllowlistRepository(private val context: Context) {
     private fun isCoreSystemComponent(pkgName: String): Boolean {
         return pkgName.startsWith("com.android.server") ||
                 pkgName.startsWith("com.android.internal") ||
-                pkgName.startsWith("android") ||
+                pkgName == "android" ||
+                pkgName.startsWith("android.") ||
                 pkgName.startsWith("com.android.providers") ||
                 pkgName == "com.android.externalstorage" ||
                 pkgName == "com.android.storagemanager" ||

@@ -35,7 +35,7 @@ class StudyDownloadManager(private val context: Context) {
         )
 
         val BLOCKED_DOWNLOAD_EXTENSIONS = setOf(
-            "apk", "xapk", "apks", "aab", "html", "htm", "svg", "js", "mjs", "dex", "jar", "sh"
+            "apk", "xapk", "apks", "aab", "html", "htm", "xhtml", "mhtml", "mht", "svg", "js", "mjs", "dex", "jar", "sh"
         )
 
         val BLOCKED_DOWNLOAD_MIME_TYPES = setOf(
@@ -222,7 +222,11 @@ class StudyDownloadManager(private val context: Context) {
             }
             return try {
                 val parsed = Intent.parseUri(intentUrl, Intent.URI_INTENT_SCHEME)
-                parsed.dataString ?: parsed.getStringExtra("browser_fallback_url")
+                listOfNotNull(parsed.dataString, parsed.getStringExtra("browser_fallback_url"))
+                    .map { it.trim() }
+                    .firstOrNull {
+                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                    }
             } catch (_: Exception) {
                 null
             }
@@ -263,7 +267,7 @@ class StudyDownloadManager(private val context: Context) {
             val request = DownloadManager.Request(parsedUri).apply {
                 setTitle(cleanFileName)
                 setDescription("Educational study resource download")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, cleanFileName)
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
@@ -398,13 +402,6 @@ class StudyDownloadManager(private val context: Context) {
                 return true
             }
 
-            // Fallback: check if standard ACTION_VIEW can be resolved without launching unapproved browsers
-            val resolved = intent.resolveActivity(packageManager)
-            if (resolved != null && !isBrowserPackage(resolved.packageName)) {
-                context.startActivity(intent)
-                return true
-            }
-
             Toast.makeText(
                 context,
                 "Downloaded to Downloads/${file.name}. Please open via Google PDF Viewer or Adobe Reader.",
@@ -416,11 +413,5 @@ class StudyDownloadManager(private val context: Context) {
             Toast.makeText(context, "Unable to open document: ${e.message}", Toast.LENGTH_SHORT).show()
             return false
         }
-    }
-
-    private fun isBrowserPackage(pkg: String): Boolean {
-        val lower = pkg.lowercase(Locale.US)
-        return lower.contains("chrome") || lower.contains("firefox") || lower.contains("browser") ||
-            lower.contains("opera") || lower.contains("brave") || lower.contains("edge")
     }
 }

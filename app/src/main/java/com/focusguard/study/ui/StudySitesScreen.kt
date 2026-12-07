@@ -35,9 +35,17 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 fun isGtcWebsite(site: ApprovedWebsite): Boolean {
-    return site.id.equals("gtc", ignoreCase = true) ||
-        site.domain.contains("guessthecase", ignoreCase = true) ||
-        site.url.contains("guessthecase", ignoreCase = true)
+    if (site.isPredefined && site.id.equals("gtc", ignoreCase = true)) {
+        return true
+    }
+    val normalizedHost = try {
+        android.net.Uri.parse(site.url.trim()).host?.trim()?.lowercase(Locale.US)?.removePrefix("www.")
+    } catch (_: Exception) {
+        null
+    }
+    val normalizedDomain = site.domain.trim().lowercase(Locale.US).removePrefix("www.")
+    return normalizedHost == "guessthecase.eu.org" &&
+        (normalizedDomain.isEmpty() || normalizedDomain == "guessthecase.eu.org")
 }
 
 fun formatCoolingOffTime(remainingMillis: Long): String {
@@ -349,7 +357,7 @@ fun StudySitesScreen(
                             editingSite = site
                         }
                     },
-                    onDelete = if (isCoolingOffActive) {
+                    onDelete = if (isCoolingOffActive || site.isPredefined) {
                         null
                     } else {
                         {
@@ -529,15 +537,17 @@ fun StudySitesScreen(
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(
-                        onClick = {
-                            websiteRegistry.removeWebsite(target.id)
-                            websitesList = websiteRegistry.loadWebsites()
-                            editingSite = null
-                            Toast.makeText(context, "Removed ${target.title}", Toast.LENGTH_SHORT).show()
+                    if (!target.isPredefined) {
+                        TextButton(
+                            onClick = {
+                                websiteRegistry.removeWebsite(target.id)
+                                websitesList = websiteRegistry.loadWebsites()
+                                editingSite = null
+                                Toast.makeText(context, "Removed ${target.title}", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Text("Delete", color = GuardRedText)
                         }
-                    ) {
-                        Text("Delete", color = GuardRedText)
                     }
                     TextButton(onClick = { editingSite = null }) {
                         Text("Cancel", color = TextMuted)

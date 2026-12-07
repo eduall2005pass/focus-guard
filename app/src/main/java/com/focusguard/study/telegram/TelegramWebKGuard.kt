@@ -188,13 +188,11 @@ object TelegramWebKGuard {
   }
 
   function isAuthScreenActive() {
-    var pageChats = document.getElementById('page-chats');
-    if (!pageChats || !isElementVisible(pageChats)) {
-      return true;
-    }
-    var authEl = document.querySelector(AUTH_SELECTOR);
-    if (authEl && isElementVisible(authEl)) {
-      return true;
+    var authEls = document.querySelectorAll(AUTH_SELECTOR);
+    for (var i = 0; i < authEls.length; i++) {
+      if (isElementVisible(authEls[i])) {
+        return true;
+      }
     }
     return false;
   }
@@ -250,18 +248,48 @@ object TelegramWebKGuard {
     return false;
   }
 
-  function collectPeerTokensFromHash() {
-    var out = [];
-    var h = String(window.location.hash || '').trim();
-    if (!h) return out;
-    var clean = h.replace(/^#/, '');
+  function parseWebKFragmentTarget(fragment) {
+    var clean = String(fragment || '').trim().replace(/^#/, '');
+    if (!clean) return null;
     if (clean.indexOf('/im') === 0 || clean.indexOf('?') === 0) {
       var pMatch = clean.match(/[?&]p=([^&]+)/i);
       if (pMatch && pMatch[1]) {
-        try { out.push(decodeURIComponent(pMatch[1])); } catch (e) { out.push(pMatch[1]); }
+        var pVal = pMatch[1];
+        try { pVal = decodeURIComponent(pVal); } catch (e) {}
+        if (pVal.charAt(0) === '@') {
+          return { kind: 'username', token: pVal.slice(1) };
+        }
+        if (/^-?\d+$/.test(pVal)) {
+          return { kind: 'peer', token: pVal };
+        }
+        return { kind: 'peer', token: pVal };
       }
-    } else {
-      out.push(clean.split(/[/?&]/)[0]);
+      var tgAddrMatch = clean.match(/[?&]tgaddr=([^&]+)/i);
+      if (tgAddrMatch && tgAddrMatch[1]) {
+        var addr = tgAddrMatch[1];
+        try { addr = decodeURIComponent(addr); } catch (e) {}
+        return extractTelegramTarget(addr, '');
+      }
+      return null;
+    }
+    var seg = clean.split(/[/?&]/)[0];
+    if (!seg) return null;
+    if (seg.charAt(0) === '@') {
+      return { kind: 'username', token: seg.slice(1) };
+    }
+    if (/^-?\d+$/.test(seg)) {
+      return { kind: 'peer', token: seg };
+    }
+    return null;
+  }
+
+  function collectPeerTokensFromHash() {
+    var out = [];
+    var h = String(window.location.hash || '').trim();
+    if (!h || h === '#') return out;
+    var parsed = parseWebKFragmentTarget(h);
+    if (parsed && parsed.token) {
+      out.push(parsed.token);
     }
     return out;
   }
@@ -270,28 +298,49 @@ object TelegramWebKGuard {
     var out = [];
     if (!el || !el.closest) return out;
 
-    var peerHolder = el.closest('[data-peer-id]');
-    if (peerHolder) {
-      var pid = peerHolder.getAttribute('data-peer-id');
-      if (pid) out.push(pid);
+    /* Forwarded-from headers must only inspect their own peer attributes/links, never the enclosing chat */
+    var fwd = el.closest('.message-forwarded-from, .forwarded-from, .forward-header');
+    if (fwd) {
+      var fSelf = fwd.getAttribute('data-peer-id');
+      if (fSelf) out.push(fSelf);
+      var fPeers = fwd.querySelectorAll('[data-peer-id]');
+      for (var fi = 0; fi < fPeers.length; fi++) {
+        var fp = fPeers[fi].getAttribute('data-peer-id');
+        if (fp) out.push(fp);
+      }
+      var fLinks = fwd.querySelectorAll('a[href], [data-href]');
+      for (var fj = 0; fj < fLinks.length; fj++) {
+        var fHref = fLinks[fj].getAttribute('href') || fLinks[fj].getAttribute('data-href') || '';
+        var fParsed = extractTelegramTarget(fHref, fLinks[fj].textContent);
+        if (fParsed && fParsed.token) out.push(fParsed.token);
+      }
+      return out;
     }
 
     var popup = el.closest('.popup, .popup-peer, .popup-join-chat-invite');
     if (popup) {
-      var popPeers = popup.querySelectorAll('[data-peer-id]');
+      var popSelf = popup.getAttribute('data-peer-id');
+      if (popSelf) out.push(popSelf);
+      var popPeers = popup.querySelectorAll(
+        '.popup-header [data-peer-id], .popup-title [data-peer-id], .peer-title[data-peer-id], ' +
+        '.popup-peer-header [data-peer-id], .chat-info [data-peer-id], .avatar[data-peer-id]'
+      );
       for (var i = 0; i < popPeers.length; i++) {
         var pp = popPeers[i].getAttribute('data-peer-id');
         if (pp) out.push(pp);
       }
-      var popLinks = popup.querySelectorAll('a[href]');
-      for (var j = 0; j < popLinks.length; j++) {
-        var parsed = extractTelegramTarget(popLinks[j].getAttribute('href'), popLinks[j].textContent);
+      var popHeaderLinks = popup.querySelectorAll('.popup-header a[href], .popup-title a[href]');
+      for (var j = 0; j < popHeaderLinks.length; j++) {
+        var parsed = extractTelegramTarget(popHeaderLinks[j].getAttribute('href'), popHeaderLinks[j].textContent);
         if (parsed && parsed.token) out.push(parsed.token);
       }
-      var text = popup.textContent || '';
-      var atMatch = text.match(/@([a-zA-Z0-9_]{3,})/);
-      if (atMatch && atMatch[1]) out.push(atMatch[1]);
       return out;
+    }
+
+    var peerHolder = el.closest('[data-peer-id]');
+    if (peerHolder) {
+      var pid = peerHolder.getAttribute('data-peer-id');
+      if (pid) out.push(pid);
     }
 
     var activeChat = document.querySelector('#column-center .chat.active, #column-center .chat');
@@ -357,10 +406,47 @@ object TelegramWebKGuard {
       if (resMatch && resMatch[1]) {
         return { kind: 'username', token: resMatch[1] };
       }
+      if (/^tg:\/\/privatepost\b/i.test(rawHref)) {
+        var chanMatch = rawHref.match(/[?&]channel=([^&]+)/i);
+        if (chanMatch && chanMatch[1]) {
+          var chanId = chanMatch[1].replace(/^-/, '');
+          return { kind: 'channel', token: '-' + chanId };
+        }
+        return { kind: 'channel', token: rawHref };
+      }
+      if (/^tg:\/\/user\b/i.test(rawHref)) {
+        var userMatch = rawHref.match(/[?&]id=([^&]+)/i);
+        if (userMatch && userMatch[1]) {
+          return { kind: 'user', token: userMatch[1] };
+        }
+        return { kind: 'user', token: rawHref };
+      }
+      if (/^tg:\/\/openmessage\b/i.test(rawHref)) {
+        var omChatMatch = rawHref.match(/[?&](?:channel_id|chat_id)=([^&]+)/i);
+        if (omChatMatch && omChatMatch[1]) {
+          return { kind: 'channel', token: '-' + omChatMatch[1].replace(/^-/, '') };
+        }
+        var omUserMatch = rawHref.match(/[?&]user_id=([^&]+)/i);
+        if (omUserMatch && omUserMatch[1]) {
+          return { kind: 'user', token: omUserMatch[1] };
+        }
+        return { kind: 'peer', token: rawHref };
+      }
       if (/^tg:\/\/(join|addlist)/i.test(rawHref)) {
         return { kind: 'invite', token: rawHref };
       }
       return null;
+    }
+
+    var webKMatch = rawHref.match(/^https?:\/\/(?:www\.)?web\.telegram\.org\/k\/?#(.+)$/i);
+    if (webKMatch && webKMatch[1]) {
+      var parsedWebK = parseWebKFragmentTarget(webKMatch[1]);
+      if (parsedWebK) return parsedWebK;
+    }
+
+    if (rawHref.charAt(0) === '#' && rawHref.length > 1) {
+      var parsedHash = parseWebKFragmentTarget(rawHref);
+      if (parsedHash) return parsedHash;
     }
 
     var tmeMatch = rawHref.match(/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\/([^?#]+)/i);
@@ -378,6 +464,12 @@ object TelegramWebKGuard {
         var cParts = path.slice(2).split('/');
         if (cParts[0] && /^\d+$/.test(cParts[0])) {
           return { kind: 'channel', token: '-' + cParts[0] };
+        }
+      }
+      if (path.toLowerCase().indexOf('s/') === 0) {
+        var sParts = path.slice(2).split('/');
+        if (sParts[0]) {
+          return { kind: 'username', token: sParts[0].replace(/^@/, '') };
         }
       }
       var firstSeg = path.split('/')[0].replace(/^@/, '');
@@ -421,6 +513,30 @@ object TelegramWebKGuard {
 
     if (isAuthScreenActive()) {
       return;
+    }
+
+    /* Validate SPA hash/route against approved peers and redirect away if unapproved */
+    var hashTokens = collectPeerTokensFromHash();
+    if (hashTokens.length > 0) {
+      var hashApproved = false;
+      for (var hi = 0; hi < hashTokens.length; hi++) {
+        if (isApprovedToken(hashTokens[hi])) {
+          hashApproved = true;
+          break;
+        }
+      }
+      if (!hashApproved) {
+        notifyBlocked(BLOCKED_REASON);
+        try {
+          window.location.hash = '';
+        } catch (e) {
+          try {
+            if (typeof window.__fgOrigReplaceState === 'function') {
+              window.__fgOrigReplaceState.call(window.history, null, '', window.location.pathname + window.location.search);
+            }
+          } catch (e2) {}
+        }
+      }
     }
 
     /* Dynamically hide Join/Subscribe buttons for unapproved peers */
@@ -489,8 +605,7 @@ object TelegramWebKGuard {
     /* 0. Block clicks on unapproved Forwarded-From channel headers & Mini App buttons */
     var fwdEl = target.closest('.message-forwarded-from, .forwarded-from, .forward-header');
     if (fwdEl) {
-      var fwdPeer = extractPeerKeyFromElement(fwdEl);
-      if (!fwdPeer || !isPeerApproved(fwdPeer)) {
+      if (!isElementPeerApproved(fwdEl)) {
         blockEvent(e, 'Opening forwarded unapproved channel is blocked');
         return;
       }
@@ -521,13 +636,18 @@ object TelegramWebKGuard {
       }
     }
 
-    /* 4. Block unapproved t.me / telegram.me / tg:// / @username links inside messages or popups */
+    /* 4. Block unapproved t.me / telegram.me / tg:// / @username / Web K peer links everywhere (including sidebar) */
     var linkEl = target.closest('a, .anchor-url, .mention, [data-href]');
-    if (linkEl && !linkEl.closest('#column-left')) {
+    if (linkEl) {
       var href = linkEl.getAttribute('href') || linkEl.getAttribute('data-href') || '';
       var text = (linkEl.textContent || '').trim();
       var tgTarget = extractTelegramTarget(href, text);
       if (tgTarget && !isApprovedToken(tgTarget.token)) {
+        blockEvent(e, BLOCKED_REASON);
+        return;
+      }
+      var linkPeerId = linkEl.getAttribute('data-peer-id');
+      if (linkPeerId && !isApprovedToken(linkPeerId)) {
         blockEvent(e, BLOCKED_REASON);
         return;
       }
@@ -548,6 +668,26 @@ object TelegramWebKGuard {
 
   window.addEventListener('hashchange', scheduleEnforce, true);
   window.addEventListener('popstate', scheduleEnforce, true);
+
+  if (window.history) {
+    if (typeof window.history.pushState === 'function') {
+      var origPushState = window.history.pushState;
+      window.history.pushState = function () {
+        var ret = origPushState.apply(this, arguments);
+        scheduleEnforce();
+        return ret;
+      };
+    }
+    if (typeof window.history.replaceState === 'function') {
+      var origReplaceState = window.history.replaceState;
+      window.__fgOrigReplaceState = origReplaceState;
+      window.history.replaceState = function () {
+        var ret = origReplaceState.apply(this, arguments);
+        scheduleEnforce();
+        return ret;
+      };
+    }
+  }
 
   function startObserver() {
     var root = document.documentElement || document.body;

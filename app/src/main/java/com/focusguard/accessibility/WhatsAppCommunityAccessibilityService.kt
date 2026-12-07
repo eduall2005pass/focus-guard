@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,14 +34,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * 1. Global real-time explicit input filtering across all applications.
  * 2. Daily app screen time limits with OS-level suspension.
  * 3. Settings & accessibility tamper protection.
- * 4. WhatsApp Communities protection while keeping Chats & Calls functional.
+ * 4. WhatsApp Updates / Status & Channels protection while keeping Chats, Communities & Calls functional.
  * 5. Restricting Google Search Widget / Discover / Google Lens while preserving Gemini.
  */
 class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastBlockTimestamp = 0L
-    private var lastCommunityBackTimestamp = 0L
+    private var lastUpdatesBackTimestamp = 0L
     private var lastExplicitDetectionTime = 0L
     private var lastExplicitHitWord: String? = null
     private var isGeminiActive = false
@@ -49,42 +50,87 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
     private var lastActionNotAllowedToastTime = 0L
     private var appUsageLimitManager: AppUsageLimitManager? = null
     private var lastDowntimeToastTime = 0L
+    private var lastDowntimeLaunchTime = 0L
     private var lastLimitToastTime = 0L
+    private var lastSettingsTamperActionTime = 0L
 
     private val limitCheckRunnable = object : Runnable {
         override fun run() {
             try {
                 val manager = appUsageLimitManager
                 if (manager != null) {
-                    val activeWindowPkg = try {
-                        rootInActiveWindow?.packageName?.toString()
-                    } catch (_: Exception) {
-                        null
-                    }
-                    val trackedPkg = activeWindowPkg?.let { resolveUsagePackage(it) }
-                    if (trackedPkg != null) {
-                        manager.ensureTrackingForeground(trackedPkg)
-                    }
-                    manager.flushOngoingUsage()
-                    if (trackedPkg != null && manager.isPackageLimitExceeded(trackedPkg)) {
-                        val appName = AppUsageLimitManager.getDisplayName(applicationContext, trackedPkg)
-                        Log.w(TAG, "Limit reached during active session for $activeWindowPkg -> $trackedPkg ($appName). OS-suspending.")
+                    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if (powerManager != null && !powerManager.isInteractive) {
+                        manager.onAppBackgrounded()
+                    } else {
+                        val activeWindowPkg = try {
+                            rootInActiveWindow?.packageName?.toString()
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val nonTransientActivePkg = activeWindowPkg?.takeIf {
+                            it.isNotBlank() && !isTransientSystemOrImePackage(it)
+                        }
+                        val trackedPkg = nonTransientActivePkg?.let { resolveUsagePackage(it) }
+                        if (trackedPkg != null) {
+                            manager.ensureTrackingForeground(trackedPkg)
+                        }
+                        manager.flushOngoingUsage()
+
+                        val visiblePackages = collectVisibleNonTransientPackages(nonTransientActivePkg)
                         val controller = devicePolicyController
                             ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
-                        controller.suspendPackageForDailyLimit(trackedPkg)
-                        performGlobalAction(GLOBAL_ACTION_HOME)
-                        mainHandler.post {
-                            Toast.makeText(
-                                applicationContext,
-                                "Focus Guard: Today's time limit for '$appName' has been reached.",
-                                Toast.LENGTH_LONG
-                            ).show()
+
+                        var enforced = false
+                        for (pkg in visiblePackages) {
+                            val resolvedPkg = resolveUsagePackage(pkg)
+                            if (manager.isPackageLimitExceeded(resolvedPkg)) {
+                                val appName = AppUsageLimitManager.getDisplayName(applicationContext, resolvedPkg)
+                                Log.w(TAG, "Limit reached during active session for $pkg -> $resolvedPkg ($appName). OS-suspending.")
+                                controller.suspendPackageForDailyLimit(resolvedPkg)
+                                performGlobalAction(GLOBAL_ACTION_HOME)
+                                val now = System.currentTimeMillis()
+                                if (now - lastLimitToastTime > DEBOUNCE_MILLIS * 2) {
+                                    lastLimitToastTime = now
+                                    mainHandler.post {
+                                        Toast.makeText(
+                                            applicationContext,
+                                            "Focus Guard: Today's time limit for '$appName' has been reached.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                                enforced = true
+                                break
+                            }
                         }
-                    } else if (activeWindowPkg != null &&
-                        DowntimeManager.isDowntimeActive() &&
-                        shouldBlockForDowntime(activeWindowPkg)
-                    ) {
-                        SleepTimeActivity.launch(this@WhatsAppCommunityAccessibilityService, activeWindowPkg)
+
+                        if (!enforced) {
+                            for (pkg in visiblePackages) {
+                                if (pkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
+                                    pkg != DevicePolicyController.GALAXY_STORE_PACKAGE &&
+                                    pkg != DevicePolicyController.GEMINI_BARD_PACKAGE &&
+                                    controller.isDeviceOwner() &&
+                                    !controller.isPackageAllowed(pkg)
+                                ) {
+                                    Log.w(TAG, "Unauthorized visible pane detected: $pkg. Closing with Home and suspending.")
+                                    performGlobalAction(GLOBAL_ACTION_HOME)
+                                    controller.suspendImmediatelyIfUnauthorized(pkg)
+                                    showActionNotAllowedToast(pkg)
+                                    enforced = true
+                                    break
+                                }
+                            }
+                        }
+
+                        if (!enforced && DowntimeManager.isDowntimeActive()) {
+                            for (pkg in visiblePackages) {
+                                if (shouldBlockForDowntime(pkg)) {
+                                    enforceDowntimeBlock(pkg)
+                                    break
+                                }
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -94,11 +140,67 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun resolveUsagePackage(pkg: String): String {
-        return if (pkg == DevicePolicyController.GOOGLE_APP_PACKAGE) {
+    private fun isGeminiUiClass(className: String?): Boolean {
+        if (className.isNullOrBlank()) return false
+        val c = className.lowercase(Locale.ROOT)
+        return c.contains("gemini") || c.contains("bard") || c.contains("robin")
+    }
+
+    private fun resolveUsagePackage(pkg: String, eventClassName: String? = null): String {
+        return if (pkg == DevicePolicyController.GOOGLE_APP_PACKAGE &&
+            (isGeminiActive || isGeminiUiClass(eventClassName))
+        ) {
             DevicePolicyController.GEMINI_BARD_PACKAGE
         } else {
             pkg
+        }
+    }
+
+    private fun collectVisibleNonTransientPackages(primaryPkg: String? = null): List<String> {
+        val packages = LinkedHashSet<String>()
+        if (!primaryPkg.isNullOrBlank() && !isTransientSystemOrImePackage(primaryPkg)) {
+            packages.add(primaryPkg)
+        } else {
+            try {
+                rootInActiveWindow?.packageName?.toString()?.let { pkg ->
+                    if (pkg.isNotBlank() && !isTransientSystemOrImePackage(pkg)) {
+                        packages.add(pkg)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        try {
+            val activeWindows = windows
+            if (activeWindows != null) {
+                for (window in activeWindows) {
+                    if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val pkg = try {
+                        window.root?.packageName?.toString()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!pkg.isNullOrBlank() && !isTransientSystemOrImePackage(pkg)) {
+                        packages.add(pkg)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return packages.toList()
+    }
+
+    private fun enforceDowntimeBlock(pkg: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastDowntimeLaunchTime >= DOWNTIME_LAUNCH_DEBOUNCE_MILLIS) {
+            lastDowntimeLaunchTime = now
+            Log.w(TAG, "Downtime active — launching SleepTimeActivity over $pkg")
+            SleepTimeActivity.launch(this, pkg)
+        }
+        if (now - lastDowntimeToastTime > DEBOUNCE_MILLIS) {
+            lastDowntimeToastTime = now
         }
     }
 
@@ -154,23 +256,92 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         private const val TAG = "FocusGuard_WAGuard"
         private const val DEBOUNCE_MILLIS = 1000L
+        private const val DOWNTIME_LAUNCH_DEBOUNCE_MILLIS = 300L
+        private const val SETTINGS_TAMPER_DEBOUNCE_MILLIS = 800L
 
-        private val COMMUNITY_TAB_VIEW_IDS = listOf(
-            "com.whatsapp:id/community_tab",
-            "com.whatsapp:id/tab_community",
-            "com.whatsapp:id/community_navigation_item"
+        private val UPDATES_TAB_VIEW_IDS = listOf(
+            "com.whatsapp:id/tab_updates",
+            "com.whatsapp:id/updates_tab",
+            "com.whatsapp:id/updates_navigation_item",
+            "com.whatsapp:id/tab_status",
+            "com.whatsapp:id/status_tab",
+            "com.whatsapp:id/status_navigation_item",
+            "com.whatsapp.w4b:id/tab_updates",
+            "com.whatsapp.w4b:id/updates_tab",
+            "com.whatsapp.w4b:id/updates_navigation_item",
+            "com.whatsapp.w4b:id/tab_status",
+            "com.whatsapp.w4b:id/status_tab",
+            "com.whatsapp.w4b:id/status_navigation_item"
         )
 
-        private val COMMUNITY_SCREEN_VIEW_IDS = listOf(
-            "com.whatsapp:id/community_home_container",
-            "com.whatsapp:id/communities_header"
+        private val UPDATES_SCREEN_VIEW_IDS = listOf(
+            "com.whatsapp:id/updates_container",
+            "com.whatsapp:id/updates_home_container",
+            "com.whatsapp:id/updates_header",
+            "com.whatsapp:id/status_container",
+            "com.whatsapp:id/status_list",
+            "com.whatsapp:id/my_status_row",
+            "com.whatsapp:id/status_playback_root",
+            "com.whatsapp:id/newsletter_directory_list",
+            "com.whatsapp:id/newsletter_info_container",
+            "com.whatsapp.w4b:id/updates_container",
+            "com.whatsapp.w4b:id/updates_home_container",
+            "com.whatsapp.w4b:id/updates_header",
+            "com.whatsapp.w4b:id/status_container",
+            "com.whatsapp.w4b:id/status_list",
+            "com.whatsapp.w4b:id/my_status_row",
+            "com.whatsapp.w4b:id/status_playback_root",
+            "com.whatsapp.w4b:id/newsletter_directory_list",
+            "com.whatsapp.w4b:id/newsletter_info_container"
         )
 
-        private val COMMUNITY_SCREEN_PHRASES = listOf(
-            "new community",
-            "start a community",
-            "community home",
-            "stay connected with a community"
+        private val CHATS_TAB_VIEW_IDS = listOf(
+            "com.whatsapp:id/tab_chats",
+            "com.whatsapp:id/chats_tab",
+            "com.whatsapp:id/conversations_tab",
+            "com.whatsapp:id/chats_navigation_item",
+            "com.whatsapp.w4b:id/tab_chats",
+            "com.whatsapp.w4b:id/chats_tab",
+            "com.whatsapp.w4b:id/conversations_tab",
+            "com.whatsapp.w4b:id/chats_navigation_item"
+        )
+
+        private val CHAT_INPUT_VIEW_IDS = listOf(
+            "com.whatsapp:id/entry",
+            "com.whatsapp.w4b:id/entry"
+        )
+
+        private val UPDATES_ACTIVITY_CLASSES = listOf(
+            "StatusPlaybackActivity",
+            "NewsletterDirectoryActivity",
+            "NewsletterInfoActivity",
+            "NewsletterActivity",
+            "StatusRecipientsActivity",
+            "TextStatusComposerActivity",
+            "UpdatesFragment",
+            "StatusFragment"
+        )
+
+        private val UPDATES_SCREEN_PHRASES = listOf(
+            "find channels",
+            "explore more",
+            "my status",
+            "recent updates",
+            "viewed updates",
+            "muted updates",
+            "add status",
+            "tap to add status update",
+            "স্ট্যাটাস আপডেট",
+            "চ্যানেল খুঁজুন",
+            "আমার স্ট্যাটাস",
+            "সাম্প্রতিক আপডেট"
+        )
+
+        private val UPDATES_HEADER_LABELS = setOf(
+            "updates",
+            "status",
+            "আপডেট",
+            "স্ট্যাটাস"
         )
 
         private val TRANSIENT_SYSTEM_OR_IME_PACKAGES = setOf(
@@ -226,6 +397,22 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isTransientSystemOrImePackage(pkg: String): Boolean {
+        if (pkg in TRANSIENT_SYSTEM_OR_IME_PACKAGES ||
+            pkg.contains("inputmethod", ignoreCase = true) ||
+            pkg.contains("keyboard", ignoreCase = true)
+        ) {
+            return true
+        }
+
+        return try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.enabledInputMethodList?.any { it.packageName == pkg } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun isTransientSystemOrImeWindow(event: AccessibilityEvent, pkg: String): Boolean {
         val windowType = try {
             event.source?.window?.type
@@ -240,20 +427,9 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             return true
         }
 
-        if (pkg in TRANSIENT_SYSTEM_OR_IME_PACKAGES ||
-            pkg.contains("inputmethod", ignoreCase = true) ||
-            pkg.contains("keyboard", ignoreCase = true)
-        ) {
+        if (isTransientSystemOrImePackage(pkg)) {
             return true
         }
-
-        val isEnabledIme = try {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.enabledInputMethodList?.any { it.packageName == pkg } == true
-        } catch (_: Exception) {
-            false
-        }
-        if (isEnabledIme) return true
 
         val cls = event.className?.toString()?.lowercase(Locale.ROOT) ?: ""
         return cls.contains("inputmethod") ||
@@ -294,6 +470,23 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
 
         val pkg = event.packageName?.toString() ?: return
+        val eventClassName = event.className?.toString()
+
+        // Track Gemini session state before usage attribution
+        if (pkg == DevicePolicyController.GEMINI_BARD_PACKAGE) {
+            isGeminiActive = true
+        } else if (pkg == DevicePolicyController.GOOGLE_APP_PACKAGE) {
+            val cls = eventClassName ?: ""
+            if (isGeminiUiClass(cls)) {
+                isGeminiActive = true
+            } else if (isLensOrVisualSearch(cls) || isGoogleSearchOrDiscover(cls)) {
+                isGeminiActive = false
+            }
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !isTransientSystemOrImeWindow(event, pkg)
+        ) {
+            isGeminiActive = false
+        }
 
         // 0.3. Daily App Screen Time Limits Enforcement
         val usageManager = appUsageLimitManager
@@ -302,16 +495,11 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             !isTransientSystemOrImeWindow(event, pkg)
         ) {
             if (DowntimeManager.isDowntimeActive() && shouldBlockForDowntime(pkg)) {
-                val now = System.currentTimeMillis()
-                if (now - lastDowntimeToastTime > DEBOUNCE_MILLIS) {
-                    lastDowntimeToastTime = now
-                    Log.w(TAG, "Downtime active — launching SleepTimeActivity over $pkg")
-                    SleepTimeActivity.launch(this, pkg)
-                }
+                enforceDowntimeBlock(pkg)
                 return
             }
 
-            val trackedPkg = resolveUsagePackage(pkg)
+            val trackedPkg = resolveUsagePackage(pkg, eventClassName)
             usageManager.onAppForegrounded(trackedPkg)
 
             if (usageManager.isPackageLimitExceeded(trackedPkg)) {
@@ -337,6 +525,50 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 }
                 return
             }
+
+            // Multi-window / Split-Screen / PiP secondary pane enforcement
+            val visiblePanes = collectVisibleNonTransientPackages(pkg)
+            if (visiblePanes.size > 1) {
+                val controller = devicePolicyController
+                    ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
+                for (panePkg in visiblePanes) {
+                    if (panePkg == pkg) continue
+                    if (DowntimeManager.isDowntimeActive() && shouldBlockForDowntime(panePkg)) {
+                        enforceDowntimeBlock(panePkg)
+                        return
+                    }
+                    val paneTrackedPkg = resolveUsagePackage(panePkg)
+                    if (usageManager.isPackageLimitExceeded(paneTrackedPkg)) {
+                        controller.suspendPackageForDailyLimit(paneTrackedPkg)
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                        val now = System.currentTimeMillis()
+                        if (now - lastLimitToastTime > DEBOUNCE_MILLIS * 2) {
+                            lastLimitToastTime = now
+                            val appName = AppUsageLimitManager.getDisplayName(applicationContext, paneTrackedPkg)
+                            mainHandler.post {
+                                Toast.makeText(
+                                    applicationContext,
+                                    "Focus Guard: Today's time limit for '$appName' has been reached. Locked until midnight.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        return
+                    }
+                    if (panePkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
+                        panePkg != DevicePolicyController.GALAXY_STORE_PACKAGE &&
+                        panePkg != DevicePolicyController.GEMINI_BARD_PACKAGE &&
+                        controller.isDeviceOwner() &&
+                        !controller.isPackageAllowed(panePkg)
+                    ) {
+                        Log.w(TAG, "Unauthorized split-screen/PiP pane detected: $panePkg. Closing with Home and suspending.")
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                        controller.suspendImmediatelyIfUnauthorized(panePkg)
+                        showActionNotAllowedToast(panePkg)
+                        return
+                    }
+                }
+            }
         }
 
         // 0.4. Intercept clicks on Google Lens / Visual Search entry points anywhere on device
@@ -359,17 +591,27 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 0.5. Settings & Permission Controller Tamper Protection
+        // 0.5. Settings & Permission Controller Tamper Protection (OEM & Supervision Hosts included)
         when (pkg) {
             "com.android.settings",
             "com.samsung.accessibility",
             "com.samsung.android.lool",
             "com.samsung.android.sm.devicesecurity",
+            "com.samsung.knox.securefolder",
             "com.android.permissioncontroller",
-            "com.google.android.permissioncontroller" -> {
-                if (PolicyConfigRepository.cachedConfig.lockAccessibilityService) {
-                    handleSettingsAccessibilityEvent(event)
-                }
+            "com.google.android.permissioncontroller",
+            "com.miui.securitycenter",
+            "com.miui.permcenter",
+            "com.xiaomi.misettings",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.oppo.safe",
+            "com.oneplus.security",
+            "com.iqoo.secure",
+            "com.vivo.permissionmanager",
+            "com.google.android.gms",
+            "com.google.android.apps.wellbeing" -> {
+                handleSettingsAccessibilityEvent(event)
                 return
             }
         }
@@ -390,19 +632,6 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                     return
                 }
             }
-        }
-
-        // Track Gemini session state
-        if (pkg == DevicePolicyController.GEMINI_BARD_PACKAGE) {
-            isGeminiActive = true
-        }
-
-        // Reset Gemini session state when top-level window switches to another package
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            pkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
-            pkg != DevicePolicyController.GEMINI_BARD_PACKAGE
-        ) {
-            isGeminiActive = false
         }
 
         // 1. Samsung Galaxy Store Guard
@@ -431,7 +660,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 5. WhatsApp Communities Guard
+        // 5. WhatsApp Updates / Status & Channels Guard (Chats, Communities & Calls stay open)
         if (!PolicyConfigRepository.cachedConfig.blockWhatsAppChannels) {
             return
         }
@@ -439,19 +668,42 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             return
         }
 
-        val root = rootInActiveWindow ?: return
-        if (isCommunityScreenOrTabActive(root)) {
+        val eventClass = event.className?.toString() ?: ""
+        val root = rootInActiveWindow
+        if (isUpdatesOrStatusTabActive(root, eventClass)) {
             val now = System.currentTimeMillis()
-            if (now - lastCommunityBackTimestamp > DEBOUNCE_MILLIS) {
-                lastCommunityBackTimestamp = now
-                handleCommunityAccessDetected()
+            if (now - lastUpdatesBackTimestamp > DEBOUNCE_MILLIS) {
+                lastUpdatesBackTimestamp = now
+                handleUpdatesAccessDetected(root)
             }
         }
     }
 
-    private fun isCommunityScreenOrTabActive(rootNode: AccessibilityNodeInfo): Boolean {
-        // 1. Check dedicated community screen containers/headers
-        for (viewId in COMMUNITY_SCREEN_VIEW_IDS) {
+    private fun isInsideNormalChatConversation(rootNode: AccessibilityNodeInfo): Boolean {
+        for (inputId in CHAT_INPUT_VIEW_IDS) {
+            val nodes = rootNode.findAccessibilityNodeInfosByViewId(inputId)
+            if (!nodes.isNullOrEmpty() && nodes.any { it.isVisibleToUser }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isUpdatesOrStatusTabActive(
+        rootNode: AccessibilityNodeInfo?,
+        eventClassName: String
+    ): Boolean {
+        // 1. Check dedicated Status / Newsletter activity class names
+        if (eventClassName.isNotBlank() &&
+            UPDATES_ACTIVITY_CLASSES.any { eventClassName.contains(it, ignoreCase = true) }
+        ) {
+            return true
+        }
+
+        if (rootNode == null) return false
+
+        // 2. Check dedicated Updates / Status / Channels screen containers
+        for (viewId in UPDATES_SCREEN_VIEW_IDS) {
             val matchingNodes = rootNode.findAccessibilityNodeInfosByViewId(viewId)
             if (!matchingNodes.isNullOrEmpty()) {
                 for (node in matchingNodes) {
@@ -462,8 +714,8 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 2. Check community tab view IDs (must be visible and selected)
-        for (viewId in COMMUNITY_TAB_VIEW_IDS) {
+        // 3. Check Updates / Status tab view IDs (must be visible and selected)
+        for (viewId in UPDATES_TAB_VIEW_IDS) {
             val matchingNodes = rootNode.findAccessibilityNodeInfosByViewId(viewId)
             if (!matchingNodes.isNullOrEmpty()) {
                 for (node in matchingNodes) {
@@ -479,8 +731,13 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 3. Check explicit community screen phrases
-        for (phrase in COMMUNITY_SCREEN_PHRASES) {
+        // Avoid false positives from chat message text when inside an open chat conversation
+        if (isInsideNormalChatConversation(rootNode)) {
+            return false
+        }
+
+        // 4. Check explicit Updates / Status / Channels screen phrases
+        for (phrase in UPDATES_SCREEN_PHRASES) {
             val textNodes = rootNode.findAccessibilityNodeInfosByText(phrase)
             if (!textNodes.isNullOrEmpty()) {
                 for (node in textNodes) {
@@ -494,20 +751,21 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 4. Check "communities" header / selected tab while ignoring unselected bottom nav tab
+        // 5. Check "Updates" / "Status" header or selected bottom tab while ignoring unselected bottom nav tab
         val screenHeight = try {
             resources.displayMetrics.heightPixels
         } catch (_: Exception) {
             0
         }
-        val communityNodes = rootNode.findAccessibilityNodeInfosByText("communities")
-        if (!communityNodes.isNullOrEmpty()) {
-            val rect = Rect()
-            for (node in communityNodes) {
+        val rect = Rect()
+        for (label in UPDATES_HEADER_LABELS) {
+            val labelNodes = rootNode.findAccessibilityNodeInfosByText(label)
+            if (labelNodes.isNullOrEmpty()) continue
+            for (node in labelNodes) {
                 if (!node.isVisibleToUser) continue
                 val text = node.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
                 val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
-                if (text != "communities" && desc != "communities") continue
+                if (text != label && desc != label) continue
 
                 val isSelected = node.isSelected || try {
                     node.parent?.isSelected == true
@@ -542,7 +800,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                     rect.bottom > rect.top &&
                     rect.top <= screenHeight / 4
 
-                if (isExplicitHeader || (text == "communities" && isInTopHeaderArea)) {
+                if (isExplicitHeader || (text == label && isInTopHeaderArea)) {
                     return true
                 }
             }
@@ -551,13 +809,57 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun handleCommunityAccessDetected() {
-        Log.w(TAG, "Access to WhatsApp Communities detected. Triggering redirection.")
-        performGlobalAction(GLOBAL_ACTION_BACK)
+    private fun tryClickChatsTab(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        for (viewId in CHATS_TAB_VIEW_IDS) {
+            val nodes = rootNode.findAccessibilityNodeInfosByViewId(viewId)
+            if (nodes.isNullOrEmpty()) continue
+            for (node in nodes) {
+                if (!node.isVisibleToUser) continue
+                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                val parent = try { node.parent } catch (_: Exception) { null }
+                if (parent != null && parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+        }
+        val screenHeight = try { resources.displayMetrics.heightPixels } catch (_: Exception) { 0 }
+        val rect = Rect()
+        for (chatLabel in listOf("chats", "চ্যাট")) {
+            val nodes = rootNode.findAccessibilityNodeInfosByText(chatLabel)
+            if (nodes.isNullOrEmpty()) continue
+            for (node in nodes) {
+                if (!node.isVisibleToUser) continue
+                val text = node.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
+                val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
+                if (text != chatLabel && desc != chatLabel) continue
+                node.getBoundsInScreen(rect)
+                val isInBottomNav = screenHeight > 0 && rect.top >= (screenHeight * 3) / 4
+                if (!isInBottomNav) continue
+                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                val parent = try { node.parent } catch (_: Exception) { null }
+                if (parent != null && parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun handleUpdatesAccessDetected(rootNode: AccessibilityNodeInfo?) {
+        Log.w(TAG, "Access to WhatsApp Updates/Status detected. Redirecting back to Chats.")
+        val switchedToChats = tryClickChatsTab(rootNode)
+        if (!switchedToChats) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
         mainHandler.post {
             Toast.makeText(
                 applicationContext,
-                "Focus Guard: WhatsApp Communities is restricted",
+                "Focus Guard: WhatsApp Updates & Status is restricted",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -644,11 +946,9 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
     )
 
     private fun inspectStoreOrInstallerEvent(event: AccessibilityEvent) {
-        // Temporarily paused to allow updating apps and installing allowed apps from Play Store freely.
-        return
+        inspectStoreOrInstallerEventInternal(event)
     }
 
-    @Suppress("unused")
     private fun inspectStoreOrInstallerEventInternal(event: AccessibilityEvent) {
         val rootNode = rootInActiveWindow ?: return
         try {
@@ -662,31 +962,18 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             val clickedNode = try { event.source } catch (_: Exception) { null }
             val parentNode = try { clickedNode?.parent } catch (_: Exception) { null }
 
-            val eventText = buildString {
+            val clickedSelfText = buildString {
                 event.text?.forEach { append(it).append(" ") }
                 event.contentDescription?.let { append(it).append(" ") }
                 clickedNode?.text?.let { append(it).append(" ") }
                 clickedNode?.contentDescription?.let { append(it).append(" ") }
+            }.trim().lowercase(Locale.ROOT)
+
+            val eventText = buildString {
+                append(clickedSelfText).append(" ")
                 parentNode?.text?.let { append(it).append(" ") }
                 parentNode?.contentDescription?.let { append(it).append(" ") }
             }.trim().lowercase(Locale.ROOT)
-
-            val isUpdateOrSafeAction = eventText.contains("update") ||
-                eventText.contains("আপডেট") ||
-                eventText.contains("open") ||
-                eventText.contains("খুলুন") ||
-                eventText.contains("retry") ||
-                eventText.contains("চেষ্টা করুন") ||
-                eventText.contains("continue") ||
-                eventText.contains("চালিয়ে যান") ||
-                eventText.contains("cancel") ||
-                eventText.contains("বাতিল") ||
-                eventText.contains("uninstall") ||
-                eventText.contains("আনইনস্টল")
-
-            if (isUpdateOrSafeAction) {
-                return
-            }
 
             var childHasInstall = false
             if (clickedNode != null && isClick) {
@@ -709,6 +996,33 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 eventText == "get" ||
                 eventText.startsWith("get ") ||
                 childHasInstall
+
+            val clickedSelfHasInstall = (clickedSelfText.contains("install") && !clickedSelfText.contains("uninstall")) ||
+                (clickedSelfText.contains("ইনস্টল") && !clickedSelfText.contains("আনইনস্টল")) ||
+                clickedSelfText.contains("download") ||
+                clickedSelfText.contains("ডাউনলোড") ||
+                clickedSelfText == "get" ||
+                clickedSelfText.startsWith("get ") ||
+                childHasInstall
+
+            val isCancelOnly = (eventText.contains("cancel") || eventText.contains("বাতিল")) &&
+                (!isInstallAction || (isClick && (clickedSelfText.contains("cancel") || clickedSelfText.contains("বাতিল")) && !clickedSelfHasInstall))
+
+            val isUpdateOrSafeAction = eventText.contains("update") ||
+                eventText.contains("আপডেট") ||
+                eventText.contains("open") ||
+                eventText.contains("খুলুন") ||
+                eventText.contains("retry") ||
+                eventText.contains("চেষ্টা করুন") ||
+                eventText.contains("continue") ||
+                eventText.contains("চালিয়ে যান") ||
+                isCancelOnly ||
+                eventText.contains("uninstall") ||
+                eventText.contains("আনইনস্টল")
+
+            if (isUpdateOrSafeAction) {
+                return
+            }
 
             if (isClick && !isInstallAction) {
                 return
@@ -859,14 +1173,24 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun collectEditableNodes(node: AccessibilityNodeInfo, results: MutableList<AccessibilityNodeInfo>) {
+    private fun collectEditableNodes(
+        node: AccessibilityNodeInfo,
+        results: MutableList<AccessibilityNodeInfo>,
+        maxNodes: Int = 200,
+        maxDepth: Int = 25,
+        currentDepth: Int = 0,
+        visitedCount: IntArray = intArrayOf(0)
+    ) {
+        if (currentDepth > maxDepth || visitedCount[0] >= maxNodes || results.size >= maxNodes) return
+        visitedCount[0]++
         if (node.isEditable) {
             results.add(node)
         }
         val count = node.childCount
         for (i in 0 until count) {
+            if (visitedCount[0] >= maxNodes || results.size >= maxNodes) break
             val child = node.getChild(i) ?: continue
-            collectEditableNodes(child, results)
+            collectEditableNodes(child, results, maxNodes, maxDepth, currentDepth + 1, visitedCount)
         }
     }
 
@@ -979,14 +1303,15 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 Log.w(TAG, "Could not clear text field: ${e.message}")
             }
         }
+
+        if (isDebouncedRepeat) return
+
         if (!clearedAny) {
             performGlobalAction(GLOBAL_ACTION_BACK)
         }
 
-        if (isDebouncedRepeat) return
-
         // 2. Record violation in StudyCoolingOffManager
-        val coolingOff = StudyCoolingOffManager(applicationContext)
+        val coolingOff = StudyCoolingOffManager.getInstance(applicationContext)
         when (val eventResult = coolingOff.recordViolation(explicitHit)) {
             is CoolingOffEvent.Warning -> {
                 Log.w(TAG, "Explicit input '$explicitHit' wiped silently. Violation count: ${eventResult.currentAttempts}/10")
@@ -1013,16 +1338,55 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun triggerSettingsTamperBlock(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastSettingsTamperActionTime < SETTINGS_TAMPER_DEBOUNCE_MILLIS) {
+            return
+        }
+        lastSettingsTamperActionTime = now
+        AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        mainHandler.post {
+            AdminActionNotAllowedActivity.show(applicationContext, message)
+        }
+    }
+
     private fun handleSettingsAccessibilityEvent(event: AccessibilityEvent) {
-        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
+        val pkg = event.packageName?.toString() ?: ""
+        val eventClassName = event.className?.toString() ?: ""
+
+        val root = try { rootInActiveWindow } catch (_: Exception) { null }
         val textList = mutableListOf<String>()
-        collectTextNodes(root, textList)
+        if (root != null) {
+            collectTextNodes(root, textList)
+        } else {
+            val sourceNode = try { event.source } catch (_: Exception) { null }
+            if (sourceNode != null) {
+                collectTextNodes(sourceNode, textList)
+            }
+        }
+        event.text?.forEach { charSeq ->
+            val str = charSeq?.toString()
+            if (!str.isNullOrBlank()) textList.add(str)
+        }
+        event.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { textList.add(it) }
+
+        if (root == null && textList.isEmpty() && eventClassName.isBlank()) {
+            return
+        }
+
         val combinedText = textList.joinToString(" ").lowercase(Locale.ROOT)
 
         val controller = devicePolicyController
             ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
 
-        // 1. Intercept attempts to access Parental Controls when blocked by policy
+        val isSettingsHomepage = combinedText.contains("device care") ||
+            combinedText.contains("general management") ||
+            combinedText.contains("ডিভাইস কেয়ার") ||
+            combinedText.contains("ডিভাইস যত্ন") ||
+            combinedText.contains("সাধারণ ব্যবস্থাপনা")
+
+        // 1. Intercept attempts to access Parental Controls when blocked by policy (independent of lockAccessibilityService)
         val isParentalControlBlocked = try {
             controller.isParentalControlAccessBlocked()
         } catch (_: Exception) {
@@ -1030,22 +1394,18 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
 
         if (isParentalControlBlocked) {
+            val isSupervisionActivity =
+                eventClassName.contains("SupervisionDashboardActivity", ignoreCase = true) ||
+                    eventClassName.contains("ParentalControl", ignoreCase = true)
+
             val isParentalControlScreen = combinedText.contains("parental controls") ||
                 combinedText.contains("parental control") ||
                 combinedText.contains("অভিভাবকীয় নিয়ন্ত্রণ") ||
-                (event.className?.toString()?.contains("SupervisionDashboardActivity", ignoreCase = true) == true)
+                combinedText.contains("অভিভাবকীয় নিয়ন্ত্রণ") ||
+                isSupervisionActivity
 
-            val isSettingsHomepage = combinedText.contains("device care") ||
-                combinedText.contains("general management") ||
-                combinedText.contains("ডিভাইস কেয়ার") ||
-                combinedText.contains("ডিভাইস যত্ন") ||
-                combinedText.contains("সাধারণ ব্যবস্থাপনা") ||
-                combinedText.contains("digital wellbeing") ||
-                combinedText.contains("ডিজিটাল ওয়েলবিয়িং")
-
-            val isDashboardScreen =
-                (event.className?.toString()?.contains("SupervisionDashboardActivity", ignoreCase = true) == true) ||
-                    (isParentalControlScreen && !isSettingsHomepage)
+            val isDashboardScreen = isSupervisionActivity ||
+                (isParentalControlScreen && !isSettingsHomepage)
 
             if (isDashboardScreen) {
                 performGlobalAction(GLOBAL_ACTION_HOME)
@@ -1064,9 +1424,29 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 2. Focus Guard Accessibility / Permission Tamper Protection
+        // Google Supervision hosts only need Parental Controls interception above unless Focus Guard is shown
+        if (pkg == "com.google.android.gms" || pkg == "com.google.android.apps.wellbeing") {
+            return
+        }
+
+        // Samsung Secure Folder bypass protection (governed by blockSecureFolder policy)
+        if (pkg == DevicePolicyController.SECURE_FOLDER_PACKAGE) {
+            if (PolicyConfigRepository.cachedConfig.blockSecureFolder) {
+                triggerSettingsTamperBlock(
+                    "Action not allowed. Secure Folder access is restricted by your device administrator."
+                )
+            }
+            return
+        }
+
+        if (!PolicyConfigRepository.cachedConfig.lockAccessibilityService) {
+            return
+        }
+
+        // 2. Focus Guard Accessibility / Permission / App Info Tamper Protection
         val hasFocusGuardOnScreen = combinedText.contains("focus guard") ||
-            combinedText.contains("device input & safety guard")
+            combinedText.contains("device input & safety guard") ||
+            combinedText.contains(applicationContext.packageName.lowercase(Locale.ROOT))
 
         val isFocusGuardDetailOrToggleScreen = hasFocusGuardOnScreen && (
             combinedText.contains("device input & safety guard") ||
@@ -1077,7 +1457,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         )
 
         val isToggleClickOnFocusGuard = if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && hasFocusGuardOnScreen) {
-            val cls = event.className?.toString()?.lowercase(Locale.ROOT) ?: ""
+            val cls = eventClassName.lowercase(Locale.ROOT)
             val srcCls = try {
                 event.source?.className?.toString()?.lowercase(Locale.ROOT) ?: ""
             } catch (_: Exception) {
@@ -1125,15 +1505,105 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 combinedText.contains("অনুমতি সরান")
         )
 
-        if (isFocusGuardDetailOrToggleScreen || isToggleClickOnFocusGuard || isFocusGuardTamperScreen) {
-            AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            mainHandler.post {
-                AdminActionNotAllowedActivity.show(
-                    applicationContext,
-                    "Action not allowed. Focus Guard accessibility protection is locked by your device administrator."
-                )
-            }
+        val isFocusGuardAppInfoTamper = hasFocusGuardOnScreen && (
+            combinedText.contains("force stop") ||
+                combinedText.contains("জোর করে বন্ধ") ||
+                combinedText.contains("clear data") ||
+                combinedText.contains("ডেটা মুছুন") ||
+                combinedText.contains("clear storage") ||
+                combinedText.contains("স্টোরেজ মুছুন") ||
+                combinedText.contains("uninstall") ||
+                combinedText.contains("আনইনস্টল") ||
+                combinedText.contains("disable") ||
+                combinedText.contains("নিষ্ক্রিয়") ||
+                combinedText.contains("নিষ্ক্রিয়")
+        )
+
+        if (isFocusGuardDetailOrToggleScreen || isToggleClickOnFocusGuard || isFocusGuardTamperScreen || isFocusGuardAppInfoTamper) {
+            triggerSettingsTamperBlock(
+                "Action not allowed. Focus Guard accessibility protection is locked by your device administrator."
+            )
+            return
+        }
+
+        // 3. Critical System Tamper Screens inside Settings
+        val isDeviceAdminScreen =
+            eventClassName.contains("DeviceAdminAdd", ignoreCase = true) ||
+                eventClassName.contains("DeviceAdminSettings", ignoreCase = true) ||
+                (!isSettingsHomepage && (
+                    combinedText.contains("device admin app") ||
+                        combinedText.contains("device administrators") ||
+                        combinedText.contains("deactivate this device admin") ||
+                        combinedText.contains("deactivate and uninstall") ||
+                        combinedText.contains("ডিভাইস অ্যাডমিন")
+                ))
+
+        val isDeveloperOptionsScreen =
+            eventClassName.contains("DevelopmentSettings", ignoreCase = true) ||
+                (!isSettingsHomepage && (
+                    combinedText.contains("usb debugging") ||
+                        combinedText.contains("oem unlocking") ||
+                        combinedText.contains("wireless debugging") ||
+                        combinedText.contains("ইউএসবি ডিবাগিং") ||
+                        ((combinedText.contains("developer options") || combinedText.contains("ডেভেলপার অপশন")) &&
+                            (combinedText.contains("debugging") ||
+                                combinedText.contains("stay awake") ||
+                                combinedText.contains("running services") ||
+                                combinedText.contains("bug report") ||
+                                combinedText.contains("mock location")))
+                ))
+
+        val isVpnOrPrivateDnsScreen =
+            eventClassName.contains("VpnSettings", ignoreCase = true) ||
+                eventClassName.contains("PrivateDns", ignoreCase = true) ||
+                (!isSettingsHomepage && (
+                    combinedText.contains("private dns") ||
+                        combinedText.contains("প্রাইভেট ডিএনএস") ||
+                        combinedText.contains("add vpn") ||
+                        combinedText.contains("vpn profile") ||
+                        combinedText.contains("always-on vpn") ||
+                        (combinedText.contains("vpn") && (
+                            combinedText.contains("disconnect") ||
+                                combinedText.contains("forget vpn") ||
+                                combinedText.contains("edit vpn") ||
+                                combinedText.contains("no vpn")
+                        ))
+                ))
+
+        val isUsersOrResetScreen =
+            eventClassName.contains("MasterClear", ignoreCase = true) ||
+                eventClassName.contains("ResetDashboard", ignoreCase = true) ||
+                eventClassName.contains("UserSettings", ignoreCase = true) ||
+                (!isSettingsHomepage && (
+                    combinedText.contains("factory data reset") ||
+                        combinedText.contains("factory reset") ||
+                        combinedText.contains("erase all data") ||
+                        combinedText.contains("reset all settings") ||
+                        combinedText.contains("ফ্যাক্টরি ডেটা রিসেট") ||
+                        combinedText.contains("সব ডেটা মুছুন") ||
+                        combinedText.contains("add user") ||
+                        combinedText.contains("add guest") ||
+                        combinedText.contains("switch to guest") ||
+                        combinedText.contains("multiple users") ||
+                        combinedText.contains("একাধিক ব্যবহারকারী")
+                ))
+
+        val isDateTimeScreen =
+            eventClassName.contains("DateTimeSettings", ignoreCase = true) ||
+                (!isSettingsHomepage && (
+                    combinedText.contains("automatic date and time") ||
+                        combinedText.contains("set time automatically") ||
+                        combinedText.contains("set date") ||
+                        combinedText.contains("set time") ||
+                        combinedText.contains("select time zone") ||
+                        combinedText.contains("স্বয়ংক্রিয় তারিখ ও সময়") ||
+                        combinedText.contains("স্বয়ংক্রিয় তারিখ ও সময়")
+                ))
+
+        if (isDeviceAdminScreen || isDeveloperOptionsScreen || isVpnOrPrivateDnsScreen || isUsersOrResetScreen || isDateTimeScreen) {
+            triggerSettingsTamperBlock(
+                "Action not allowed. Modifying restricted system settings is locked by your device administrator."
+            )
         }
     }
 

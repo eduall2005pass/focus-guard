@@ -51,6 +51,18 @@ object DowntimeManager {
         "com.samsung.android.honeyboard"
     )
 
+    fun ensureConfigLoaded(context: Context) {
+        try {
+            PolicyConfigRepository.getInstance(context.applicationContext)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun isDowntimeActive(context: Context, calendar: Calendar = Calendar.getInstance()): Boolean {
+        ensureConfigLoaded(context)
+        return isDowntimeActive(calendar)
+    }
+
     fun isDowntimeActive(calendar: Calendar = Calendar.getInstance()): Boolean {
         val cfg = PolicyConfigRepository.cachedConfig
         if (!cfg.downtimeEnabled) {
@@ -86,6 +98,7 @@ object DowntimeManager {
     }
 
     fun isPackageAllowedDuringDowntime(context: Context, pkg: String): Boolean {
+        ensureConfigLoaded(context)
         val isSystemApp = try {
             val appInfo = context.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
             (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||

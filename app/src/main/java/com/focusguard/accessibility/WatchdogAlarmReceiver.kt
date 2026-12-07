@@ -13,16 +13,23 @@ import android.util.Log
 class WatchdogAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action
+        if (!action.isNullOrEmpty() && action != ACTION_WATCHDOG_TICK) {
+            Log.w("FocusGuard_WatchdogRcv", "Ignoring unexpected alarm action: $action")
+            return
+        }
+
         val appCtx = context.applicationContext
         try {
             AccessibilityServiceWatcher.startGlobal(appCtx)
             AccessibilityServiceWatcher.ensureEnabledNow(appCtx)
-            AccessibilityWatchdogService.scheduleAlarm(appCtx)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                 AccessibilityWatchdogService.start(appCtx)
             }
         } catch (t: Throwable) {
             Log.w("FocusGuard_WatchdogRcv", "Watchdog alarm tick notice: ${t.message}")
+        } finally {
+            AccessibilityWatchdogService.scheduleAlarm(appCtx)
         }
     }
 

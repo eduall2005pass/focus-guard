@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
@@ -18,8 +19,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.R
@@ -108,7 +111,7 @@ fun ReadingLibraryScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .heightIn(min = 52.dp),
                 placeholder = {
                     Text(
                         text = "Search books by title...",
@@ -292,9 +295,10 @@ fun ReadingLibraryScreen(
     if (showAddDialog) {
         var newTitle by remember { mutableStateOf("") }
         var newTotalPages by remember { mutableStateOf("") }
+        var isSaving by remember { mutableStateOf(false) }
 
         AlertDialog(
-            onDismissRequest = { showAddDialog = false },
+            onDismissRequest = { if (!isSaving) showAddDialog = false },
             title = {
                 Text(
                     text = "Add New Book",
@@ -323,8 +327,13 @@ fun ReadingLibraryScreen(
                     )
                     OutlinedTextField(
                         value = newTotalPages,
-                        onValueChange = { if (it.all { ch -> ch.isDigit() }) newTotalPages = it },
+                        onValueChange = {
+                            if (it.all { ch -> ch in '0'..'9' } && it.length <= 6) {
+                                newTotalPages = it
+                            }
+                        },
                         label = { Text("Total Pages (Optional)", color = MutedSlateText) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = DarkForestText,
@@ -343,22 +352,28 @@ fun ReadingLibraryScreen(
                 Button(
                     onClick = {
                         val trimmed = newTitle.trim()
-                        if (trimmed.isNotBlank()) {
-                            val pages = newTotalPages.toIntOrNull() ?: 0
+                        if (trimmed.isNotBlank() && !isSaving) {
+                            isSaving = true
+                            val pages = newTotalPages.toIntOrNull()?.coerceAtLeast(0) ?: 0
                             coroutineScope.launch {
-                                repository.getOrCreateBook(trimmed, pages)
-                                refreshCatalog()
-                                showAddDialog = false
+                                try {
+                                    repository.getOrCreateBook(trimmed, pages)
+                                    refreshCatalog()
+                                    showAddDialog = false
+                                } finally {
+                                    isSaving = false
+                                }
                             }
                         }
                     },
+                    enabled = newTitle.trim().isNotBlank() && !isSaving,
                     colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald)
                 ) {
-                    Text("Add Book", color = Color(0xFFF3F7F5))
+                    Text(if (isSaving) "Adding..." else "Add Book", color = Color(0xFFF3F7F5))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) {
+                TextButton(onClick = { if (!isSaving) showAddDialog = false }) {
                     Text("Cancel", color = MutedSlateText)
                 }
             },
