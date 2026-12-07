@@ -245,12 +245,19 @@ class StudyCoolingOffManager(
 
             if (wasActive) {
                 context?.let { ctx ->
-                    try {
-                        val customAllowedPackages = getCustomAllowedPackages(ctx)
-                        val dpc = DevicePolicyController(ctx)
-                        dpc.enforceEmergencyRestrictedPolicy(false, customAllowedPackages)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Error reverting emergency policy: ${e.message}")
+                    val revertBlock = {
+                        try {
+                            val customAllowedPackages = getCustomAllowedPackages(ctx)
+                            val dpc = DevicePolicyController(ctx)
+                            dpc.enforceEmergencyRestrictedPolicy(false, customAllowedPackages)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Error reverting emergency policy: ${e.message}")
+                        }
+                    }
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        Thread { revertBlock() }.start()
+                    } else {
+                        revertBlock()
                     }
                 }
             }

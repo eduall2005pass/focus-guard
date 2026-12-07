@@ -504,7 +504,11 @@ class MainActivity : ComponentActivity() {
                     // 3. Study Sites (BoiMate, Medical Contents, GTC...)
                     NavigationBarItem(
                         selected = selectedTabIndex == 1,
-                        onClick = { selectedTabIndex = 1 },
+                        onClick = {
+                            selectedTabIndex = 1
+                            showTelegramInStudySites = false
+                            isWebViewMode = false
+                        },
                         icon = { Icon(Icons.Default.School, contentDescription = "Study Sites") },
                         label = { Text("Study Sites", maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
