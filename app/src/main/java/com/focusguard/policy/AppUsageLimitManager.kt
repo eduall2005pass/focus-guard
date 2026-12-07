@@ -41,25 +41,33 @@ class AppUsageLimitManager(private val context: Context) {
             "com.anthropic.claude" to 90
         )
 
-        fun getActiveLimits(): Map<String, Int> {
-            return PolicyConfigRepository.cachedConfig.dailyLimitsMinutes
+        fun getActiveLimits(context: Context? = null): Map<String, Int> {
+            return try {
+                if (context != null) {
+                    PolicyConfigRepository.getInstance(context.applicationContext).getConfig().dailyLimitsMinutes
+                } else {
+                    PolicyConfigRepository.cachedConfig.dailyLimitsMinutes
+                }
+            } catch (_: Exception) {
+                PolicyConfigRepository.cachedConfig.dailyLimitsMinutes
+            }
         }
 
-        fun isMonitoredPackage(packageName: String): Boolean {
-            return getActiveLimits().containsKey(packageName)
+        fun isMonitoredPackage(packageName: String, context: Context? = null): Boolean {
+            return getActiveLimits(context).containsKey(packageName)
         }
 
-        fun getLimitMinutes(packageName: String): Int {
-            return getActiveLimits()[packageName] ?: Int.MAX_VALUE
+        fun getLimitMinutes(packageName: String, context: Context? = null): Int {
+            return getActiveLimits(context)[packageName] ?: Int.MAX_VALUE
         }
 
-        fun getLimitMillis(packageName: String): Long {
-            val minutes = getActiveLimits()[packageName] ?: return Long.MAX_VALUE
-            return (minutes * 60).toLong() * 1000L
+        fun getLimitMillis(packageName: String, context: Context? = null): Long {
+            val minutes = getActiveLimits(context)[packageName] ?: return Long.MAX_VALUE
+            return minutes.toLong() * 60_000L
         }
 
-        fun isLimitExceeded(packageName: String, currentUsageMillis: Long): Boolean {
-            val limit = getLimitMillis(packageName)
+        fun isLimitExceeded(packageName: String, currentUsageMillis: Long, context: Context? = null): Boolean {
+            val limit = getLimitMillis(packageName, context)
             return currentUsageMillis >= limit
         }
 
@@ -72,6 +80,18 @@ class AppUsageLimitManager(private val context: Context) {
                 DevicePolicyController.GEMINI_BARD_PACKAGE -> "Gemini"
                 "com.anthropic.claude" -> "Claude"
                 else -> packageName
+            }
+        }
+
+        fun getDisplayName(context: Context, packageName: String): String {
+            val known = getDisplayName(packageName)
+            if (known != packageName) return known
+            return try {
+                val pm = context.applicationContext.packageManager
+                val info = pm.getApplicationInfo(packageName, 0)
+                pm.getApplicationLabel(info).toString().ifBlank { packageName }
+            } catch (_: Exception) {
+                packageName
             }
         }
     }
@@ -93,7 +113,7 @@ class AppUsageLimitManager(private val context: Context) {
             for (pkg in DAILY_LIMITS_MINUTES.keys) {
                 keysToClear.add(KEY_PREFIX_USAGE + pkg)
             }
-            for (pkg in getActiveLimits().keys) {
+            for (pkg in getActiveLimits(context).keys) {
                 keysToClear.add(KEY_PREFIX_USAGE + pkg)
             }
             for (key in keysToClear) {
@@ -110,6 +130,15 @@ class AppUsageLimitManager(private val context: Context) {
     }
 
     @Synchronized
+    fun resetTodayUsage(packageName: String) {
+        prefs.edit().remove(KEY_PREFIX_USAGE + packageName).apply()
+        if (currentForegroundPackage == packageName) {
+            foregroundStartTime = System.currentTimeMillis()
+        }
+        Log.i(TAG, "Admin reset today's usage for $packageName")
+    }
+
+    @Synchronized
     fun getTodayUsageMillis(packageName: String): Long {
         checkAndResetDailyUsage()
         var stored = prefs.getLong(KEY_PREFIX_USAGE + packageName, 0L)
@@ -123,16 +152,36 @@ class AppUsageLimitManager(private val context: Context) {
     }
 
     fun isPackageLimitExceeded(packageName: String): Boolean {
-        if (!isMonitoredPackage(packageName)) return false
+        if (!isMonitoredPackage(packageName, context)) return false
         val usage = getTodayUsageMillis(packageName)
-        return isLimitExceeded(packageName, usage)
+        return isLimitExceeded(packageName, usage, context)
+    }
+
+    @Synchronized
+    fun ensureTrackingForeground(packageName: String) {
+        checkAndResetDailyUsage()
+        if (isMonitoredPackage(packageName, context)) {
+            if (currentForegroundPackage != packageName) {
+                if (currentForegroundPackage != null) {
+                    flushOngoingUsage()
+                }
+                currentForegroundPackage = packageName
+                foregroundStartTime = System.currentTimeMillis()
+            } else if (foregroundStartTime <= 0L) {
+                foregroundStartTime = System.currentTimeMillis()
+            }
+        } else if (currentForegroundPackage != null) {
+            flushOngoingUsage()
+            currentForegroundPackage = null
+            foregroundStartTime = 0L
+        }
     }
 
     @Synchronized
     fun onAppForegrounded(packageName: String) {
         checkAndResetDailyUsage()
         if (currentForegroundPackage == packageName) {
-            if (!isMonitoredPackage(packageName)) {
+            if (!isMonitoredPackage(packageName, context)) {
                 flushOngoingUsage()
                 currentForegroundPackage = null
                 foregroundStartTime = 0L
@@ -148,7 +197,7 @@ class AppUsageLimitManager(private val context: Context) {
             flushOngoingUsage()
         }
 
-        if (isMonitoredPackage(packageName)) {
+        if (isMonitoredPackage(packageName, context)) {
             currentForegroundPackage = packageName
             foregroundStartTime = System.currentTimeMillis()
         } else {

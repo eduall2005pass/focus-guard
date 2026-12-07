@@ -282,7 +282,7 @@ fun AdminConsoleDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "PIN Unlocked · v3.1.0 · All Policies",
+                                    text = "PIN Unlocked · v3.1.1 · All Policies",
                                     color = GuardGreenText,
                                     fontSize = 11.sp
                                 )
@@ -354,7 +354,13 @@ fun AdminConsoleDialog(
                             AdminTab.TIMERS -> AppTimersTab(
                                 draft = draft,
                                 scannedApps = scannedApps,
-                                onUpdate = { draft = it },
+                                dpcController = dpcController,
+                                onUpdate = { updated ->
+                                    draft = updated
+                                    scope.launch(Dispatchers.IO) {
+                                        policyRepo.saveConfig(updated)
+                                    }
+                                },
                                 onOpenPicker = { showTimerAppPicker = true }
                             )
                             AdminTab.DOWNTIME -> DowntimeTab(
@@ -447,9 +453,14 @@ fun AdminConsoleDialog(
             title = "Add Daily App Timer",
             apps = candidates,
             onSelect = { app ->
-                val updated = draft.dailyLimitsMinutes.toMutableMap()
-                updated[app.packageName] = 60
-                draft = draft.copy(dailyLimitsMinutes = updated)
+                val updatedMap = draft.dailyLimitsMinutes.toMutableMap()
+                updatedMap[app.packageName] = 60
+                val updatedConfig = draft.copy(dailyLimitsMinutes = updatedMap)
+                draft = updatedConfig
+                scope.launch(Dispatchers.IO) {
+                    policyRepo.saveConfig(updatedConfig)
+                }
+                Toast.makeText(context, "Added 1h daily limit for ${app.label}", Toast.LENGTH_SHORT).show()
                 showTimerAppPicker = false
             },
             onDismiss = { showTimerAppPicker = false }
@@ -740,13 +751,55 @@ private fun AppsAndInstallsTab(
 private fun AppTimersTab(
     draft: PolicyConfig,
     scannedApps: List<ScannedApp>,
+    dpcController: DevicePolicyController,
     onUpdate: (PolicyConfig) -> Unit,
     onOpenPicker: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val usageManager = remember(context) { AppUsageLimitManager(context) }
     val labelMap = remember(scannedApps) {
         scannedApps.associate { it.packageName to it.label }
     }
     val entries = draft.dailyLimitsMinutes.entries.toList()
+    var usageMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(entries, refreshTrigger) {
+        val loaded = withContext(Dispatchers.IO) {
+            entries.associate { (pkg, _) ->
+                pkg to try { usageManager.getTodayUsageMillis(pkg) } catch (_: Exception) { 0L }
+            }
+        }
+        usageMap = loaded
+    }
+
+    fun applyTimerForPackage(pkg: String, updatedConfig: PolicyConfig, resetUsage: Boolean = false) {
+        onUpdate(updatedConfig)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                if (resetUsage) {
+                    usageManager.resetTodayUsage(pkg)
+                }
+                if (dpcController.isDeviceOwner()) {
+                    val customAllowed = try {
+                        AllowlistRepository(context).customAllowedPackagesFlow.first()
+                    } catch (_: Exception) {
+                        emptySet()
+                    }
+                    dpcController.evaluatePackage(pkg, customAllowed)
+                }
+            }
+            refreshTrigger++
+            if (resetUsage) {
+                Toast.makeText(
+                    context,
+                    "Reset today's timer for ${labelMap[pkg] ?: AppUsageLimitManager.getDisplayName(context, pkg)}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -755,83 +808,133 @@ private fun AppTimersTab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         AdminCard(title = "Daily App Time Limits (Resets at 12:00 AM)") {
+            if (entries.isEmpty()) {
+                Text(
+                    text = "No daily app timers configured. Tap below to add an app.",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+            }
             entries.forEach { (pkg, mins) ->
-                Row(
+                val usedMillis = usageMap[pkg] ?: 0L
+                val usedMins = (usedMillis / 60_000L).toInt()
+                val limitExceeded = usedMins >= mins
+                val progress = if (mins > 0) (usedMins.toFloat() / mins.toFloat()).coerceIn(0f, 1f) else 0f
+                val displayName = labelMap[pkg] ?: AppUsageLimitManager.getDisplayName(context, pkg)
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(DarkSurfaceElevated)
-                        .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                        .border(
+                            1.dp,
+                            if (limitExceeded) GuardRed else DarkBorder,
+                            RoundedCornerShape(12.dp)
+                        )
                         .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = labelMap[pkg] ?: pkg,
-                            color = TextPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${formatMinutesLabel(mins)} / day",
-                            color = GuardAmberText,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayName,
+                                color = TextPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (limitExceeded) {
+                                    "Used ${formatMinutesLabel(usedMins)} / ${formatMinutesLabel(mins)} · LOCKED"
+                                } else {
+                                    "Used ${formatMinutesLabel(usedMins)} / ${formatMinutesLabel(mins)} per day"
+                                },
+                                color = if (limitExceeded) GuardRedText else GuardAmberText,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val step = if (mins <= 30) 5 else 15
+                                    val next = (mins - step).coerceAtLeast(5)
+                                    val m = draft.dailyLimitsMinutes.toMutableMap()
+                                    m[pkg] = next
+                                    applyTimerForPackage(pkg, draft.copy(dailyLimitsMinutes = m))
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "Decrease limit",
+                                    tint = TextPrimary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val step = if (mins < 30) 5 else 15
+                                    val next = (mins + step).coerceAtMost(720)
+                                    val m = draft.dailyLimitsMinutes.toMutableMap()
+                                    m[pkg] = next
+                                    applyTimerForPackage(pkg, draft.copy(dailyLimitsMinutes = m))
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Increase limit",
+                                    tint = GuardGreenText
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    applyTimerForPackage(pkg, draft, resetUsage = true)
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Reset today's usage",
+                                    tint = TextSecondary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val m = draft.dailyLimitsMinutes.toMutableMap()
+                                    m.remove(pkg)
+                                    applyTimerForPackage(pkg, draft.copy(dailyLimitsMinutes = m))
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remove timer",
+                                    tint = GuardRedText
+                                )
+                            }
+                        }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                val next = (mins - 15).coerceAtLeast(15)
-                                val m = draft.dailyLimitsMinutes.toMutableMap()
-                                m[pkg] = next
-                                onUpdate(draft.copy(dailyLimitsMinutes = m))
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Remove,
-                                contentDescription = "Decrease",
-                                tint = TextPrimary
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val next = (mins + 15).coerceAtMost(360)
-                                val m = draft.dailyLimitsMinutes.toMutableMap()
-                                m[pkg] = next
-                                onUpdate(draft.copy(dailyLimitsMinutes = m))
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Increase",
-                                tint = GuardGreenText
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val m = draft.dailyLimitsMinutes.toMutableMap()
-                                m.remove(pkg)
-                                onUpdate(draft.copy(dailyLimitsMinutes = m))
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Remove",
-                                tint = GuardRedText
-                            )
-                        }
-                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = if (limitExceeded) GuardRed else GuardGreen,
+                        trackColor = DarkBorder
+                    )
                 }
             }
 

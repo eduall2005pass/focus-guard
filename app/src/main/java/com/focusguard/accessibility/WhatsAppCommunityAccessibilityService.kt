@@ -56,15 +56,18 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             try {
                 val manager = appUsageLimitManager
                 if (manager != null) {
-                    manager.flushOngoingUsage()
                     val activeWindowPkg = try {
                         rootInActiveWindow?.packageName?.toString()
                     } catch (_: Exception) {
                         null
                     }
                     val trackedPkg = activeWindowPkg?.let { resolveUsagePackage(it) }
+                    if (trackedPkg != null) {
+                        manager.ensureTrackingForeground(trackedPkg)
+                    }
+                    manager.flushOngoingUsage()
                     if (trackedPkg != null && manager.isPackageLimitExceeded(trackedPkg)) {
-                        val appName = AppUsageLimitManager.getDisplayName(trackedPkg)
+                        val appName = AppUsageLimitManager.getDisplayName(applicationContext, trackedPkg)
                         Log.w(TAG, "Limit reached during active session for $activeWindowPkg -> $trackedPkg ($appName). OS-suspending.")
                         val controller = devicePolicyController
                             ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
@@ -311,7 +314,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 if (now - lastLimitToastTime > DEBOUNCE_MILLIS * 2) {
                     lastLimitToastTime = now
-                    val appName = AppUsageLimitManager.getDisplayName(trackedPkg)
+                    val appName = AppUsageLimitManager.getDisplayName(applicationContext, trackedPkg)
                     Log.w(TAG, "Screen time limit reached for $pkg -> $trackedPkg ($appName). OS-suspended & booting to Home.")
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     mainHandler.post {
