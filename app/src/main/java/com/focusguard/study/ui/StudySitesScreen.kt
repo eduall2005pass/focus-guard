@@ -31,8 +31,6 @@ import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.theme.*
-import com.focusguard.ui.components.EnterSecurityPinDialog
-import com.focusguard.data.security.SecurityPinManager
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -60,9 +58,6 @@ fun StudySitesScreen(
     var websitesList by remember { mutableStateOf(websiteRegistry.loadWebsites()) }
     val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
-    var showAddPinDialog by remember { mutableStateOf(false) }
-    var pendingPinAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val pinManager = remember(context) { SecurityPinManager(context) }
     var editingSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
     var coolingOffDialogSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
 
@@ -132,12 +127,7 @@ fun StudySitesScreen(
             Button(
                 onClick = {
                     if (!isCoolingOffActive) {
-                        if (!pinManager.isPinSet()) {
-                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
-                        } else {
-                            pendingPinAction = { showAddDialog = true }
-                            showAddPinDialog = true
-                        }
+                        showAddDialog = true
                     }
                 },
                 enabled = !isCoolingOffActive,
@@ -331,21 +321,7 @@ fun StudySitesScreen(
             }
         }
 
-        if (showAddPinDialog) {
-            EnterSecurityPinDialog(
-                pinManager = pinManager,
-                onPinVerified = {
-                    showAddPinDialog = false
-                    val action = pendingPinAction
-                    pendingPinAction = null
-                    action?.invoke()
-                },
-                onCancel = {
-                    showAddPinDialog = false
-                    pendingPinAction = null
-                }
-            )
-        }
+
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -370,28 +346,16 @@ fun StudySitesScreen(
                     },
                     onLongClick = {
                         if (!isCoolingOffActive) {
-                            if (!pinManager.isPinSet()) {
-                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
-                            } else {
-                                pendingPinAction = { editingSite = site }
-                                showAddPinDialog = true
-                            }
+                            editingSite = site
                         }
                     },
                     onDelete = if (isCoolingOffActive) {
                         null
                     } else {
                         {
-                            if (!pinManager.isPinSet()) {
-                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
-                            } else {
-                                pendingPinAction = {
-                                    websiteRegistry.removeWebsite(site.id)
-                                    websitesList = websiteRegistry.loadWebsites()
-                                    Toast.makeText(context, "Removed ${site.title}", Toast.LENGTH_SHORT).show()
-                                }
-                                showAddPinDialog = true
-                            }
+                            websiteRegistry.removeWebsite(site.id)
+                            websitesList = websiteRegistry.loadWebsites()
+                            Toast.makeText(context, "Removed ${site.title}", Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
@@ -511,14 +475,13 @@ fun StudySitesScreen(
             return@let
         }
         var editTitle by remember(target.id) { mutableStateOf(target.title) }
-        var editUrl by remember(target.id) { mutableStateOf(target.url) }
 
         AlertDialog(
             onDismissRequest = { editingSite = null },
             containerColor = DarkSurface,
             title = {
                 Text(
-                    text = "Edit Website",
+                    text = "Rename Website",
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
@@ -533,9 +496,11 @@ fun StudySitesScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = editUrl,
-                        onValueChange = { editUrl = it },
-                        label = { Text("Website URL") },
+                        value = target.url,
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text("Website URL (Locked)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -544,7 +509,7 @@ fun StudySitesScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val res = websiteRegistry.updateWebsite(target.id, editTitle, editUrl)
+                        val res = websiteRegistry.updateWebsite(target.id, editTitle, target.url)
                         if (res.isSuccess) {
                             websitesList = websiteRegistry.loadWebsites()
                             editingSite = null

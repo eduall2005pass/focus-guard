@@ -22,8 +22,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.essentials.ui.theme.*
-import com.focusguard.ui.components.EnterSecurityPinDialog
-import com.focusguard.data.security.SecurityPinManager
 import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
@@ -43,8 +41,6 @@ fun StudyResourcesCard(
     val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
     var websitesList by remember { mutableStateOf(actualRegistry.loadWebsites()) }
     var showAddDialog by remember { mutableStateOf(false) }
-    var showAddPinDialog by remember { mutableStateOf(false) }
-    val pinManager = remember(context) { SecurityPinManager(context) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
     var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
 
@@ -205,11 +201,7 @@ fun StudyResourcesCard(
                 OutlinedButton(
                     onClick = {
                         if (!isCoolingOffActive) {
-                            if (!pinManager.isPinSet()) {
-                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
-                            } else {
-                                showAddPinDialog = true
-                            }
+                            showAddDialog = true
                         }
                     },
                     enabled = !isCoolingOffActive,
@@ -225,17 +217,6 @@ fun StudyResourcesCard(
                 }
             }
         }
-    }
-
-    if (showAddPinDialog) {
-        EnterSecurityPinDialog(
-            pinManager = pinManager,
-            onPinVerified = {
-                showAddPinDialog = false
-                showAddDialog = true
-            },
-            onCancel = { showAddPinDialog = false }
-        )
     }
 
     if (showAddDialog && !isCoolingOffActive) {
