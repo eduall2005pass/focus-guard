@@ -52,12 +52,16 @@ fun StudyPortalScreen(
     context: Context = LocalContext.current,
     websiteRegistry: StudyWebsiteRegistry = remember { StudyWebsiteRegistry(context) },
     telegramRegistry: ApprovedTelegramRegistry = remember { ApprovedTelegramRegistry(context) },
+    initialOpenTelegram: Boolean = false,
+    onExitTelegram: (() -> Unit)? = null,
     onWebViewModeChanged: (Boolean) -> Unit = {}
 ) {
-    var viewMode by remember { mutableStateOf(StudyViewMode.PORTAL_HOME) }
+    var viewMode by remember(initialOpenTelegram) {
+        mutableStateOf(if (initialOpenTelegram) StudyViewMode.TELEGRAM_STUDY else StudyViewMode.PORTAL_HOME)
+    }
     var activeWebsite by remember { mutableStateOf<ApprovedWebsite?>(null) }
     var activeUrl by remember { mutableStateOf("") }
-    var pageTitle by remember { mutableStateOf("Dashboard") }
+    var pageTitle by remember(initialOpenTelegram) { mutableStateOf(if (initialOpenTelegram) "Telegram Web" else "Dashboard") }
     var activeTelegramRoute by remember { mutableStateOf("#-4415493319") }
     var activeTelegramSourceUrl by remember { mutableStateOf("") }
 
@@ -129,11 +133,16 @@ fun StudyPortalScreen(
     }
 
     // Intercept hardware/system back button when inside a webview or during cooling-off
-    BackHandler(enabled = isCoolingOffActive || viewMode != StudyViewMode.PORTAL_HOME) {
+    BackHandler(enabled = isCoolingOffActive || viewMode != StudyViewMode.PORTAL_HOME || onExitTelegram != null) {
         if (!isCoolingOffActive || isGtcOpenDuringCoolingOff) {
-            viewMode = StudyViewMode.PORTAL_HOME
-            activeWebsite = null
-            pageTitle = "Dashboard"
+            if (onExitTelegram != null && (viewMode == StudyViewMode.TELEGRAM_STUDY || viewMode == StudyViewMode.TELEGRAM_LOGIN)) {
+                onWebViewModeChanged(false)
+                onExitTelegram()
+            } else {
+                viewMode = StudyViewMode.PORTAL_HOME
+                activeWebsite = null
+                pageTitle = "Dashboard"
+            }
         }
     }
 
@@ -155,9 +164,14 @@ fun StudyPortalScreen(
                     ) {
                         IconButton(
                             onClick = {
-                                viewMode = StudyViewMode.PORTAL_HOME
-                                activeWebsite = null
-                                pageTitle = "Dashboard"
+                                if (onExitTelegram != null && (viewMode == StudyViewMode.TELEGRAM_STUDY || viewMode == StudyViewMode.TELEGRAM_LOGIN)) {
+                                    onWebViewModeChanged(false)
+                                    onExitTelegram()
+                                } else {
+                                    viewMode = StudyViewMode.PORTAL_HOME
+                                    activeWebsite = null
+                                    pageTitle = "Dashboard"
+                                }
                             },
                             modifier = Modifier.size(40.dp)
                         ) {

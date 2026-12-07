@@ -250,6 +250,32 @@ class StudyCoolingOffManager(
         }
     }
 
+    /**
+     * Activates an instant user-initiated Focus Block (1h / 2h / 3h) without requiring Admin PIN.
+     * Early unlock still requires Admin Security PIN via adminClearLockout().
+     */
+    fun activateManualFocusBlock(durationMinutes: Int): CoolingOffEvent.Triggered = synchronized(STORAGE_LOCK) {
+        syncFromDiskIfNeeded()
+        val safeMinutes = durationMinutes.coerceIn(15, 360)
+        val now = System.currentTimeMillis()
+        lockoutUntil = now + (safeMinutes * 60_000L)
+        val hoursLabel = if (safeMinutes % 60 == 0) "${safeMinutes / 60}h" else "${safeMinutes}m"
+        lockoutReason = "Instant Focus Block ($hoursLabel) is active. Only essential apps and GTC are available."
+        violationTimestamps.clear()
+        saveState()
+
+        context?.let { ctx ->
+            try {
+                val dpc = DevicePolicyController(ctx)
+                dpc.enforceEmergencyRestrictedPolicy(true)
+            } catch (e: Exception) {
+                Log.w(TAG, "Instant Focus Block enforcement notice: ${e.message}")
+            }
+        }
+        Log.i(TAG, "Instant Focus Block activated for $safeMinutes minutes until $lockoutUntil")
+        CoolingOffEvent.Triggered(lockoutUntil, safeMinutes)
+    }
+
     fun forceTriggerLockout(durationMinutes: Int = EMERGENCY_RESTRICTION_MINUTES) {
         synchronized(STORAGE_LOCK) {
             syncFromDiskIfNeeded()

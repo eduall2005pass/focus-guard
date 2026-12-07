@@ -31,6 +31,8 @@ import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.theme.*
+import com.focusguard.ui.components.EnterSecurityPinDialog
+import com.focusguard.data.security.SecurityPinManager
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -51,15 +53,18 @@ fun formatCoolingOffTime(remainingMillis: Long): String {
 fun StudySitesScreen(
     websiteRegistry: StudyWebsiteRegistry,
     onOpenWebsite: (ApprovedWebsite) -> Unit,
+    onOpenTelegram: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var websitesList by remember { mutableStateOf(websiteRegistry.loadWebsites()) }
+    val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
+    var showAddPinDialog by remember { mutableStateOf(false) }
+    val pinManager = remember(context) { SecurityPinManager(context) }
     var editingSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
     var coolingOffDialogSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
 
-    val context = LocalContext.current
     val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
     var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
@@ -126,7 +131,11 @@ fun StudySitesScreen(
             Button(
                 onClick = {
                     if (!isCoolingOffActive) {
-                        showAddDialog = true
+                        if (!pinManager.isPinSet()) {
+                            Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showAddPinDialog = true
+                        }
                     }
                 },
                 enabled = !isCoolingOffActive,
@@ -244,6 +253,95 @@ fun StudySitesScreen(
         )
 
         // Websites Grid (2 columns)
+        // Featured Telegram Web K (Study Mode) Card inside Study Sites
+        Card(
+            onClick = {
+                if (isCoolingOffActive) {
+                    Toast.makeText(
+                        context,
+                        "Cooling-off active (${formatCoolingOffTime(remainingMillis)} left). Only GTC is available.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    onOpenTelegram()
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isCoolingOffActive) DarkSurface.copy(alpha = 0.65f) else DarkSurface
+            ),
+            border = CardDefaults.outlinedCardBorder().copy(
+                brush = SolidColor(if (isCoolingOffActive) DarkBorder else AccentBlue.copy(alpha = 0.45f))
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            if (isCoolingOffActive) DarkSurfaceElevated else AccentBlueContainer,
+                            RoundedCornerShape(10.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isCoolingOffActive) Icons.Default.Lock else Icons.Default.Send,
+                        contentDescription = null,
+                        tint = if (isCoolingOffActive) TextMuted else AccentBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Telegram Web (Study Mode)",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCoolingOffActive) TextMuted else TextPrimary
+                        )
+                    )
+                    Text(
+                        text = if (isCoolingOffActive) {
+                            "Locked · ${formatCoolingOffTime(remainingMillis)} remaining"
+                        } else {
+                            "In-channel search active · Global search & random joins blocked"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.sp,
+                            color = if (isCoolingOffActive) GuardAmberText else TextSecondary
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (showAddPinDialog) {
+            EnterSecurityPinDialog(
+                pinManager = pinManager,
+                title = "Approve Study Website",
+                subtitle = "Enter Focus Guard Security PIN to add a new study website.",
+                onUnlocked = {
+                    showAddPinDialog = false
+                    showAddDialog = true
+                },
+                onDismiss = { showAddPinDialog = false }
+            )
+        }
+
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -394,12 +394,14 @@ class MainActivity : ComponentActivity() {
         onBackToEssentials: () -> Unit,
         onOpenWebsite: (ApprovedWebsite) -> Unit
     ) {
-        var selectedTabIndex by remember(initialTabIndex) { mutableStateOf(initialTabIndex) }
+        var selectedTabIndex by remember(initialTabIndex) { mutableStateOf(initialTabIndex.coerceIn(0, 1)) }
+        var showTelegramInStudySites by remember { mutableStateOf(false) }
         var isWebViewMode by remember { mutableStateOf(false) }
         val studyWebsiteRegistry = remember { StudyWebsiteRegistry(this@MainActivity) }
 
         LaunchedEffect(selectedTabIndex) {
-            if (selectedTabIndex != 2) {
+            if (selectedTabIndex != 1) {
+                showTelegramInStudySites = false
                 isWebViewMode = false
             }
         }
@@ -514,20 +516,7 @@ class MainActivity : ComponentActivity() {
                         )
                     )
 
-                    // 4. Dashboard (Telegram, Explicit Filters & App Guard)
-                    NavigationBarItem(
-                        selected = selectedTabIndex == 2,
-                        onClick = { selectedTabIndex = 2 },
-                        icon = { Icon(Icons.Default.Dashboard, contentDescription = "Dashboard") },
-                        label = { Text("Dashboard", maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = GuardGreenText,
-                            selectedTextColor = GuardGreenText,
-                            indicatorColor = GuardGreenContainer,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
-                        )
-                    )
+
                 }
             },
             containerColor = DarkBackground
@@ -544,13 +533,25 @@ class MainActivity : ComponentActivity() {
                         lastResult = lastResult,
                         onEnforceClicked = { triggerEnforceAll() }
                     )
-                    1 -> StudySitesScreen(
-                        websiteRegistry = studyWebsiteRegistry,
-                        onOpenWebsite = onOpenWebsite
-                    )
-                    2 -> StudyPortalScreen(
-                        onWebViewModeChanged = { inWebView -> isWebViewMode = inWebView }
-                    )
+                    else -> if (showTelegramInStudySites) {
+                        StudyPortalScreen(
+                            initialOpenTelegram = true,
+                            onExitTelegram = {
+                                showTelegramInStudySites = false
+                                isWebViewMode = false
+                            },
+                            onWebViewModeChanged = { inWebView -> isWebViewMode = inWebView }
+                        )
+                    } else {
+                        StudySitesScreen(
+                            websiteRegistry = studyWebsiteRegistry,
+                            onOpenWebsite = onOpenWebsite,
+                            onOpenTelegram = {
+                                showTelegramInStudySites = true
+                                isWebViewMode = true
+                            }
+                        )
+                    }
                 }
             }
         }

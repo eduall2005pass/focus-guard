@@ -38,6 +38,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import com.focusguard.ui.components.EnterSecurityPinDialog
+import com.focusguard.data.security.SecurityPinManager
+import android.widget.Toast
 
 @Composable
 fun StatusScreen(
@@ -48,7 +52,11 @@ fun StatusScreen(
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val pinManager = remember(context) { SecurityPinManager(context) }
     var showIrreversibleConfirmationDialog by remember { mutableStateOf(false) }
+    var showEarlyUnlockPinDialog by remember { mutableStateOf(false) }
+    var isStartingBlock by remember { mutableStateOf(false) }
 
     remember(context) { PolicyConfigRepository.getInstance(context) }
     val livePolicyConfig by PolicyConfigRepository.configFlow.collectAsState()
@@ -265,6 +273,167 @@ fun StatusScreen(
         }
 
         // Live Input Filter & Explicit Block Attempts Card
+        // Instant Focus Block (1h / 2h / 3h) — Zero PIN to start, Admin PIN to unlock early
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (isCoolingOffActive) GuardAmber.copy(alpha = 0.65f) else DarkBorder
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (isCoolingOffActive) Icons.Default.HourglassBottom else Icons.Default.Timer,
+                            contentDescription = null,
+                            tint = if (isCoolingOffActive) GuardAmberText else GuardGreenText,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Instant Focus Block",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                            )
+                            Text(
+                                text = if (isCoolingOffActive) {
+                                    "Only essential apps & GTC available"
+                                } else {
+                                    "1-tap lock without PIN · Early unlock needs Admin PIN"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                            )
+                        }
+                    }
+                    if (isCoolingOffActive) {
+                        val totalSec = (remainingMillis / 1000L).coerceAtLeast(0L)
+                        val hrs = totalSec / 3600L
+                        val mins = (totalSec % 3600L) / 60L
+                        val secs = totalSec % 60L
+                        val countdown = if (hrs > 0L) {
+                            String.format("%d:%02d:%02d", hrs, mins, secs)
+                        } else {
+                            String.format("%02d:%02d", mins, secs)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = GuardAmberContainer
+                        ) {
+                            Text(
+                                text = countdown,
+                                color = GuardAmberText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isCoolingOffActive) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!pinManager.isPinSet()) {
+                                Toast.makeText(context, "Set a Focus Guard Security PIN first", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showEarlyUnlockPinDialog = true
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = GuardAmberText),
+                        border = BorderStroke(1.dp, GuardAmber.copy(alpha = 0.45f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LockOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Unlock Early (Admin PIN)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(60 to "1 Hour", 120 to "2 Hours", 180 to "3 Hours").forEach { (mins, label) ->
+                            Button(
+                                onClick = {
+                                    if (isStartingBlock) return@Button
+                                    isStartingBlock = true
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            StudyCoolingOffManager.getInstance(context).activateManualFocusBlock(mins)
+                                        }
+                                        isCoolingOffActive = true
+                                        remainingMillis = mins * 60_000L
+                                        isStartingBlock = false
+                                        Toast.makeText(
+                                            context,
+                                            "Instant Focus Block active for $label (only essential apps & GTC available).",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                enabled = !isStartingBlock,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = GuardGreenContainer,
+                                    contentColor = GuardGreenText
+                                ),
+                                contentPadding = PaddingValues(vertical = 10.dp)
+                            ) {
+                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showEarlyUnlockPinDialog) {
+            EnterSecurityPinDialog(
+                pinManager = pinManager,
+                title = "Unlock Focus Block Early",
+                subtitle = "Enter Focus Guard Security PIN to end focus block early.",
+                onUnlocked = {
+                    showEarlyUnlockPinDialog = false
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            StudyCoolingOffManager.getInstance(context).adminClearLockout()
+                        }
+                        isCoolingOffActive = false
+                        remainingMillis = 0L
+                        Toast.makeText(context, "Focus Block unlocked.", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDismiss = { showEarlyUnlockPinDialog = false }
+            )
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
