@@ -278,11 +278,6 @@ class DevicePolicyController(private val context: Context) {
             "com.microsoft.skydrive",
             "com.amazon.appmanager",
 
-            // Telegram Native Apps
-            "org.telegram.messenger",
-            "org.telegram.messenger.web",
-            "org.thunderdog.challegram",
-
             // Game Hub / Launchers & Bloatware
             "com.samsung.android.game.gamehome",
             "com.samsung.android.game.gametools",

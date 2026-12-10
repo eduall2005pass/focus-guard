@@ -269,10 +269,6 @@ class AllowlistRepository(private val context: Context) {
         AppItem("org.torproject.torbrowser", "Tor Browser", AppCategory.BLOCKED_BROWSER, isAllowed = false),
 
         // Telegram variants
-        AppItem("org.telegram.messenger", "Telegram", AppCategory.BLOCKED_DISTRACTION, isAllowed = false),
-        AppItem("org.telegram.messenger.web", "Telegram Web", AppCategory.BLOCKED_DISTRACTION, isAllowed = false),
-        AppItem("org.thunderdog.challegram", "Telegram X", AppCategory.BLOCKED_DISTRACTION, isAllowed = false),
-        AppItem("nekox.messenger", "NekoX", AppCategory.BLOCKED_DISTRACTION, isAllowed = false),
 
         // Video / Streaming / Social Media
         AppItem("com.google.android.youtube", "YouTube", AppCategory.BLOCKED_ENTERTAINMENT, isAllowed = false),
