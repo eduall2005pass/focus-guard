@@ -1,0 +1,2 @@
+//# allFunctionsCalledOnLoad
+import{p as e,s as t}from"./solid-B0Du5GQu.js";import{n}from"./sticker-BGC_YZdr.js";import{i as r}from"./confirmationPopup-BvN1CsJ7.js";function i(i){return e(r.Media,{size:`small`,get children(){return e(t,{get when(){return i.sticker},children:t=>e(n,{get sticker(){return t()},width:32,height:32})})}})}export{i as t};
