@@ -453,7 +453,8 @@ object StudyNavigationGuard {
         }
         val query = uLower.substringAfter("?", "")
         val hasExportDownload = query.split("&").any { it == "export=download" }
-        return hasExportDownload || uLower.contains("uc?export=download")
+        val isUsercontentDownload = host == "drive.usercontent.google.com" && p == "/download" && query.split("&").any { it.startsWith("id=") }
+        return hasExportDownload || isUsercontentDownload || uLower.contains("uc?export=download")
     }
 
     private fun extractPathExtension(path: String?): String {

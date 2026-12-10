@@ -61,8 +61,8 @@ class DowntimeAndLimitsTest {
 
     @Test
     fun testDailyScreenTimeLimitsConfiguredCorrectly() {
-        // Mahfil = 2 hours (120 minutes)
-        assertEquals(120, AppUsageLimitManager.getLimitMinutes("com.mahfil.app"))
+        // Mahfil = 1 hour (60 minutes)
+        assertEquals(60, AppUsageLimitManager.getLimitMinutes("com.mahfil.app"))
 
         // AI apps = 1:30 hour (90 minutes) each
         assertEquals(90, AppUsageLimitManager.getLimitMinutes("com.openai.chatgpt"))
@@ -70,7 +70,7 @@ class DowntimeAndLimitsTest {
         assertEquals(90, AppUsageLimitManager.getLimitMinutes("com.anthropic.claude"))
 
         // Verify in milliseconds
-        assertEquals(120 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.mahfil.app"))
+        assertEquals(60 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.mahfil.app"))
         assertEquals(90 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.openai.chatgpt"))
         assertEquals(90 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.google.android.apps.bard"))
         assertEquals(90 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.anthropic.claude"))
@@ -81,8 +81,8 @@ class DowntimeAndLimitsTest {
         val mahfilPkg = "com.mahfil.app"
         val limit = AppUsageLimitManager.getLimitMillis(mahfilPkg)
 
-        // Under limit (1 hour used)
-        assertFalse(AppUsageLimitManager.isLimitExceeded(mahfilPkg, 60 * 60 * 1000L))
+        // Under limit (30 minutes used)
+        assertFalse(AppUsageLimitManager.isLimitExceeded(mahfilPkg, 30 * 60 * 1000L))
 
         // At limit (2 hours used)
         assertTrue(AppUsageLimitManager.isLimitExceeded(mahfilPkg, limit))

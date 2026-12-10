@@ -122,8 +122,8 @@ class FilterVerificationTest {
 
         // Supporting CDNs and static APIs
         assertTrue(StudyNavigationGuard.isNavPermitted("https://fonts.googleapis.com/css?family=Roboto", approvedHosts))
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.6.347/pdf.min.js", approvedHosts))
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdn.jsdelivr.net/npm/bootstrap@5/dist/css/bootstrap.min.css", approvedHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.6.347/pdf.min.js", approvedHosts, mainFrame = false))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdn.jsdelivr.net/npm/bootstrap@5/dist/css/bootstrap.min.css", approvedHosts, mainFrame = false))
         assertTrue(StudyNavigationGuard.isNavPermitted("https://accounts.google.com/signin/v2/identifier", approvedHosts))
     }
 
@@ -334,21 +334,21 @@ class FilterVerificationTest {
         assertTrue(StudyNavigationGuard.isNavPermitted("https://fonts.gstatic.com/s/inter/v13/font.woff2", approvedStudyHosts))
 
         // 2. Cloudflare CDN
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.0.0/pdf.min.js", approvedStudyHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.0.0/pdf.min.js", approvedStudyHosts, mainFrame = false))
         assertTrue(StudyNavigationGuard.isNavPermitted("https://static.cloudflareinsights.com/beacon.min.js", approvedStudyHosts))
 
         // 3. jsDelivr
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css", approvedStudyHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css", approvedStudyHosts, mainFrame = false))
 
         // 4. CloudFront
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://d123456789.cloudfront.net/assets/viewer.js", approvedStudyHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://d123456789.cloudfront.net/assets/viewer.js", approvedStudyHosts, mainFrame = false))
 
         // 5. Supabase Backend
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://xyzcompany.supabase.co/rest/v1/cases", approvedStudyHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://xyzcompany.supabase.co/rest/v1/cases", approvedStudyHosts, mainFrame = false))
 
         // 6. Firebase Backend
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://my-study-app.firebaseapp.com/bundle.js", approvedStudyHosts))
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://my-study-app.firebaseio.com/.json", approvedStudyHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://my-study-app.firebaseapp.com/bundle.js", approvedStudyHosts, mainFrame = false))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://my-study-app.firebaseio.com/.json", approvedStudyHosts, mainFrame = false))
 
         // 7. Cloudflare Workers
         assertTrue(StudyNavigationGuard.isNavPermitted("https://medical-contents.abdursakib.workers.dev/0:/lecture.pdf", approvedStudyHosts))

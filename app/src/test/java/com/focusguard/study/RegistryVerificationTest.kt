@@ -27,8 +27,9 @@ class RegistryVerificationTest {
         assertTrue(websites.any { it.id == "medical_contents" && it.domain == "medical-contents.abdursakib.workers.dev" })
         assertTrue(websites.none { it.id == "notebooklm" })
 
-        // Predefined website cannot be removed
-        assertFalse(registry.removeWebsite("gemini"))
+        // Predefined website can be removed under zero-PIN policy; unknown ID returns false
+        assertTrue(registry.removeWebsite("gemini"))
+        assertFalse(registry.removeWebsite("nonexistent_site_id"))
 
         val allowedHosts = registry.getAllowedHosts()
         assertTrue(allowedHosts.contains("gemini.google.com"))

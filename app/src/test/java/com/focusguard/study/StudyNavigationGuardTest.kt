@@ -40,12 +40,15 @@ class StudyNavigationGuardTest {
     fun testEssentialAuthHostsArePermitted() {
         val authUrls = listOf(
             "https://accounts.google.com/o/oauth2/auth",
-            "https://appleid.apple.com/auth/authorize",
-            "https://challenges.cloudflare.com/turnstile/v0/api.js"
+            "https://appleid.apple.com/auth/authorize"
         )
         for (url in authUrls) {
             assertTrue("Essential auth/supporting host must be allowed: $url", StudyNavigationGuard.isNavPermitted(url, sampleApprovedHosts))
         }
+        assertTrue(
+            "Cloudflare Turnstile script subresource must be allowed",
+            StudyNavigationGuard.isNavPermitted("https://challenges.cloudflare.com/turnstile/v0/api.js", sampleApprovedHosts, mainFrame = false)
+        )
     }
 
     @Test

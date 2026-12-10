@@ -49,8 +49,8 @@ class CoolingOffVerificationTest {
         assertEquals(60, triggered.durationMinutes) // 1 hour (60 minutes) emergency restricted mode
         assertTrue(manager.isCoolingOffActive())
         assertTrue(manager.getRemainingMillis() > 58 * 60 * 1000L)
-        assertTrue(manager.getLockoutReason().contains("১০ মিনিটে ১০ বার"))
-        assertTrue(manager.getLockoutReason().contains("১ ঘণ্টার জন্য শুধুমাত্র ফোন, এসএমএস, ম্যাপস, নোটস, ফাইল ম্যানেজার"))
+        assertTrue(manager.getLockoutReason().contains("1-hour cooling-off mode is active"))
+        assertTrue(manager.getLockoutReason().contains("Only Phone, SMS, Maps, Notes, Files, Music, and Islamic apps are available"))
     }
 
     @Test
