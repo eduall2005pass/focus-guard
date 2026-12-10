@@ -53,6 +53,9 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
     private var lastDowntimeLaunchTime = 0L
     private var lastLimitToastTime = 0L
     private var lastSettingsTamperActionTime = 0L
+    private var lastInAppBrowserBlockTime = 0L
+    private var lastInAppBrowserBackTime = 0L
+    private var lastInAppBrowserToastTime = 0L
 
     private val limitCheckRunnable = object : Runnable {
         override fun run() {
@@ -640,6 +643,11 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
+        // 0.7. Smart In-App Browser & Embedded WebView Guard (Option A)
+        if (inspectAndBlockInAppBrowser(event, pkg, eventClassName)) {
+            return
+        }
+
         // 1. Samsung Galaxy Store Guard
         if (pkg == DevicePolicyController.GALAXY_STORE_PACKAGE) {
             inspectStoreOrInstallerEvent(event)
@@ -905,6 +913,108 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 ).show()
             } catch (_: Exception) {}
         }
+    }
+
+    private fun inspectAndBlockInAppBrowser(
+        event: AccessibilityEvent,
+        pkg: String,
+        eventClassName: String?
+    ): Boolean {
+        val relevantEvent = when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> true
+            else -> false
+        }
+        if (!relevantEvent) return false
+        if (InAppBrowserGuard.isExemptPackage(pkg)) return false
+        if (isTransientSystemOrImeWindow(event, pkg)) return false
+
+        // Fast path: Activity / window class name alone indicates an in-app browser or Custom Tab
+        val fastResult = InAppBrowserGuard.evaluate(
+            packageName = pkg,
+            activityOrWindowClassName = eventClassName,
+            hasWebViewNode = false
+        )
+        val result = if (fastResult.shouldBlock) {
+            fastResult
+        } else {
+            val root = rootInActiveWindow ?: return false
+            val rootPkg = root.packageName?.toString()
+            if (!rootPkg.isNullOrBlank() && rootPkg != pkg && InAppBrowserGuard.isExemptPackage(rootPkg)) {
+                return false
+            }
+
+            var hasWebView = false
+            val viewIds = mutableListOf<String>()
+            val texts = mutableListOf<String>()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            val maxNodes = 160
+
+            while (queue.isNotEmpty() && visited < maxNodes) {
+                val node = queue.removeFirst()
+                visited++
+
+                val cls = node.className?.toString()
+                if (!hasWebView && InAppBrowserGuard.isWebViewNodeClass(cls)) {
+                    hasWebView = true
+                }
+                node.viewIdResourceName?.let { id ->
+                    if (id.isNotBlank()) viewIds.add(id)
+                }
+                node.text?.toString()?.let { t ->
+                    if (t.isNotBlank() && t.length <= 80) texts.add(t)
+                }
+                node.contentDescription?.toString()?.let { d ->
+                    if (d.isNotBlank() && d.length <= 80) texts.add(d)
+                }
+
+                val childCount = node.childCount
+                for (i in 0 until childCount) {
+                    node.getChild(i)?.let { child ->
+                        queue.add(child)
+                    }
+                }
+            }
+
+            InAppBrowserGuard.evaluate(
+                packageName = pkg,
+                activityOrWindowClassName = eventClassName,
+                hasWebViewNode = hasWebView,
+                viewIds = viewIds,
+                textsAndDescriptions = texts
+            )
+        }
+
+        if (!result.shouldBlock) return false
+
+        val now = System.currentTimeMillis()
+        if (now - lastInAppBrowserBlockTime < 700L) {
+            return true
+        }
+        lastInAppBrowserBlockTime = now
+
+        Log.w(TAG, "Blocking in-app browser: ${result.reason}")
+        if (now - lastInAppBrowserBackTime < 1600L) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        } else {
+            lastInAppBrowserBackTime = now
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+
+        if (now - lastInAppBrowserToastTime > 2000L) {
+            lastInAppBrowserToastTime = now
+            mainHandler.post {
+                Toast.makeText(
+                    applicationContext,
+                    "Focus Guard: In-app browsers are blocked.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        return true
     }
 
     private fun handleGoogleAppEvent(event: AccessibilityEvent) {

@@ -235,6 +235,17 @@ class DevicePolicyController(private val context: Context) {
             "com.coloros.browser",
             "com.vivo.browser",
             "com.transsion.phoenix",
+            "com.android.browser",
+            "com.UCMobile.intl",
+            "com.uc.browser.en",
+            "com.kiwibrowser.browser",
+            "org.cromite.cromite",
+            "com.vivaldi.browser",
+            "com.yandex.browser",
+            "com.ecosia.android",
+            "mark.via.gp",
+            "org.adblockplus.browser",
+            "com.alohamobile.browser",
 
             // Google Apps & Assistants
             "com.google.android.apps.googleassistant",
