@@ -1,0 +1,2 @@
+//# allFunctionsCalledOnLoad
+import{u as e}from"./web-FH1QzTRi.js";import{o as t}from"./sticker-C45F0Erq.js";import{U as n}from"./confirmationPopup-DC9OjTLQ.js";import{t as r}from"./folderTitle-DY9o1pYr.js";function i(i){return e(()=>n(r(i.title,t().get(),!0,{textColor:i.textColor})))}export{i as t};

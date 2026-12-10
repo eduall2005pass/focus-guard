@@ -3,7 +3,7 @@ import {getFocusStudyBlockedResult} from '@lib/focusStudyApiGuard';
 
 describe('Focus Study API search guard', () => {
   test('answers global discovery methods with empty results', () => {
-    for(const method of ['contacts.search', 'contacts.getSponsoredPeers', 'messages.searchGlobal', 'channels.searchPosts', 'channels.getChannelRecommendations']) {
+    for(const method of ['contacts.search', 'contacts.getSponsoredPeers', 'messages.searchSentMedia', 'contacts.getTopPeers', 'contacts.getLocated', 'messages.searchGlobal', 'channels.searchPosts', 'channels.getChannelRecommendations']) {
       expect(getFocusStudyBlockedResult(method, true)).toBeDefined();
     }
   });

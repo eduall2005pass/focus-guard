@@ -8,6 +8,9 @@ const BLOCKED: {[method: string]: () => object} = {
   'contacts.getSponsoredPeers': () => ({_: 'contacts.sponsoredPeersEmpty'}),
   'messages.searchGlobal': EMPTY_MESSAGES,
   'channels.searchPosts': EMPTY_MESSAGES,
+  'messages.searchSentMedia': EMPTY_MESSAGES,
+  'contacts.getTopPeers': () => ({_: 'contacts.topPeers', categories: [], chats: [], users: []}),
+  'contacts.getLocated': () => ({_: 'updates', updates: [], users: [], chats: [], date: 0, seq: 0}),
   'channels.getChannelRecommendations': () => ({_: 'messages.chats', chats: []})
 };
 

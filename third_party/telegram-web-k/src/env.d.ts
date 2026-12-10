@@ -21,6 +21,8 @@ interface ImportMetaEnv {
   // injected via `define` by vite.preview.config.ts when start-preview.sh is
   // invoked with --no-worker; Modes.noWorker honours it without ?noWorker=1.
   readonly VITE_NO_WORKER?: boolean;
+  // injected via `define` by vite.config.ts when TWEB_FOCUS_STUDY=1 (the bundled Focus Guard study build)
+  readonly VITE_FOCUS_STUDY?: boolean;
 }
 
 interface ImportMeta {
