@@ -42,7 +42,7 @@ class RegistryVerificationTest {
         assertTrue(allowedHosts.contains("du.ac.bd"))
         assertTrue(allowedHosts.contains("*.du.ac.bd"))
         assertTrue(allowedHosts.contains("medical-contents.abdursakib.workers.dev"))
-        assertTrue(allowedHosts.contains("*.workers.dev"))
+        assertTrue(allowedHosts.contains("*.boimatebd.workers.dev"))
     }
 
     @Test

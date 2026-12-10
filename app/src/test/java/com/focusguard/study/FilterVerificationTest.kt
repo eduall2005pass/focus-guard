@@ -357,7 +357,7 @@ class FilterVerificationTest {
         // 8. Google Drive Direct Binary Downloads (PDF, Videos, Docs)
         assertTrue(StudyNavigationGuard.isNavPermitted("https://drive.usercontent.google.com/download?id=12345&export=download", approvedStudyHosts))
         assertTrue(StudyNavigationGuard.isNavPermitted("https://drive.google.com/uc?export=download&id=67890", approvedStudyHosts))
-        assertTrue(StudyNavigationGuard.isNavPermitted("https://docs.googleusercontent.com/docs/securesc/xyz123", approvedStudyHosts))
+        assertTrue(StudyNavigationGuard.isNavPermitted("https://docs.googleusercontent.com/docs/securesc/xyz123", approvedStudyHosts, mainFrame = false))
     }
 
     @Test

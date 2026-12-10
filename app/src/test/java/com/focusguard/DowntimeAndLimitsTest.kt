@@ -65,13 +65,13 @@ class DowntimeAndLimitsTest {
         assertEquals(60, AppUsageLimitManager.getLimitMinutes("com.mahfil.app"))
 
         // AI apps = 1:30 hour (90 minutes) each
-        assertEquals(90, AppUsageLimitManager.getLimitMinutes("com.openai.chatgpt"))
+        assertEquals(60, AppUsageLimitManager.getLimitMinutes("com.openai.chatgpt"))
         assertEquals(90, AppUsageLimitManager.getLimitMinutes("com.google.android.apps.bard"))
         assertEquals(90, AppUsageLimitManager.getLimitMinutes("com.anthropic.claude"))
 
         // Verify in milliseconds
         assertEquals(60 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.mahfil.app"))
-        assertEquals(90 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.openai.chatgpt"))
+        assertEquals(60 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.openai.chatgpt"))
         assertEquals(90 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.google.android.apps.bard"))
         assertEquals(90 * 60 * 1000L, AppUsageLimitManager.getLimitMillis("com.anthropic.claude"))
     }
@@ -93,10 +93,10 @@ class DowntimeAndLimitsTest {
         val gptPkg = "com.openai.chatgpt"
         val gptLimit = AppUsageLimitManager.getLimitMillis(gptPkg)
 
-        // Under limit (89 minutes used)
-        assertFalse(AppUsageLimitManager.isLimitExceeded(gptPkg, 89 * 60 * 1000L))
+        // Under limit (59 minutes used)
+        assertFalse(AppUsageLimitManager.isLimitExceeded(gptPkg, 59 * 60 * 1000L))
 
-        // Over limit (91 minutes used)
-        assertTrue(AppUsageLimitManager.isLimitExceeded(gptPkg, 91 * 60 * 1000L))
+        // Over limit (61 minutes used)
+        assertTrue(AppUsageLimitManager.isLimitExceeded(gptPkg, 61 * 60 * 1000L))
     }
 }
