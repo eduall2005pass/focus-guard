@@ -21,6 +21,16 @@ android {
         }
     }
 
+    // CI passes the persistent debug key explicitly, so updates install over earlier builds.
+    System.getenv("FG_KEYSTORE_PATH")?.let { path ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(path)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

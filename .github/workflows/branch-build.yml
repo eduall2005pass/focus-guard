@@ -39,6 +39,7 @@ jobs:
           test -n "$KS" || { echo "DEBUG_KEYSTORE_BASE64 secret is missing"; exit 1; }
           mkdir -p ~/.android
           printf '%s' "$KS" | base64 -d > ~/.android/debug.keystore
+          echo "FG_KEYSTORE_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
