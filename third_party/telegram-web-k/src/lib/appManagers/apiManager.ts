@@ -5,6 +5,7 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
+import {getFocusStudyBlockedResult} from '@lib/focusStudyApiGuard';
 import type {UserAuth} from '@appManagers/constants';
 import type {DcAuthKey, DcId, DcServerSalt, InvokeApiOptions, TrueDcId} from '@types';
 import type {MethodDeclMap} from '@layer';
@@ -699,6 +700,12 @@ export class ApiManager extends ApiManagerMethods {
     } */
 
     const deferred = deferredPromise<MethodDeclMap[T]['res']>();
+
+    const blockedResult = getFocusStudyBlockedResult(method);
+    if(blockedResult) {
+      deferred.resolve(blockedResult as MethodDeclMap[T]['res']);
+      return deferred;
+    }
 
     let {afterMessageId, prepareTempMessageId} = options;
     if(prepareTempMessageId) {

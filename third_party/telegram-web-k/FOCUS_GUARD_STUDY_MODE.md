@@ -18,7 +18,10 @@ unknown peers to the native approval UI. Checks are added at Web K's entity
 open and conversation-setting boundaries in `src/lib/appImManager.ts` and
 `src/components/chat/chat.ts`. Bots and direct user chats are denied, and
 Web Apps are disabled. `src/scss/focusStudyMode.scss` hides distracting client
-surfaces. Login completion is reported from the actual Web K auth transition
+surfaces while keeping the chat list and in-chat search. The
+`build:focus-study` script also sets `VITE_FOCUS_STUDY`, which makes
+`src/lib/focusStudyApiGuard.ts` answer global search and discovery API methods
+with empty results. Login completion is reported from the actual Web K auth transition
 in `src/index.ts`.
 
 These changes are maintained as a small patch over the pinned upstream source.
