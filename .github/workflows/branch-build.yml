@@ -32,8 +32,22 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Restore signing keystore
+        env:
+          KS: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KS" || { echo "DEBUG_KEYSTORE_BASE64 secret is missing"; exit 1; }
+          mkdir -p ~/.android
+          printf '%s' "$KS" | base64 -d > ~/.android/debug.keystore
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
+
+      - name: Verify APK signing certificate
+        run: |
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
+          grep -q 02279dc7bc48c5ad1f436b1ff9b8dddd0b9bbce2b7ae864fa2711018054a95f5 certs.txt
 
       - name: Name the APK after the branch and commit
         run: |
