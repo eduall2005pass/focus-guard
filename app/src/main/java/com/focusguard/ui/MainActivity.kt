@@ -9,8 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -486,11 +489,12 @@ class MainActivity : ComponentActivity() {
                             tint = GuardGreenText
                         )
                         IconButton(onClick = onBackToEssentials) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_focus_guard_leaf),
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_focus_guard_logo),
                                 contentDescription = "Daily Essentials",
-                                tint = GuardGreenText,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
                             )
                         }
                     },

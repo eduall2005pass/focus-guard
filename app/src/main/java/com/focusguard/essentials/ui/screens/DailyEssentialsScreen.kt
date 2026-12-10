@@ -1,6 +1,7 @@
 package com.focusguard.essentials.ui.screens
 
 import android.app.DatePickerDialog
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -138,12 +139,13 @@ fun DailyEssentialsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Focus Guard Leaf Logo
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_focus_guard_leaf),
+                // Focus Guard Logo
+                Image(
+                    painter = painterResource(id = R.drawable.ic_focus_guard_logo),
                     contentDescription = "Focus Guard Logo",
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
                 )
 
                 Spacer(modifier = Modifier.width(10.dp))
