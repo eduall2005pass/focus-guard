@@ -33,7 +33,7 @@ jobs:
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
           if [[ "$TAG_NAME" != v* ]]; then
-            TAG_NAME="v3.2.8"
+            TAG_NAME="v3.3.0"
           fi
           cp app/build/outputs/apk/debug/app-debug.apk "Focus-Guard-${TAG_NAME}-debug.apk"
 
