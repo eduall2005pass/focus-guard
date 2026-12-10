@@ -49,9 +49,6 @@ class InAppBrowserGuardTest {
         val strictApps = listOf(
             "com.whatsapp",
             "com.whatsapp.w4b",
-            "com.openai.chatgpt",
-            "com.google.android.apps.bard",
-            "com.anthropic.claude",
             "com.mahfil.app",
             "org.telegram.messenger"
         )
@@ -99,5 +96,25 @@ class InAppBrowserGuardTest {
             textsAndDescriptions = listOf("Open in Chrome", "Share")
         )
         assertTrue(gmailInAppBrowserByText.shouldBlock)
+
+        // AI apps (ChatGPT, Claude, Gemini) allow internal WebView without browser chrome (e.g. Artifacts/Canvas)
+        val claudeArtifact = InAppBrowserGuard.evaluate(
+            packageName = "com.anthropic.claude",
+            activityOrWindowClassName = "android.widget.FrameLayout",
+            hasWebViewNode = true,
+            viewIds = listOf("com.anthropic.claude:id/artifact_webview"),
+            textsAndDescriptions = listOf("Preview", "Code")
+        )
+        assertFalse(claudeArtifact.shouldBlock)
+
+        // AI apps opening external link with browser chrome -> Blocked
+        val chatGptInAppBrowser = InAppBrowserGuard.evaluate(
+            packageName = "com.openai.chatgpt",
+            activityOrWindowClassName = "android.widget.FrameLayout",
+            hasWebViewNode = true,
+            viewIds = listOf("com.openai.chatgpt:id/url_bar"),
+            textsAndDescriptions = listOf("Open in Chrome")
+        )
+        assertTrue(chatGptInAppBrowser.shouldBlock)
     }
 }

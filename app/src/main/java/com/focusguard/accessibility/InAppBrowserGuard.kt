@@ -41,10 +41,6 @@ object InAppBrowserGuard {
     val STRICT_WEBVIEW_BLOCK_PACKAGES = setOf(
         "com.whatsapp",
         "com.whatsapp.w4b",
-        "com.openai.chatgpt",
-        "com.google.android.apps.bard",
-        "com.anthropic.claude",
-        "com.google.android.googlequicksearchbox",
         "com.mahfil.app",
         "org.telegram.messenger",
         "org.telegram.plus",
