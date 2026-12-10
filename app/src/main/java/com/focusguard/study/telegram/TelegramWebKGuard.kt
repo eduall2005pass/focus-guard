@@ -156,6 +156,32 @@ object TelegramWebKGuard {
     } catch (e) {}
   }
 
+  function requestApproval(token, title, sourceUrl) {
+    var tok = String(token || '').trim();
+    var ttl = String(title || tok || 'New Channel/Group').trim();
+    var src = String(sourceUrl || '').trim();
+    try {
+      if (window.$JS_BRIDGE_NAME && typeof window.$JS_BRIDGE_NAME.requestPeerApproval === 'function') {
+        window.$JS_BRIDGE_NAME.requestPeerApproval(tok, ttl, src);
+        return;
+      }
+    } catch (e) {}
+    notifyBlocked('Admin approval (PIN) required to join new channels/groups.');
+  }
+
+  function resolveApprovalContext(el) {
+    var tokens = collectPeerTokensFromElement(el);
+    var tok = tokens.length > 0 ? tokens[0] : '';
+    var title = '';
+    try {
+      var popupTitle = document.querySelector('.popup-join-chat-invite .popup-title, .popup-peer .popup-title');
+      var chatTitle = document.querySelector('#column-center .chat-info .peer-title');
+      if (popupTitle && popupTitle.textContent) title = popupTitle.textContent.trim();
+      else if (chatTitle && chatTitle.textContent) title = chatTitle.textContent.trim();
+    } catch (e) {}
+    return { token: tok, title: title || tok };
+  }
+
   function isElementVisible(el) {
     if (!el || !el.isConnected) return false;
     try {
@@ -515,50 +541,8 @@ object TelegramWebKGuard {
       return;
     }
 
-    /* Validate SPA hash/route against approved peers and redirect away if unapproved */
-    var hashTokens = collectPeerTokensFromHash();
-    if (hashTokens.length > 0) {
-      var hashApproved = false;
-      for (var hi = 0; hi < hashTokens.length; hi++) {
-        if (isApprovedToken(hashTokens[hi])) {
-          hashApproved = true;
-          break;
-        }
-      }
-      if (!hashApproved) {
-        notifyBlocked(BLOCKED_REASON);
-        try {
-          window.location.hash = '';
-        } catch (e) {
-          try {
-            if (typeof window.__fgOrigReplaceState === 'function') {
-              window.__fgOrigReplaceState.call(window.history, null, '', window.location.pathname + window.location.search);
-            }
-          } catch (e2) {}
-        }
-      }
-    }
-
-    /* Dynamically hide Join/Subscribe buttons for unapproved peers */
-    var candidates = document.querySelectorAll(
-      '#column-center .chat-join, #column-center .join-channel-btn, ' +
-      '#column-center button, #column-center .btn-primary, #column-center .btn-color-primary, ' +
-      '.popup-join-chat-invite button, .popup-join-chat-invite .btn-primary, ' +
-      '.popup-peer button, .popup-peer .btn-primary, .popup button, .popup .btn-primary'
-    );
-    for (var j = 0; j < candidates.length; j++) {
-      var btn = candidates[j];
-      if (!isJoinControl(btn)) continue;
-      if (isElementPeerApproved(btn)) {
-        if (btn.getAttribute('data-fg-blocked-join') === '1') {
-          btn.removeAttribute('data-fg-blocked-join');
-        }
-      } else {
-        if (btn.getAttribute('data-fg-blocked-join') !== '1') {
-          btn.setAttribute('data-fg-blocked-join', '1');
-        }
-      }
-    }
+    /* Normal chats, personal messages, and existing joined groups/channels remain accessible.
+       New channel/group joins & invite links are intercepted on click for Admin PIN approval. */
   }
   window.__fgTelegramGuardEnforce = enforce;
 
@@ -602,11 +586,13 @@ object TelegramWebKGuard {
     if (isAuthScreenActive() || isAuthElement(target)) return;
     if (isInChatSearchElement(target)) return;
 
-    /* 0. Block clicks on unapproved Forwarded-From channel headers & Mini App buttons */
+    /* 0. Require Admin approval for unapproved Forwarded-From channel headers; block Mini Apps */
     var fwdEl = target.closest('.message-forwarded-from, .forwarded-from, .forward-header');
     if (fwdEl) {
       if (!isElementPeerApproved(fwdEl)) {
-        blockEvent(e, 'Opening forwarded unapproved channel is blocked');
+        var fwdCtx = resolveApprovalContext(fwdEl);
+        blockEvent(e, null);
+        requestApproval(fwdCtx.token, fwdCtx.title, '');
         return;
       }
     }
@@ -627,28 +613,26 @@ object TelegramWebKGuard {
       return;
     }
 
-    /* 3. Block Join / Subscribe / Invite Popup buttons for unapproved peers */
+    /* 3. Require Admin approval for Join / Subscribe / Invite Popup buttons on unapproved peers */
     var joinBtn = target.closest('.chat-join, .join-channel-btn, button, .btn-primary, .btn-color-primary, .popup-button, [role="button"]');
     if (joinBtn && isJoinControl(joinBtn)) {
       if (!isElementPeerApproved(joinBtn)) {
-        blockEvent(e, BLOCKED_REASON);
+        var joinCtx = resolveApprovalContext(joinBtn);
+        blockEvent(e, null);
+        requestApproval(joinCtx.token, joinCtx.title, window.location.href);
         return;
       }
     }
 
-    /* 4. Block unapproved t.me / telegram.me / tg:// / @username / Web K peer links everywhere (including sidebar) */
+    /* 4. Allow normal sidebar chat list clicks; require Admin approval for t.me / tg:// / @username links */
     var linkEl = target.closest('a, .anchor-url, .mention, [data-href]');
-    if (linkEl) {
+    if (linkEl && !linkEl.closest('#column-left .chatlist, #column-left .chatlist-chat, .chatlist-chat')) {
       var href = linkEl.getAttribute('href') || linkEl.getAttribute('data-href') || '';
       var text = (linkEl.textContent || '').trim();
       var tgTarget = extractTelegramTarget(href, text);
       if (tgTarget && !isApprovedToken(tgTarget.token)) {
-        blockEvent(e, BLOCKED_REASON);
-        return;
-      }
-      var linkPeerId = linkEl.getAttribute('data-peer-id');
-      if (linkPeerId && !isApprovedToken(linkPeerId)) {
-        blockEvent(e, BLOCKED_REASON);
+        blockEvent(e, null);
+        requestApproval(tgTarget.token, text || tgTarget.token, href);
         return;
       }
     }

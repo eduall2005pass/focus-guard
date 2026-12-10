@@ -38,7 +38,10 @@ import com.focusguard.study.filter.StudyDownloadInterceptor
 import com.focusguard.study.filter.StudyNavigationGuard
 import com.focusguard.study.telegram.TelegramDestinationInfo
 import com.focusguard.study.telegram.TelegramLinkParser
+import com.focusguard.study.repository.ApprovedTelegramRegistry
 import com.focusguard.study.telegram.TelegramWebKGuard
+import com.focusguard.ui.components.EnterSecurityPinDialog
+import org.json.JSONArray
 import com.focusguard.ui.theme.DarkBackground
 import com.focusguard.ui.theme.DarkSurface
 import com.focusguard.ui.theme.GuardGreenText
@@ -79,6 +82,9 @@ fun ControlledStudyWebView(
     val activePopupWebViews = remember { mutableListOf<WebView>() }
     var popupOverlayWebView by remember { mutableStateOf<WebView?>(null) }
     var popupOverlayHost by remember { mutableStateOf("Sign In") }
+    var pendingApprovalToken by remember { mutableStateOf<String?>(null) }
+    var pendingApprovalTitle by remember { mutableStateOf("") }
+    var pendingApprovalUrl by remember { mutableStateOf("") }
 
     fun destroyPopupWebView(popup: WebView) {
         if (popupOverlayWebView === popup) {
@@ -133,6 +139,57 @@ fun ControlledStudyWebView(
                 destroyPopupWebView(activePopup)
             }
         }
+    }
+
+    val activeApprovalToken = pendingApprovalToken
+    if (activeApprovalToken != null) {
+        EnterSecurityPinDialog(
+            onPinVerified = {
+                val ctx = webViewInstance?.context ?: return@EnterSecurityPinDialog
+                val cleanToken = activeApprovalToken.trim()
+                val isNumeric = cleanToken.matches(Regex("-?\\d+"))
+                val cleanUsername = if (!isNumeric) cleanToken.removePrefix("@").lowercase(Locale.US) else null
+                val registry = ApprovedTelegramRegistry(ctx)
+                registry.approveDestination(
+                    rawPeerId = cleanToken.removePrefix("@"),
+                    peerType = "channel",
+                    displayTitle = pendingApprovalTitle.ifBlank { cleanToken },
+                    username = cleanUsername,
+                    sourceUrl = pendingApprovalUrl.ifBlank { null }
+                )
+                val updatedKeys = buildSet {
+                    addAll(latestApprovedTelegramPeerKeys)
+                    registry.loadApprovedDestinations().forEach { dest ->
+                        add(dest.webkPeerId)
+                        add(dest.peerId)
+                        dest.username?.let { u -> add("@$u") }
+                    }
+                }
+                val tokensJson = JSONArray(TelegramWebKGuard.normalizeApprovedTokens(updatedKeys)).toString()
+                val jsUpdate = "(function(){var arr=" + tokensJson + ";window.__fgTelegramApproved=window.__fgTelegramApproved||{};for(var i=0;i<arr.length;i++){window.__fgTelegramApproved[String(arr[i]).toLowerCase()]=true;}if(typeof window.__fgTelegramGuardEnforce==='function'){window.__fgTelegramGuardEnforce();}})();"
+                webViewInstance?.evaluateJavascript(jsUpdate, null)
+                Toast.makeText(
+                    ctx,
+                    "Approved: ${pendingApprovalTitle.ifBlank { cleanToken }}. You can now join/open it.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                pendingApprovalToken = null
+                pendingApprovalTitle = ""
+                pendingApprovalUrl = ""
+            },
+            onCancel = {
+                webViewInstance?.context?.let { ctx ->
+                    Toast.makeText(
+                        ctx,
+                        "Focus Guard: Admin approval required to join new channels/groups.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                pendingApprovalToken = null
+                pendingApprovalTitle = ""
+                pendingApprovalUrl = ""
+            }
+        )
     }
 
     DisposableEffect(Unit) {
@@ -415,6 +472,24 @@ fun ControlledStudyWebView(
                                             else -> "Focus Guard: $clean"
                                         }
                                         Toast.makeText(appCtx, toastText, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+
+                                @JavascriptInterface
+                                fun requestPeerApproval(token: String?, title: String?, sourceUrl: String?) {
+                                    post {
+                                        val cleanToken = token?.trim().orEmpty()
+                                        if (cleanToken.isEmpty()) {
+                                            Toast.makeText(
+                                                appCtx,
+                                                "Focus Guard: Admin approval (PIN) required to join new channels/groups.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            return@post
+                                        }
+                                        pendingApprovalToken = cleanToken
+                                        pendingApprovalTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: cleanToken
+                                        pendingApprovalUrl = sourceUrl?.trim().orEmpty()
                                     }
                                 }
                             },
