@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.essentials.ui.theme.*
 import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.study.filter.StudySiteLockoutManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.study.ui.formatCoolingOffTime
@@ -39,17 +40,25 @@ fun StudyResourcesCard(
     val context = LocalContext.current
     val actualRegistry = websiteRegistry ?: remember(context) { StudyWebsiteRegistry(context) }
     val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
+    val siteLockoutManager = remember(context) { StudySiteLockoutManager.getInstance(context) }
     var websitesList by remember(actualRegistry) { mutableStateOf(actualRegistry.loadWebsites()) }
     var showAddDialog by remember { mutableStateOf(false) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
     var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
+    var isSiteLockoutActive by remember { mutableStateOf(siteLockoutManager.isLocked()) }
+    var siteLockoutRemainingMillis by remember { mutableLongStateOf(siteLockoutManager.getRemainingMillis()) }
 
-    LaunchedEffect(coolingOffManager) {
+    LaunchedEffect(coolingOffManager, siteLockoutManager) {
         while (true) {
             val active = coolingOffManager.isCoolingOffActive()
             isCoolingOffActive = active
             remainingMillis = if (active) coolingOffManager.getRemainingMillis() else 0L
-            if (active && showAddDialog) {
+
+            val siteLocked = siteLockoutManager.isLocked()
+            isSiteLockoutActive = siteLocked
+            siteLockoutRemainingMillis = if (siteLocked) siteLockoutManager.getRemainingMillis() else 0L
+
+            if ((active || siteLocked) && showAddDialog) {
                 showAddDialog = false
             }
             delay(1000L)
@@ -95,14 +104,14 @@ fun StudyResourcesCard(
                         color = DarkForestText
                     )
                     Text(
-                        text = if (isCoolingOffActive) {
-                            "Cooling-off active (${formatCoolingOffTime(remainingMillis)}) · Only GTC available"
-                        } else {
-                            "${websitesList.size} approved study portals · DU Services, BoiMate, GTC"
+                        text = when {
+                            isSiteLockoutActive -> "Study Sites locked (${StudySiteLockoutManager.formatRemainingTime(siteLockoutRemainingMillis)}) · Delete only"
+                            isCoolingOffActive -> "Cooling-off active (${formatCoolingOffTime(remainingMillis)}) · Only GTC available"
+                            else -> "${websitesList.size} approved study portals · DU Services, BoiMate, GTC"
                         },
                         fontFamily = IslamicSansFont,
                         fontSize = 11.sp,
-                        color = if (isCoolingOffActive) Color(0xFFD97706) else MutedSlateText
+                        color = if (isSiteLockoutActive) Color(0xFFDC2626) else if (isCoolingOffActive) Color(0xFFD97706) else MutedSlateText
                     )
                 }
             }
@@ -116,7 +125,7 @@ fun StudyResourcesCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowSites.forEach { site ->
-                            val isLockedForCoolingOff = isCoolingOffActive && !isGtcWebsite(site)
+                            val isLockedForCoolingOff = (isCoolingOffActive && !isGtcWebsite(site)) || isSiteLockoutActive
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -125,7 +134,15 @@ fun StudyResourcesCard(
                                     .background(WarmIvorySubtle)
                                     .border(0.8.dp, SageGreenBorder, RoundedCornerShape(10.dp))
                                     .clickable {
-                                        if (coolingOffManager.isCoolingOffActive() && !isGtcWebsite(site)) {
+                                        if (siteLockoutManager.isLocked()) {
+                                            val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockoutManager.getRemainingMillis())
+                                            Toast.makeText(
+                                                context,
+                                                "Study Sites locked ($remaining remaining) — Only deleting sites is allowed.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            onOpenAllSites()
+                                        } else if (coolingOffManager.isCoolingOffActive() && !isGtcWebsite(site)) {
                                             val remaining = formatCoolingOffTime(coolingOffManager.getRemainingMillis())
                                             Toast.makeText(
                                                 context,
@@ -200,7 +217,16 @@ fun StudyResourcesCard(
 
                 OutlinedButton(
                     onClick = {
-                        if (coolingOffManager.isCoolingOffActive()) {
+                        if (siteLockoutManager.isLocked()) {
+                            isSiteLockoutActive = true
+                            siteLockoutRemainingMillis = siteLockoutManager.getRemainingMillis()
+                            val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockoutRemainingMillis)
+                            Toast.makeText(
+                                context,
+                                "Study Sites locked ($remaining remaining) — Adding sites is disabled",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else if (coolingOffManager.isCoolingOffActive()) {
                             isCoolingOffActive = true
                             remainingMillis = coolingOffManager.getRemainingMillis()
                             val remaining = formatCoolingOffTime(remainingMillis)
@@ -213,7 +239,7 @@ fun StudyResourcesCard(
                             showAddDialog = true
                         }
                     },
-                    enabled = !isCoolingOffActive,
+                    enabled = !isCoolingOffActive && !isSiteLockoutActive,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkForestText),
                     border = ButtonDefaults.outlinedButtonBorder.copy(
@@ -228,7 +254,7 @@ fun StudyResourcesCard(
         }
     }
 
-    if (showAddDialog && !isCoolingOffActive) {
+    if (showAddDialog && !isCoolingOffActive && !isSiteLockoutActive) {
         AddStudySiteDialog(
             onDismiss = { showAddDialog = false },
             onAdd = { title, url, note ->
@@ -250,8 +276,13 @@ fun StudyResourcesCard(
                     showAddDialog = false
                     Toast.makeText(context, "$title added successfully", Toast.LENGTH_SHORT).show()
                 } else {
+                    if (siteLockoutManager.isLocked()) {
+                        isSiteLockoutActive = true
+                        siteLockoutRemainingMillis = siteLockoutManager.getRemainingMillis()
+                        showAddDialog = false
+                    }
                     val errMsg = result.exceptionOrNull()?.message ?: "Could not add site"
-                    Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                 }
             }
         )

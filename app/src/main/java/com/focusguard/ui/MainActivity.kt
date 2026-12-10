@@ -31,6 +31,7 @@ import com.focusguard.R
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.DailyEssentialsMainHost
 import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.study.filter.StudySiteLockoutManager
 import com.focusguard.data.model.AppItem
 import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
@@ -215,6 +216,11 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Safe-mode check failed; keeping the main screen available", error)
         }
         try {
+            if (StudySiteLockoutManager.getInstance(this).isLocked()) {
+                activeFullscreenWebsite = null
+            }
+        } catch (_: Exception) {}
+        try {
             if (StudyCoolingOffManager.getInstance(this).isCoolingOffActive()) {
                 val openSite = activeFullscreenWebsite
                 if (openSite != null && !isGtcWebsite(openSite)) {
@@ -257,6 +263,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openStudyWebsiteIfAllowed(website: ApprovedWebsite) {
+        val siteLockout = StudySiteLockoutManager.getInstance(this)
+        if (siteLockout.isLocked()) {
+            val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockout.getRemainingMillis())
+            Toast.makeText(
+                this,
+                "Study Sites locked ($remaining remaining) — Only deleting sites is allowed.",
+                Toast.LENGTH_LONG
+            ).show()
+            initialSecurityTabIndex = 1
+            currentScreenMode = AppScreenMode.DEVICE_SECURITY
+            return
+        }
         val coolingOff = StudyCoolingOffManager.getInstance(this)
         if (coolingOff.isCoolingOffActive() && !isGtcWebsite(website)) {
             val remaining = formatCoolingOffTime(coolingOff.getRemainingMillis())
@@ -574,6 +592,16 @@ class MainActivity : ComponentActivity() {
                             websiteRegistry = studyWebsiteRegistry,
                             onOpenWebsite = onOpenWebsite,
                             onOpenTelegram = {
+                                val siteLockout = StudySiteLockoutManager.getInstance(this@MainActivity)
+                                if (siteLockout.isLocked()) {
+                                    val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockout.getRemainingMillis())
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Study Sites locked ($remaining remaining) — Telegram is blocked.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    return@StudySitesScreen
+                                }
                                 val coolingOff = StudyCoolingOffManager.getInstance(this@MainActivity)
                                 if (coolingOff.isCoolingOffActive()) {
                                     val remaining = formatCoolingOffTime(coolingOff.getRemainingMillis())

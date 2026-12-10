@@ -194,6 +194,36 @@ object StudyNavigationGuard {
         "tipsnetbd.com", "viralbd.com", "sabitabhabi.com"
     )
 
+
+    // Video-sharing & streaming platforms permanently blocked (Vimeo-type & peers)
+    val VIDEO_SHARING_HOSTS: Set<String> = setOf(
+        "vimeo.com", "vimeocdn.com", "vimeo.akamaized.net",
+        "dailymotion.com", "dai.ly", "dmcdn.net",
+        "rumble.com", "odysee.com", "lbry.tv", "bitchute.com",
+        "bilibili.com", "b23.tv", "bilivideo.com",
+        "streamable.com", "kick.com", "dlive.tv", "trovo.live",
+        "veoh.com", "metacafe.com", "rutube.ru",
+        "youku.com", "tudou.com", "iqiyi.com", "iq.com",
+        "coub.com", "viddler.com", "dtube.video", "d.tube",
+        "peer.tube", "peertube.tv", "joinpeertube.org",
+        "v.qq.com", "niconico.jp", "nicovideo.jp", "vkvideo.ru",
+        "brightcove.com", "brightcove.net", "wistia.com", "wistia.net",
+        "vidyard.com", "sproutvideo.com", "loom.com",
+        "twitch.tv", "ttvnw.net", "jtvnw.net",
+        "tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com"
+    )
+
+    fun isVideoSharingHost(hostRaw: String?): Boolean {
+        if (hostRaw.isNullOrBlank()) return false
+        val host = hostRaw.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
+        if (host.isEmpty()) return false
+        for (blocked in VIDEO_SHARING_HOSTS) {
+            if (host == blocked || host.endsWith(".$blocked")) return true
+        }
+        if (host.startsWith("peertube.") || host.contains(".peertube.")) return true
+        return false
+    }
+
     // Pattern for Google service check
     private val GOOGLE_SEARCH_PATTERN = Pattern.compile("(?:^|\\.)google\\.[a-z]{2,}(?:\\.[a-z]{2,})?$")
     private val ADULT_LABEL_PATTERN = Pattern.compile("(?:^|[.-])(adult|porn|porno|xxx|sex|hentai|nsfw|nude)(?:[.-]|$)")
@@ -273,7 +303,7 @@ object StudyNavigationGuard {
         val host = hostRaw.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
         if (host.isEmpty()) return false
 
-        if (STUDY_BLOCKED_HOSTS.contains(host)) {
+        if (STUDY_BLOCKED_HOSTS.contains(host) || isVideoSharingHost(host)) {
             return true
         }
 
@@ -400,6 +430,8 @@ object StudyNavigationGuard {
         }
 
         // Check against known search engines, social networks, and adult platforms
+        if (isVideoSharingHost(h)) return true
+
         for (blocked in CATEGORICAL_BLOCKED_HOSTS) {
             if (h == blocked || h.endsWith(".$blocked")) return true
         }

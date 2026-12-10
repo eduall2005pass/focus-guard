@@ -365,11 +365,22 @@ fun StatusScreen(
                         )
                     )
                 } else {
-                    Row(
+                    val blockOptions = listOf(
+                        60 to "1 Hour",
+                        120 to "2 Hours",
+                        180 to "3 Hours",
+                        360 to "6 Hours"
+                    )
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(60 to "1 Hour", 120 to "2 Hours", 180 to "3 Hours").forEach { (mins, label) ->
+                        blockOptions.chunked(2).forEach { rowOptions ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowOptions.forEach { (mins, label) ->
                             Button(
                                 onClick = {
                                     if (isStartingBlock) return@Button
@@ -408,6 +419,8 @@ fun StatusScreen(
                                 contentPadding = PaddingValues(vertical = 10.dp)
                             ) {
                                 Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                                }
                             }
                         }
                     }

@@ -3,7 +3,9 @@ package com.focusguard.study.repository
 import android.content.Context
 import android.util.Log
 import com.focusguard.study.filter.FocusInputFilter
+import com.focusguard.study.filter.SiteLockoutEvent
 import com.focusguard.study.filter.StudyNavigationGuard
+import com.focusguard.study.filter.StudySiteLockoutManager
 import com.focusguard.study.model.ApprovedWebsite
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +18,16 @@ class StudyWebsiteRegistry(
 ) {
 
     private val registryFile = File(customStorageDir ?: context?.filesDir ?: File("."), "approved_study_websites.json")
+
+    private val lockoutManager: StudySiteLockoutManager by lazy {
+        if (customStorageDir != null) {
+            StudySiteLockoutManager(customStorageDir = customStorageDir)
+        } else if (context != null) {
+            StudySiteLockoutManager.getInstance(context)
+        } else {
+            StudySiteLockoutManager()
+        }
+    }
 
     companion object {
         private const val TAG = "FocusGuard_StudyWeb"
@@ -243,6 +255,11 @@ class StudyWebsiteRegistry(
      */
     @Synchronized
     fun addWebsite(title: String, rawUrl: String, note: String? = null): Result<ApprovedWebsite> {
+        if (lockoutManager.isLocked()) {
+            val remaining = StudySiteLockoutManager.formatRemainingTime(lockoutManager.getRemainingMillis())
+            return Result.failure(IllegalStateException("Study Sites locked ($remaining remaining). Only deleting sites is allowed."))
+        }
+
         val cleanTitle = title.trim()
         val cleanUrl = rawUrl.trim()
 
@@ -282,6 +299,16 @@ class StudyWebsiteRegistry(
             return Result.success(existing)
         }
 
+        when (val lockoutEvent = lockoutManager.recordSiteAdditionAttempt()) {
+            is SiteLockoutEvent.Triggered -> {
+                return Result.failure(IllegalStateException(lockoutEvent.reason))
+            }
+            is SiteLockoutEvent.AlreadyLocked -> {
+                return Result.failure(IllegalStateException(lockoutEvent.reason))
+            }
+            is SiteLockoutEvent.Allowed -> Unit
+        }
+
         val newId = "custom_${System.currentTimeMillis()}"
         val newWebsite = ApprovedWebsite(
             id = newId,
@@ -310,6 +337,11 @@ class StudyWebsiteRegistry(
 
     @Synchronized
     fun updateWebsite(id: String, newTitle: String, newRawUrl: String): Result<ApprovedWebsite> {
+        if (lockoutManager.isLocked()) {
+            val remaining = StudySiteLockoutManager.formatRemainingTime(lockoutManager.getRemainingMillis())
+            return Result.failure(IllegalStateException("Study Sites locked ($remaining remaining). Only deleting sites is allowed."))
+        }
+
         val cleanTitle = newTitle.trim()
         val cleanUrl = newRawUrl.trim()
 
@@ -347,6 +379,18 @@ class StudyWebsiteRegistry(
         val idx = currentList.indexOfFirst { it.id == id }
         if (idx == -1) {
             return Result.failure(IllegalArgumentException("Website not found"))
+        }
+
+        if (!currentList[idx].domain.equals(host, ignoreCase = true)) {
+            when (val lockoutEvent = lockoutManager.recordSiteAdditionAttempt()) {
+                is SiteLockoutEvent.Triggered -> {
+                    return Result.failure(IllegalStateException(lockoutEvent.reason))
+                }
+                is SiteLockoutEvent.AlreadyLocked -> {
+                    return Result.failure(IllegalStateException(lockoutEvent.reason))
+                }
+                is SiteLockoutEvent.Allowed -> Unit
+            }
         }
 
         val updated = currentList[idx].copy(

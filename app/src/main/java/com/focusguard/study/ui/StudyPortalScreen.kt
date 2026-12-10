@@ -78,12 +78,22 @@ fun StudyPortalScreen(
     val securityPinManager = remember(context) { SecurityPinManager(context) }
     val coolingOffManager = remember(context) { com.focusguard.study.filter.StudyCoolingOffManager.getInstance(context) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
+    val siteLockoutManager = remember(context) { com.focusguard.study.filter.StudySiteLockoutManager.getInstance(context) }
 
-    LaunchedEffect(coolingOffManager) {
+    LaunchedEffect(coolingOffManager, siteLockoutManager) {
         while (true) {
             val active = coolingOffManager.isCoolingOffActive()
+            val siteLocked = siteLockoutManager.isLocked()
             isCoolingOffActive = active
-            if (active) {
+            if (siteLocked) {
+                if (viewMode != StudyViewMode.PORTAL_HOME) {
+                    viewMode = StudyViewMode.PORTAL_HOME
+                    activeWebsite = null
+                    pageTitle = "Dashboard"
+                }
+                showAddWebsiteDialog = false
+                pendingTelegramApproval = null
+            } else if (active) {
                 val isViewingGtc = viewMode == StudyViewMode.WEBSITE_VIEW &&
                     activeWebsite?.let { isGtcWebsite(it) } == true
                 if (!isViewingGtc && viewMode != StudyViewMode.PORTAL_HOME) {

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.focusguard.study.filter.CoolingOffEvent
 import com.focusguard.study.filter.FocusInputFilter
 import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.study.filter.StudySiteLockoutManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.theme.*
@@ -73,17 +74,29 @@ fun StudySitesScreen(
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
     var remainingMillis by remember { mutableLongStateOf(coolingOffManager.getRemainingMillis()) }
 
-    LaunchedEffect(coolingOffManager) {
+    val siteLockoutManager = remember(context) { StudySiteLockoutManager.getInstance(context) }
+    var isSiteLockoutActive by remember { mutableStateOf(siteLockoutManager.isLocked()) }
+    var siteLockoutRemainingMillis by remember { mutableLongStateOf(siteLockoutManager.getRemainingMillis()) }
+    var siteLockoutReason by remember { mutableStateOf(siteLockoutManager.getLockoutReason()) }
+
+    LaunchedEffect(coolingOffManager, siteLockoutManager) {
         while (true) {
             val active = coolingOffManager.isCoolingOffActive()
             isCoolingOffActive = active
             remainingMillis = if (active) coolingOffManager.getRemainingMillis() else 0L
-            if (active) {
+
+            val siteLocked = siteLockoutManager.isLocked()
+            isSiteLockoutActive = siteLocked
+            siteLockoutRemainingMillis = if (siteLocked) siteLockoutManager.getRemainingMillis() else 0L
+            siteLockoutReason = if (siteLocked) siteLockoutManager.getLockoutReason() else ""
+
+            if (active || siteLocked) {
                 if (showAddDialog) showAddDialog = false
                 if (editingSite != null) {
                     editingSite = null
                 }
-            } else {
+            }
+            if (!active) {
                 coolingOffDialogSite = null
             }
             delay(1000L)
@@ -134,11 +147,11 @@ fun StudySitesScreen(
 
             Button(
                 onClick = {
-                    if (!isCoolingOffActive) {
+                    if (!isCoolingOffActive && !isSiteLockoutActive) {
                         showAddDialog = true
                     }
                 },
-                enabled = !isCoolingOffActive,
+                enabled = !isCoolingOffActive && !isSiteLockoutActive,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GuardGreenContainer,
                     contentColor = GuardGreenText,
@@ -189,6 +202,53 @@ fun StudySitesScreen(
                             text = "$remainingFormatted remaining — Only Guess The Case (GTC) is available during cooling-off",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = Color(0xFFFDE68A),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Study Sites Frequent-Add Lockout Banner (only deleting custom sites allowed)
+        if (isSiteLockoutActive) {
+            val lockoutFormatted = StudySiteLockoutManager.formatRemainingTime(siteLockoutRemainingMillis)
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1215)),
+                border = CardDefaults.outlinedCardBorder().copy(
+                    brush = SolidColor(GuardRed.copy(alpha = 0.6f))
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Study Sites Locked",
+                        tint = GuardRedText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Study Sites Locked · $lockoutFormatted",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = GuardRedText
+                            )
+                        )
+                        Text(
+                            text = siteLockoutReason.ifBlank {
+                                "Too many sites added recently. Only deleting custom sites is allowed until the timer ends."
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color(0xFFFCA5A5),
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp
                             )
@@ -340,20 +400,33 @@ fun StudySitesScreen(
             items(filteredWebsites, key = { it.id }) { site ->
                 val isGtc = isGtcWebsite(site)
                 val isLockedForCoolingOff = isCoolingOffActive && !isGtc
+                val isLockedForSiteBurst = isSiteLockoutActive
+                val isAnyLocked = isLockedForCoolingOff || isLockedForSiteBurst
+                val lockoutFormatted = StudySiteLockoutManager.formatRemainingTime(siteLockoutRemainingMillis)
                 StudySiteCard(
                     website = site,
-                    isLockedForCoolingOff = isLockedForCoolingOff,
-                    coolingOffBadgeText = if (isLockedForCoolingOff) "Cooling off · $remainingFormatted" else null,
-                    isGtcAvailableDuringCoolingOff = isCoolingOffActive && isGtc,
+                    isLockedForCoolingOff = isAnyLocked,
+                    coolingOffBadgeText = when {
+                        isLockedForSiteBurst -> "Locked · $lockoutFormatted"
+                        isLockedForCoolingOff -> "Cooling off · $remainingFormatted"
+                        else -> null
+                    },
+                    isGtcAvailableDuringCoolingOff = !isLockedForSiteBurst && isCoolingOffActive && isGtc,
                     onClick = {
-                        if (isLockedForCoolingOff) {
+                        if (isLockedForSiteBurst) {
+                            Toast.makeText(
+                                context,
+                                "Study Sites locked ($lockoutFormatted remaining) — Only deleting sites is allowed.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else if (isLockedForCoolingOff) {
                             coolingOffDialogSite = site
                         } else {
                             onOpenWebsite(site)
                         }
                     },
                     onLongClick = {
-                        if (!isCoolingOffActive) {
+                        if (!isCoolingOffActive && !isSiteLockoutActive) {
                             editingSite = site
                         }
                     },
@@ -461,7 +534,7 @@ fun StudySitesScreen(
         )
     }
 
-    if (showAddDialog && !isCoolingOffActive) {
+    if (showAddDialog && !isCoolingOffActive && !isSiteLockoutActive) {
         AddStudySiteDialog(
             onDismiss = { showAddDialog = false },
             onAdd = { title, url, note ->
@@ -471,6 +544,12 @@ fun StudySitesScreen(
                     showAddDialog = false
                     Toast.makeText(context, "Added ${title.trim()} successfully", Toast.LENGTH_SHORT).show()
                 } else {
+                    if (siteLockoutManager.isLocked()) {
+                        isSiteLockoutActive = true
+                        siteLockoutRemainingMillis = siteLockoutManager.getRemainingMillis()
+                        siteLockoutReason = siteLockoutManager.getLockoutReason()
+                        showAddDialog = false
+                    }
                     Toast.makeText(context, result.exceptionOrNull()?.message ?: "Failed to add website", Toast.LENGTH_LONG).show()
                 }
             }
@@ -478,7 +557,7 @@ fun StudySitesScreen(
     }
 
     editingSite?.let { target ->
-        if (isCoolingOffActive) {
+        if (isCoolingOffActive || isSiteLockoutActive) {
             editingSite = null
             return@let
         }
