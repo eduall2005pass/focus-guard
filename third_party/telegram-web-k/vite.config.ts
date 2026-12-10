@@ -258,6 +258,10 @@ function __waitForPreloadedCss(link, dep) {
 }
 
 export default defineConfig({
+  // Visible to the page and to its workers, where the MTProto API manager runs.
+  define: {
+    'import.meta.env.VITE_FOCUS_STUDY': JSON.stringify(process.env.TWEB_FOCUS_STUDY === '1')
+  },
   plugins: [
     // devtools({
     //   /* features options - all disabled by default */

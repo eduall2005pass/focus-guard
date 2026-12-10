@@ -14,6 +14,7 @@ import MTPNetworker, {MTMessage} from '@lib/mtproto/networker';
 import {ConnectionType, constructTelegramWebSocketUrl, DcConfigurator, TransportType} from '@lib/mtproto/dcConfigurator';
 import isValidDcId from '@lib/mtproto/isValidDcId';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
+import {isFocusStudyApiMethodBlocked} from '@lib/focusStudyApiGuard';
 import App from '@config/app';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {IDB} from '@lib/files/idb';
@@ -699,6 +700,18 @@ export class ApiManager extends ApiManagerMethods {
     } */
 
     const deferred = deferredPromise<MethodDeclMap[T]['res']>();
+
+    // Focus Guard study build: global search and discovery never leave the device.
+    if(isFocusStudyApiMethodBlocked(method)) {
+      const error = {
+        type: 'FOCUS_GUARD_BLOCKED',
+        code: 403,
+        handled: true
+      } as unknown as ApiError;
+      deferred.reject(error);
+      deferred.catch(noop);
+      return deferred;
+    }
 
     let {afterMessageId, prepareTempMessageId} = options;
     if(prepareTempMessageId) {
