@@ -1,7 +1,6 @@
 package com.focusguard.study.ui
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -53,8 +52,8 @@ import com.focusguard.ui.theme.GuardGreenText
 import java.io.ByteArrayOutputStream
 
 /**
- * Reads a local .html / .htm file the user picked (Storage Access Framework) and shows it
- * in a locked-down WebView.
+ * Opens a local .html / .htm file when the user taps it in a file manager (ACTION_VIEW) and
+ * shows it in a locked-down WebView.
  *
  * Safety model (this is a parental-control / focus app, so a local file must not become a
  * way to reach the open web):
@@ -71,14 +70,6 @@ class LocalHtmlReaderActivity : ComponentActivity() {
 
     companion object {
         private const val MAX_BYTES = 8 * 1024 * 1024 // 8 MB
-
-        fun start(context: android.content.Context, uri: Uri) {
-            val intent = Intent(context, LocalHtmlReaderActivity::class.java).apply {
-                data = uri
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(intent)
-        }
     }
 
     private sealed interface LoadState {
@@ -94,8 +85,8 @@ class LocalHtmlReaderActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val uri = intent?.data
-        if (uri == null) {
-            Toast.makeText(this, "No HTML file selected", Toast.LENGTH_SHORT).show()
+        if (uri == null || !isAcceptableUri(uri)) {
+            Toast.makeText(this, "Can't open this file", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -146,13 +137,39 @@ class LocalHtmlReaderActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * This activity is exported (file managers / other apps send ACTION_VIEW), so the incoming
+     * URI is untrusted: only content:// and file:// are accepted, and file:// must not point
+     * into this app's own private storage (databases, prefs, PIN data, ...).
+     */
+    private fun isAcceptableUri(uri: Uri): Boolean {
+        return when (uri.scheme?.lowercase(java.util.Locale.US)) {
+            "content" -> true
+            "file" -> {
+                val path = uri.path ?: return false
+                try {
+                    val canonical = java.io.File(path).canonicalPath
+                    val privateRoots = listOfNotNull(
+                        applicationInfo.dataDir,
+                        applicationInfo.deviceProtectedDataDir
+                    ).map { java.io.File(it).canonicalPath }
+                    privateRoots.none { canonical == it || canonical.startsWith("$it/") }
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            else -> false
+        }
+    }
+
     private fun queryDisplayName(uri: Uri): String {
-        return try {
+        val fromProvider = try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         } catch (_: Exception) {
             null
-        } ?: "HTML file"
+        }
+        return fromProvider ?: uri.lastPathSegment?.substringAfterLast('/') ?: "HTML file"
     }
 
     @Composable

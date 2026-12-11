@@ -201,12 +201,35 @@
             </intent-filter>
         </activity>
 
-        <!-- Offline reader for user-picked local HTML files (network blocked, not exported) -->
+        <!-- Offline reader: opens local .html files tapped in a file manager (network blocked) -->
         <activity
             android:name=".study.ui.LocalHtmlReaderActivity"
-            android:exported="false"
-            android:label="Local HTML Reader"
-            android:theme="@style/Theme.FocusGuard" />
+            android:exported="true"
+            android:label="Focus Guard HTML Reader"
+            android:theme="@style/Theme.FocusGuard">
+            <!-- File managers usually send content:// with a MIME type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/xhtml+xml" />
+            </intent-filter>
+            <!-- Some file managers send no MIME type, only the file name -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.html" />
+                <data android:pathPattern=".*\\.htm" />
+                <data android:pathPattern=".*\\..*\\.html" />
+                <data android:pathPattern=".*\\..*\\.htm" />
+            </intent-filter>
+        </activity>
 
         <!-- Device Owner Provisioning Mode Activity -->
         <activity
