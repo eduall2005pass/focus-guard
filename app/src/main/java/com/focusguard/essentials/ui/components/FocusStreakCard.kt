@@ -45,6 +45,7 @@ private const val KEY_ORIGIN_DATE = "streak_origin_date"
 @Composable
 fun FocusStreakCard(
     selectedDate: String,
+    onOpenFullReport: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -163,6 +164,7 @@ fun FocusStreakCard(
             .clip(RoundedCornerShape(20.dp))
             .background(WarmIvorySurface)
             .border(1.dp, WarmCardBorder, RoundedCornerShape(20.dp))
+            .clickable { onOpenFullReport() }
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

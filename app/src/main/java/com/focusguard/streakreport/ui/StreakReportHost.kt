@@ -1,0 +1,353 @@
+package com.focusguard.streakreport.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.focusguard.streakreport.data.StreakRepository
+import com.focusguard.streakreport.logic.StreakAnalysis
+import com.focusguard.streakreport.logic.StringsBn.t
+import com.focusguard.streakreport.model.*
+import com.focusguard.streakreport.notifications.ReminderScheduler
+import com.focusguard.streakreport.ui.theme.*
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable
+fun StreakReportHost(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val repo = remember(context) { StreakRepository(context) }
+    var data by remember { mutableStateOf(repo.load()) }
+    var activeTab by remember { mutableStateOf("home") }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    var viewMonth by remember { mutableStateOf(YearMonth.from(today)) }
+
+    var showNotWell by remember { mutableStateOf(false) }
+    var logFormType by remember { mutableStateOf<String?>(null) }
+    var showSos by remember { mutableStateOf(false) }
+    var showPlanSheet by remember { mutableStateOf(false) }
+    var showPinSheet by remember { mutableStateOf(false) }
+    var locked by remember { mutableStateOf(data.cfg.pinHash != null) }
+
+    LaunchedEffect(Unit) {
+        ReminderScheduler.ensureChannel(context)
+        ReminderScheduler.syncAlarms(context)
+    }
+
+    BackHandler {
+        when {
+            showNotWell -> showNotWell = false
+            logFormType != null -> logFormType = null
+            showSos -> showSos = false
+            showPlanSheet -> showPlanSheet = false
+            showPinSheet -> showPinSheet = false
+            activeTab != "home" -> activeTab = "home"
+            else -> onBack()
+        }
+    }
+
+    fun updateData(transform: (AppData) -> AppData) {
+        val next = transform(data)
+        data = next
+        repo.save(next)
+    }
+
+    fun activateStopAndRecovery(cur: AppData, dateStr: String): AppData {
+        val rec = cur.recovery
+        val newBest = if (rec.startDate != null) {
+            val elapsed = ((StreakAnalysis.dayDiff(rec.startDate, dateStr) ?: 0) + 1).coerceIn(1, 7)
+            maxOf(rec.bestDays, elapsed)
+        } else rec.bestDays
+        return cur.copy(
+            recovery = rec.copy(
+                startDate = dateStr,
+                bestDays = newBest,
+                stopModeUntil = System.currentTimeMillis() + 2 * 3600_000L,
+                stopChecks = listOf(false, false, false)
+            )
+        )
+    }
+
+    val notiPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) ReminderScheduler.syncAlarms(context)
+    }
+    fun requestNotiPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notiPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(repo.exportBackupJson(data).toByteArray()) }
+                Toast.makeText(context, t(data.cfg.lang, "Backup saved.", "ব্যাকআপ সেভ হয়েছে।"), Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {}
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
+                val merged = repo.importBackupJson(data, raw)
+                if (merged != null) {
+                    data = merged
+                    repo.save(merged)
+                    Toast.makeText(context, t(data.cfg.lang, "Backup restored.", "ব্যাকআপ ফিরে এসেছে।"), Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Not a valid StreakReport backup.", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    val todayStr = today.toString()
+    val analysis = remember(data, todayStr) { StreakAnalysis.analyze(data, todayStr) }
+    val forecast = remember(data, analysis, todayStr) {
+        val target = today.plusDays(1).toString()
+        StreakAnalysis.forecast(target, data.checkins[todayStr], data.days, analysis.observations)
+    }
+
+    val lang = data.cfg.lang
+    val actsList = data.cfg.acts.ifEmpty { Constants.ACTS }
+    val locale = if (lang == "bn") Locale("bn", "BD") else Locale("en", "GB")
+    val dateHeader = remember(today, lang) { today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)) }
+
+    StreakReportTheme {
+        Box(modifier.fillMaxSize().background(SrBg)) {
+            Scaffold(
+                containerColor = SrBg,
+                topBar = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = SrText)
+                            }
+                            Column {
+                                Text("StreakReport", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SrText)
+                                Text(dateHeader, color = SrMute, fontSize = 12.sp)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SrButton(t(lang, "বাংলা", "English")) {
+                                updateData { it.copy(cfg = it.cfg.copy(lang = if (lang == "en") "bn" else "en")) }
+                            }
+                            SrButton(t(lang, "Urge help", "সাহায্য"), amber = true) { showSos = true }
+                        }
+                    }
+                },
+                bottomBar = {
+                    NavigationBar(containerColor = SrCard, contentColor = SrMute) {
+                        val items = listOf(
+                            Triple("home", t(lang, "Today", "আজ"), Icons.Outlined.Home),
+                            Triple("insights", t(lang, "Insights", "বিশ্লেষণ"), Icons.Outlined.BarChart),
+                            Triple("notes", t(lang, "Notes", "নোট"), Icons.Outlined.Description),
+                            Triple("settings", t(lang, "Settings", "সেটিংস"), Icons.Outlined.Settings)
+                        )
+                        items.forEach { (id, lbl, icon) ->
+                            val sel = activeTab == id
+                            NavigationBarItem(
+                                selected = sel,
+                                onClick = { activeTab = id },
+                                icon = { Icon(icon, contentDescription = lbl) },
+                                label = { Text(lbl, fontSize = 11.5.sp) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = SrGreen,
+                                    selectedTextColor = SrGreen,
+                                    unselectedIconColor = SrMute,
+                                    unselectedTextColor = SrMute,
+                                    indicatorColor = SrGreen.copy(alpha = 0.12f)
+                                )
+                            )
+                        }
+                    }
+                }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    when (activeTab) {
+                        "home" -> HomeScreen(
+                            data = data, analysis = analysis, forecast = forecast,
+                            today = today, viewMonth = viewMonth, onChangeMonth = { viewMonth = it },
+                            onToggleDay = { k, v ->
+                                updateData { cur ->
+                                    val nextDays = cur.days.toMutableMap()
+                                    if (v == null) nextDays.remove(k) else nextDays[k] = v
+                                    var next = cur.copy(days = nextDays)
+                                    if (v == "x" && k == todayStr) next = activateStopAndRecovery(next, k)
+                                    next
+                                }
+                            },
+                            onOpenRelapseForm = { logFormType = "fall" },
+                            onOpenNotWell = { showNotWell = true },
+                            onToggleStopCheck = { idx ->
+                                updateData { cur ->
+                                    val chks = cur.recovery.stopChecks.toMutableList()
+                                    while (chks.size <= idx) chks.add(false)
+                                    chks[idx] = !chks[idx]
+                                    cur.copy(recovery = cur.recovery.copy(stopChecks = chks))
+                                }
+                            },
+                            onEndStopMode = { updateData { it.copy(recovery = it.recovery.copy(stopModeUntil = 0L)) } },
+                            onStartRecovery = { updateData { it.copy(recovery = it.recovery.copy(startDate = todayStr)) } },
+                            onSetRecoveryEnergy = { e ->
+                                updateData { cur ->
+                                    val dl = cur.recovery.dailyLogs.toMutableMap()
+                                    val existing = dl[todayStr] ?: RecoveryDailyLog()
+                                    dl[todayStr] = existing.copy(energy = e)
+                                    cur.copy(recovery = cur.recovery.copy(dailyLogs = dl))
+                                }
+                            },
+                            onToggleRecoveryTask = { idx ->
+                                updateData { cur ->
+                                    val dl = cur.recovery.dailyLogs.toMutableMap()
+                                    val existing = dl[todayStr] ?: RecoveryDailyLog()
+                                    val ts = existing.tasks.toMutableList()
+                                    while (ts.size <= idx) ts.add(false)
+                                    ts[idx] = !ts[idx]
+                                    dl[todayStr] = existing.copy(tasks = ts)
+                                    cur.copy(recovery = cur.recovery.copy(dailyLogs = dl))
+                                }
+                            },
+                            onSaveCheckin = { ci ->
+                                updateData { cur -> cur.copy(checkins = cur.checkins + (todayStr to ci)) }
+                            },
+                            onToggleDailyNoti = {
+                                requestNotiPermissionIfNeeded()
+                                updateData { cur -> cur.copy(cfg = cur.cfg.copy(dailyNotiEnabled = !cur.cfg.dailyNotiEnabled)) }
+                                ReminderScheduler.syncAlarms(context)
+                            },
+                            onLogReturn = { task, mins, target ->
+                                updateData { cur -> cur.copy(returns = cur.returns + ReturnEntry(java.time.Instant.now().toString(), task, mins, target)) }
+                            },
+                            onLogRest = { reason, result ->
+                                updateData { cur -> cur.copy(rests = cur.rests + RestEntry(java.time.Instant.now().toString(), reason, result)) }
+                            }
+                        )
+                        "insights" -> InsightsScreen(
+                            data = data, analysis = analysis, forecast = forecast, today = today,
+                            onSetPeakNoti = { enabled, hour ->
+                                if (enabled) requestNotiPermissionIfNeeded()
+                                updateData { cur -> cur.copy(cfg = cur.cfg.copy(peakNotiEnabled = enabled, peakNotiHour = hour)) }
+                                ReminderScheduler.syncAlarms(context)
+                            }
+                        )
+                        "notes" -> NotesScreen(
+                            data = data,
+                            onAddFall = { logFormType = "fall" },
+                            onAddUrge = { logFormType = "urge" },
+                            onDeleteNote = { id -> updateData { cur -> cur.copy(log = cur.log.filterNot { it.id == id }) } }
+                        )
+                        "settings" -> SettingsScreen(
+                            data = data,
+                            onOpenPlanSheet = { showPlanSheet = true },
+                            onOpenPinSheet = { showPinSheet = true },
+                            onExportBackup = { exportLauncher.launch("streakreport-backup.json") },
+                            onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            onAddPlanRule = { rule -> updateData { cur -> cur.copy(cfg = cur.cfg.copy(plans = cur.cfg.plans + rule)) } },
+                            onDeletePlanRule = { idx -> updateData { cur -> cur.copy(cfg = cur.cfg.copy(plans = cur.cfg.plans.filterIndexed { i, _ -> i != idx })) } }
+                        )
+                    }
+                }
+            }
+
+            if (showNotWell) {
+                NotFeelingWellSheet(
+                    lang = lang,
+                    onDismiss = { showNotWell = false },
+                    onFinish = { entry ->
+                        showNotWell = false
+                        updateData { cur ->
+                            var next = cur.copy(highrisk = cur.highrisk + entry)
+                            if (entry.outcome == "happened") {
+                                next = next.copy(days = next.days + (entry.date to "x"))
+                                next = activateStopAndRecovery(next, entry.date)
+                            }
+                            next
+                        }
+                    }
+                )
+            }
+            if (logFormType != null) {
+                LogFormSheet(
+                    lang = lang, type = logFormType!!, actsList = actsList,
+                    onDismiss = { logFormType = null },
+                    onSave = { entry ->
+                        val tType = logFormType
+                        logFormType = null
+                        updateData { cur ->
+                            var next = cur.copy(log = cur.log + entry)
+                            if (tType == "fall") {
+                                next = next.copy(days = next.days + (entry.date to "x"))
+                                next = activateStopAndRecovery(next, entry.date)
+                            }
+                            next
+                        }
+                    }
+                )
+            }
+            if (showSos) {
+                SosHelpSheet(
+                    lang = lang, actsList = actsList, letter = data.cfg.letter,
+                    onClose = { showSos = false },
+                    onGotThrough = { showSos = false; logFormType = "urge" }
+                )
+            }
+            if (showPlanSheet) {
+                UrgePlanSheet(
+                    lang = lang, actsList = actsList, letter = data.cfg.letter,
+                    onCancel = { showPlanSheet = false },
+                    onSave = { newActs, newLetter ->
+                        showPlanSheet = false
+                        updateData { cur -> cur.copy(cfg = cur.cfg.copy(acts = newActs, letter = newLetter)) }
+                    }
+                )
+            }
+            if (showPinSheet) {
+                PinSetupSheet(
+                    lang = lang, hasPin = data.cfg.pinHash != null,
+                    onCancel = { showPinSheet = false },
+                    onTurnOff = {
+                        showPinSheet = false
+                        updateData { cur -> cur.copy(cfg = cur.cfg.copy(pinHash = null)) }
+                    },
+                    onSavePin = { pin ->
+                        showPinSheet = false
+                        updateData { cur -> cur.copy(cfg = cur.cfg.copy(pinHash = StreakRepository.sha256Pin(pin))) }
+                    }
+                )
+            }
+            val pinHash = data.cfg.pinHash
+            if (locked && pinHash != null) {
+                LockOverlay(lang = lang, pinHash = pinHash) { locked = false }
+            }
+        }
+    }
+}
