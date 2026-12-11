@@ -201,6 +201,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Offline reader for user-picked local HTML files (network blocked, not exported) -->
+        <activity
+            android:name=".study.ui.LocalHtmlReaderActivity"
+            android:exported="false"
+            android:label="Local HTML Reader"
+            android:theme="@style/Theme.FocusGuard" />
+
         <!-- Device Owner Provisioning Mode Activity -->
         <activity
             android:name=".receiver.GetProvisioningModeActivity"

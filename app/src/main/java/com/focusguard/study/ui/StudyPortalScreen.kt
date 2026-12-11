@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -880,6 +882,69 @@ private fun StudyPortalHomeContent(
         }
 
 
+
+        // Local HTML reader: open a downloaded .html/.htm file fully offline
+        val localContext = LocalContext.current
+        val htmlPicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                LocalHtmlReaderActivity.start(localContext, uri)
+            }
+        }
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .background(GuardGreenContainer, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Description,
+                        contentDescription = null,
+                        tint = GuardGreenText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Local HTML Reader",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    )
+                    Text(
+                        text = "Open a saved .html file offline. Links and network are blocked.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.sp,
+                            color = TextMuted
+                        )
+                    )
+                }
+                Button(
+                    onClick = {
+                        htmlPicker.launch(arrayOf("text/html", "application/xhtml+xml"))
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GuardGreenContainer,
+                        contentColor = GuardGreenText
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Open", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+            }
+        }
 
         // Discreet Explicit Filter & Domain Blocklist Card (NO WORD LIST DISPLAYED)
         Card(
