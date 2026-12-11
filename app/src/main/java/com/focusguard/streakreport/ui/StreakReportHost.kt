@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.ui.components.CompactNavBar
+import com.focusguard.ui.components.CompactNavItem
 import com.focusguard.streakreport.data.StreakRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -226,7 +228,7 @@ fun StreakReportHost(
                 bottomBar = {
                     Column(Modifier.background(SrCard)) {
                         HorizontalDivider(color = SrLine, thickness = 1.dp)
-                        NavigationBar(containerColor = SrCard, contentColor = SrMute, tonalElevation = 0.dp) {
+                        CompactNavBar(containerColor = SrCard) {
                             val items = listOf(
                                 Triple("home", t(lang, "Today", "আজ"), Icons.Outlined.Home),
                                 Triple("insights", t(lang, "Insights", "বিশ্লেষণ"), Icons.Outlined.BarChart),
@@ -234,20 +236,15 @@ fun StreakReportHost(
                                 Triple("settings", t(lang, "Settings", "সেটিংস"), Icons.Outlined.Settings)
                             )
                             items.forEach { (id, lbl, icon) ->
-                                val sel = activeTab == id
-                                NavigationBarItem(
-                                    selected = sel,
+                                CompactNavItem(
+                                    selected = activeTab == id,
                                     onClick = { activeTab = id },
-                                    icon = { Icon(icon, contentDescription = lbl) },
-                                    label = { Text(lbl, fontSize = 11.5.sp, maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = SrGreen,
-                                        selectedTextColor = SrGreen,
-                                        unselectedIconColor = SrMute,
-                                        unselectedTextColor = SrMute,
-                                        indicatorColor = Color.Transparent
-                                    )
-                                )
+                                    label = lbl,
+                                    selectedColor = SrGreen,
+                                    unselectedColor = SrMute
+                                ) {
+                                    Icon(icon, contentDescription = null)
+                                }
                             }
                         }
                     }

@@ -14,6 +14,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import com.focusguard.ui.components.CompactNavBar
+import com.focusguard.ui.components.CompactNavItem
+import com.focusguard.essentials.ui.EssentialsNavigationTab
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dashboard
@@ -141,6 +145,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val pinManager = remember { SecurityPinManager(this@MainActivity) }
             val studyWebsiteRegistry = remember { StudyWebsiteRegistry(this@MainActivity) }
+            var essentialsStartTab by remember { mutableStateOf(EssentialsNavigationTab.HOME) }
             var isPinSet by remember { mutableStateOf(pinManager.isPinSet()) }
 
             if (!isPinSet) {
@@ -171,6 +176,10 @@ class MainActivity : ComponentActivity() {
                     AppScreenMode.DAILY_ESSENTIALS -> {
                         DailyEssentialsMainHost(
                             repository = dailyEssentialsRepo,
+                            initialTab = essentialsStartTab,
+                            onInitialTabConsumed = {
+                                essentialsStartTab = EssentialsNavigationTab.HOME
+                            },
                             onOpenFocusGuardStatus = {
                                 initialSecurityTabIndex = 0
                                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
@@ -195,6 +204,10 @@ class MainActivity : ComponentActivity() {
                                 initialTabIndex = initialSecurityTabIndex,
                                 pinManager = pinManager,
                                 onBackToEssentials = {
+                                    currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
+                                },
+                                onOpenStreakReport = {
+                                    essentialsStartTab = EssentialsNavigationTab.STREAK_REPORT
                                     currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
                                 },
                                 onOpenWebsite = { website ->
@@ -436,6 +449,7 @@ class MainActivity : ComponentActivity() {
         initialTabIndex: Int = 0,
         pinManager: SecurityPinManager,
         onBackToEssentials: () -> Unit,
+        onOpenStreakReport: () -> Unit,
         onOpenWebsite: (ApprovedWebsite) -> Unit
     ) {
         var selectedTabIndex by remember(initialTabIndex) { mutableStateOf(initialTabIndex.coerceIn(0, 1)) }
@@ -506,66 +520,55 @@ class MainActivity : ComponentActivity() {
                 }
             },
             bottomBar = {
-                NavigationBar(
-                    containerColor = DarkSurface,
-                    contentColor = TextPrimary
-                ) {
-                    // 1. Daily Essentials
-                    NavigationBarItem(
+                CompactNavBar(containerColor = DarkSurface) {
+                    CompactNavItem(
                         selected = false,
                         onClick = onBackToEssentials,
-                        icon = {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_focus_guard_leaf),
-                                contentDescription = "Daily",
-                                modifier = Modifier.size(22.dp)
-                            )
-                        },
-                        label = { Text("Daily", maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = GuardGreenText,
-                            selectedTextColor = GuardGreenText,
-                            indicatorColor = GuardGreenContainer,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
+                        label = "Daily",
+                        selectedColor = GuardGreenText,
+                        unselectedColor = TextMuted,
+                        indicatorColor = GuardGreenContainer
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_focus_guard_leaf),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
                         )
-                    )
-
-                    // 2. Status
-                    NavigationBarItem(
+                    }
+                    CompactNavItem(
+                        selected = false,
+                        onClick = onOpenStreakReport,
+                        label = "Streak",
+                        selectedColor = GuardGreenText,
+                        unselectedColor = TextMuted,
+                        indicatorColor = GuardGreenContainer
+                    ) {
+                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null)
+                    }
+                    CompactNavItem(
                         selected = selectedTabIndex == 0,
                         onClick = { selectedTabIndex = 0 },
-                        icon = { Icon(Icons.Default.Shield, contentDescription = "Status") },
-                        label = { Text("Status", maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = GuardGreenText,
-                            selectedTextColor = GuardGreenText,
-                            indicatorColor = GuardGreenContainer,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
-                        )
-                    )
-
-                    // 3. Study Sites (BoiMate, Medical Contents, GTC...)
-                    NavigationBarItem(
+                        label = "Status",
+                        selectedColor = GuardGreenText,
+                        unselectedColor = TextMuted,
+                        indicatorColor = GuardGreenContainer
+                    ) {
+                        Icon(Icons.Default.Shield, contentDescription = null)
+                    }
+                    CompactNavItem(
                         selected = selectedTabIndex == 1,
                         onClick = {
                             selectedTabIndex = 1
                             showTelegramInStudySites = false
                             isWebViewMode = false
                         },
-                        icon = { Icon(Icons.Default.School, contentDescription = "Study Sites") },
-                        label = { Text("Study Sites", maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = GuardGreenText,
-                            selectedTextColor = GuardGreenText,
-                            indicatorColor = GuardGreenContainer,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
-                        )
-                    )
-
-
+                        label = "Study Sites",
+                        selectedColor = GuardGreenText,
+                        unselectedColor = TextMuted,
+                        indicatorColor = GuardGreenContainer
+                    ) {
+                        Icon(Icons.Default.School, contentDescription = null)
+                    }
                 }
             },
             containerColor = DarkBackground

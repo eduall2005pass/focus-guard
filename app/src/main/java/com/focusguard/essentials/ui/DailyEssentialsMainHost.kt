@@ -71,9 +71,12 @@ fun DailyEssentialsMainHost(
     onOpenStudyWebsite: (ApprovedWebsite) -> Unit = {},
     onOpenStudySitesTab: () -> Unit = {},
     pinManager: SecurityPinManager? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialTab: EssentialsNavigationTab = EssentialsNavigationTab.HOME,
+    onInitialTabConsumed: () -> Unit = {}
 ) {
-    var currentTab by remember { mutableStateOf(EssentialsNavigationTab.HOME) }
+    var currentTab by remember { mutableStateOf(initialTab) }
+    LaunchedEffect(Unit) { onInitialTabConsumed() }
     var selectedDate by remember {
         mutableStateOf(LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
     }
