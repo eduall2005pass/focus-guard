@@ -183,6 +183,18 @@ fun StreakReportHost(
         StreakAnalysis.forecast(target, data.checkins[todayStr], data.days, analysis.observations)
     }
 
+    // Same rule DailyEssentialsMainHost uses to open StreakReport for the 10:40 PM check-in.
+    var nowTime by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowTime = LocalTime.now()
+        }
+    }
+    val requiresDailyCheckin = data.cfg.dailyNotiEnabled &&
+        !nowTime.isBefore(LocalTime.of(22, 40)) &&
+        !data.checkins.containsKey(todayStr)
+
     val lang = data.cfg.lang
     val actsList = data.cfg.acts.ifEmpty { Constants.ACTS }
     val locale = if (lang == "bn") Locale("bn", "BD") else Locale("en", "GB")

@@ -59,7 +59,7 @@ class StreakRepository(private val context: Context) {
 
         val originDate = originIso?.let { StreakAnalysis.parseDate(it) }
         if (originDate != null && !originDate.isAfter(today)) {
-            var cur = originDate
+            var cur: LocalDate = originDate
             while (cur.isBefore(today)) {
                 val iso = cur.toString()
                 if (merged[iso] == null && iso !in resetDates) {

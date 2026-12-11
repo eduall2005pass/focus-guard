@@ -43,6 +43,7 @@ fun DailyEssentialsScreen(
     onDateChanged: (String) -> Unit,
     onNavigateToMonthlyReport: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenStreakReport: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
