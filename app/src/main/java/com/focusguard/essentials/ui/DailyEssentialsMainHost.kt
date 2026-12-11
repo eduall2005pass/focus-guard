@@ -41,6 +41,7 @@ import com.focusguard.essentials.ui.components.StudyResourcesCard
 import com.focusguard.essentials.ui.screens.DailyEssentialsScreen
 import com.focusguard.essentials.ui.screens.MonthlyReportScreen
 import com.focusguard.essentials.ui.screens.ReadingLibraryScreen
+import com.focusguard.streakreport.ui.StreakReportHost
 import com.focusguard.essentials.ui.theme.*
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.ui.components.EnterSecurityPinDialog
@@ -59,7 +60,8 @@ enum class EssentialsNavigationTab {
     HOME,
     REPORT,
     LIBRARY,
-    PROFILE
+    PROFILE,
+    STREAK_REPORT
 }
 
 @Composable
@@ -95,7 +97,7 @@ fun DailyEssentialsMainHost(
 
     Scaffold(
         bottomBar = {
-            EssentialsBottomNavBar(
+            if (currentTab != EssentialsNavigationTab.STREAK_REPORT) EssentialsBottomNavBar(
                 currentTab = currentTab,
                 onTabSelected = { tab ->
                     currentTab = tab
@@ -125,6 +127,9 @@ fun DailyEssentialsMainHost(
                         },
                         onOpenSettings = {
                             showSettingsSheet = true
+                        },
+                        onOpenStreakReport = {
+                            currentTab = EssentialsNavigationTab.STREAK_REPORT
                         }
                     )
                 }
@@ -168,6 +173,12 @@ fun DailyEssentialsMainHost(
                             }
                         },
                         pinManager = pinManager
+                    )
+                }
+
+                EssentialsNavigationTab.STREAK_REPORT -> {
+                    StreakReportHost(
+                        onBack = { currentTab = EssentialsNavigationTab.HOME }
                     )
                 }
             }

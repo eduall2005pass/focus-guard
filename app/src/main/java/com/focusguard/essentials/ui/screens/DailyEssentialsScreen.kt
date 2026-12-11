@@ -490,7 +490,7 @@ fun DailyEssentialsScreen(
         // ========================================================
         // G. FOCUS STREAK CARD
         // ========================================================
-        FocusStreakCard(selectedDate = selectedDate)
+        FocusStreakCard(selectedDate = selectedDate, onOpenFullReport = onOpenStreakReport)
 
         Spacer(modifier = Modifier.height(16.dp))
     }
