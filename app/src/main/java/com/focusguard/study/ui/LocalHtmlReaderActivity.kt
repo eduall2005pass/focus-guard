@@ -60,7 +60,7 @@ import java.io.ByteArrayOutputStream
  *  - all network loads are blocked ([WebSettings.setBlockNetworkLoads]);
  *  - every navigation away from the document is cancelled, links never open;
  *  - file:// and content:// access from the page are disabled;
- *  - JavaScript is OFF by default, the reader can opt in per file with the toggle;
+ *  - JavaScript is ON by default (the page still cannot reach the network), the toggle can turn it off;
  *  - the file is only read through the URI the user granted, size is capped.
  *
  * Self-contained HTML (inline CSS, data: URI images) renders fully. Relative assets such as
@@ -174,7 +174,7 @@ class LocalHtmlReaderActivity : ComponentActivity() {
 
     @Composable
     private fun ReaderBody(displayName: String, loadState: LoadState, onBack: () -> Unit) {
-        var scriptsEnabled by remember { mutableStateOf(false) }
+        var scriptsEnabled by remember { mutableStateOf(true) }
 
         Row(
             modifier = Modifier
