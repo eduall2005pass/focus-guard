@@ -8,6 +8,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,7 +45,6 @@ fun HomeScreen(
     onOpenRelapseForm: () -> Unit,
     onOpenNotWell: () -> Unit,
     onToggleStopCheck: (Int) -> Unit,
-    onEndStopMode: () -> Unit,
     onStartRecovery: () -> Unit,
     onSetRecoveryEnergy: (Int) -> Unit,
     onToggleRecoveryTask: (Int) -> Unit,
@@ -129,8 +131,7 @@ fun HomeScreen(
                             SrTaskRow(lbl, data.recovery.stopChecks.getOrElse(idx) { false }) { onToggleStopCheck(idx) }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    SrButton(t(lang, "End protection early", "আগেই বন্ধ করুন"), modifier = Modifier.fillMaxWidth()) { onEndStopMode() }
+
                 }
             }
         }
@@ -138,9 +139,9 @@ fun HomeScreen(
         // 2. Today's Warnings
         val warnings = buildList {
             val dSince = analysis.daysSinceLastFall
-            if (dSince != null && dSince in 0..2) {
-                add(t(lang, "A relapse happened within the last 2 days—repeat risk is highest right now.", "গত ২ দিনের মধ্যে রিল্যাপ্স হয়েছে—এখন আবার হওয়ার ঝুঁকি সবচেয়ে বেশি।"))
-            } else if (dSince != null && dSince in 3..7) {
+            if (dSince != null && dSince in 0..3) {
+                add(t(lang, "A relapse happened within the last 3 days—repeat risk is highest right now.", "গত ৩ দিনের মধ্যে রিল্যাপ্স হয়েছে—এখন আবার হওয়ার ঝুঁকি সবচেয়ে বেশি।"))
+            } else if (dSince != null && dSince in 4..7) {
                 add(t(lang, "Day $dSince of the 7-day post-relapse recovery window. Protect your energy and stay out of bed when tired.", "রিল্যাপ্সের পর ৭ দিনের রিকভারি উইন্ডোর $dSince নম্বর দিন। ক্লান্ত থাকলে বিছানা ছাড়ুন।"))
             }
             if (analysis.cycleWindow?.inWindow == true) {
@@ -238,14 +239,16 @@ fun HomeScreen(
                     SrButton(
                         t(lang, "Clean today", "আজ ক্লিন"),
                         modifier = Modifier.weight(1f),
-                        primary = data.days[todayStr] == "c"
+                        primary = data.days[todayStr] == "c",
+                        leadingIcon = Icons.Default.Check
                     ) {
                         onToggleDay(todayStr, if (data.days[todayStr] == "c") null else "c")
                     }
                     SrButton(
                         t(lang, "Relapsed", "রিল্যাপ্স"),
                         modifier = Modifier.weight(1f),
-                        danger = data.days[todayStr] == "x"
+                        danger = data.days[todayStr] == "x",
+                        leadingIcon = Icons.Default.Close
                     ) {
                         val was = data.days[todayStr] == "x"
                         onToggleDay(todayStr, if (was) null else "x")
@@ -576,7 +579,7 @@ fun HomeScreen(
                         )
                     }
                     SrButton(
-                        if (data.cfg.dailyNotiEnabled) t(lang, "9 PM Alert: ON", "রাত ৯টা: চালু") else t(lang, "9 PM Alert: OFF", "রাত ৯টা: বন্ধ"),
+                        if (data.cfg.dailyNotiEnabled) t(lang, "10:40 PM Alert: ON", "রাত ১০:৪০: চালু") else t(lang, "10:40 PM Alert: OFF", "রাত ১০:৪০: বন্ধ"),
                         modifier = Modifier.weight(1f),
                         active = data.cfg.dailyNotiEnabled
                     ) { onToggleDailyNoti() }
@@ -663,8 +666,14 @@ fun HomeScreen(
                                             .aspectRatio(1f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(when (v) { "c" -> SrGreen; "x" -> SrRed.copy(alpha = 0.16f); else -> SrTile })
-                                            .then(if (v == "x") Modifier.border(1.dp, SrRed, RoundedCornerShape(10.dp)) else Modifier)
-                                            .then(if (isToday) Modifier.border(2.dp, SrText, RoundedCornerShape(10.dp)) else Modifier)
+                                            .then(
+                                                when {
+                                                    v == "x" && isToday -> Modifier.border(2.dp, SrRed, RoundedCornerShape(10.dp))
+                                                    isToday -> Modifier.border(2.dp, SrText, RoundedCornerShape(10.dp))
+                                                    v == "x" -> Modifier.border(1.dp, SrRed, RoundedCornerShape(10.dp))
+                                                    else -> Modifier
+                                                }
+                                            )
                                             .clickable(enabled = !future) {
                                                 val nextV = when (v) { null -> "c"; "c" -> "x"; else -> null }
                                                 onToggleDay(k, nextV)

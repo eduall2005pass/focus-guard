@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -220,6 +222,9 @@ fun SrButton(
     amber: Boolean = false,
     active: Boolean = false,
     enabled: Boolean = true,
+    pill: Boolean = false,
+    compact: Boolean = false,
+    leadingIcon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     val bg = when {
@@ -243,11 +248,12 @@ fun SrButton(
         active -> SrGreen
         else -> SrLine
     }
+    val pad = if (compact) PaddingValues(horizontal = 12.dp, vertical = 6.dp) else PaddingValues(horizontal = 12.dp, vertical = 11.dp)
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
+        modifier = if (compact) modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp) else modifier,
+        shape = RoundedCornerShape(if (pill) 99.dp else 10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = bg,
             contentColor = fg,
@@ -255,8 +261,18 @@ fun SrButton(
             disabledContentColor = fg.copy(alpha = 0.35f)
         ),
         border = BorderStroke(1.dp, border),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp)
+        contentPadding = pad
     ) {
-        Text(text, fontWeight = if (primary || danger || amber || active) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp)
+        if (leadingIcon != null) {
+            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(if (compact) 15.dp else 17.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            text,
+            fontWeight = if (primary || danger || amber || active) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = if (compact) 12.5.sp else 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

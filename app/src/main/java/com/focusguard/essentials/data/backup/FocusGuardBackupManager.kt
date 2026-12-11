@@ -171,10 +171,14 @@ object FocusGuardBackupManager {
             filtersObj.put("domains", JSONArray(customDomains.sorted()))
             root.put("customBlockedFilters", filtersObj)
 
-            // 5. Export focus_guard_streak_prefs
+            // 5. Export focus_guard_streak_prefs & StreakReport data
             val streakPrefs = appCtx.getSharedPreferences(PREFS_STREAK, Context.MODE_PRIVATE)
             val streakObj = exportSharedPreferences(streakPrefs.all)
             root.put("streakPrefs", streakObj)
+
+            val srRepo = com.focusguard.streakreport.data.StreakRepository(appCtx)
+            val srData = srRepo.load()
+            root.put("streakReportData", JSONObject(srRepo.exportBackupJson(srData)))
 
             // Write formatted JSON to SAF Uri
             val outputStream = appCtx.contentResolver.openOutputStream(uri, "wt")
@@ -389,12 +393,21 @@ object FocusGuardBackupManager {
                 restoredDomainsCount = filterRepo.getCustomDomainCount()
             }
 
-            // 5. Restore focus_guard_streak_prefs (allowlisted keys & validated date formats only)
+            // 5. Restore focus_guard_streak_prefs & StreakReport data
             var streakRestored = false
             val streakObj = root.optJSONObject("streakPrefs")
             if (streakObj != null) {
                 val streakPrefs = appCtx.getSharedPreferences(PREFS_STREAK, Context.MODE_PRIVATE)
                 streakRestored = restoreStreakPreferences(streakPrefs, streakObj)
+            }
+            val srObj = root.optJSONObject("streakReportData")
+            if (srObj != null) {
+                val srRepo = com.focusguard.streakreport.data.StreakRepository(appCtx)
+                val mergedSr = srRepo.importBackupJson(srRepo.load(), srObj.toString())
+                if (mergedSr != null) {
+                    srRepo.save(mergedSr)
+                    streakRestored = true
+                }
             }
 
             Result.success(

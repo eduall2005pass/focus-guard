@@ -16,12 +16,23 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.LocalTime
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.streakreport.data.StreakRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.focusguard.streakreport.logic.StreakAnalysis
 import com.focusguard.streakreport.logic.StringsBn.t
 import com.focusguard.streakreport.model.*
@@ -43,12 +54,44 @@ fun StreakReportHost(
     var activeTab by remember { mutableStateOf("home") }
     var today by remember { mutableStateOf(LocalDate.now()) }
     var viewMonth by remember { mutableStateOf(YearMonth.from(today)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = LocalDate.now()
+                if (now != today) {
+                    val oldYm = YearMonth.from(today)
+                    today = now
+                    if (viewMonth == oldYm) viewMonth = YearMonth.from(now)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(today) {
+        val now = LocalDateTime.now()
+        val nextMidnight = today.plusDays(1).atStartOfDay().plusSeconds(1)
+        val delayMs = Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1000L)
+        delay(delayMs)
+        val newToday = LocalDate.now()
+        if (newToday != today) {
+            val oldYm = YearMonth.from(today)
+            today = newToday
+            if (viewMonth == oldYm) viewMonth = YearMonth.from(newToday)
+        }
+    }
 
     var showNotWell by remember { mutableStateOf(false) }
     var logFormType by remember { mutableStateOf<String?>(null) }
     var showSos by remember { mutableStateOf(false) }
     var showPlanSheet by remember { mutableStateOf(false) }
-    var showPinSheet by remember { mutableStateOf(false) }
+    val srUiPrefs = remember(context) { context.getSharedPreferences("streakreport_ui_prefs", android.content.Context.MODE_PRIVATE) }
+    var showPinSheet by remember {
+        mutableStateOf(data.cfg.pinHash == null && !srUiPrefs.getBoolean("pin_prompted_once", false))
+    }
     var locked by remember { mutableStateOf(data.cfg.pinHash != null) }
 
     LaunchedEffect(Unit) {
@@ -74,17 +117,23 @@ fun StreakReportHost(
         repo.save(next)
     }
 
+    val dpc = remember(context) { DevicePolicyController(context.applicationContext) }
+    val hostScope = rememberCoroutineScope()
+
     fun activateStopAndRecovery(cur: AppData, dateStr: String): AppData {
         val rec = cur.recovery
         val newBest = if (rec.startDate != null) {
             val elapsed = ((StreakAnalysis.dayDiff(rec.startDate, dateStr) ?: 0) + 1).coerceIn(1, 7)
             maxOf(rec.bestDays, elapsed)
         } else rec.bestDays
+        val untilMs = System.currentTimeMillis() + 2 * 3600_000L
+        ReminderScheduler.scheduleStopModeEnd(context, untilMs)
+        hostScope.launch(Dispatchers.IO) { dpc.enforceEmergencyRestrictedPolicy(true) }
         return cur.copy(
             recovery = rec.copy(
                 startDate = dateStr,
                 bestDays = newBest,
-                stopModeUntil = System.currentTimeMillis() + 2 * 3600_000L,
+                stopModeUntil = untilMs,
                 stopChecks = listOf(false, false, false)
             )
         )
@@ -135,7 +184,7 @@ fun StreakReportHost(
     val lang = data.cfg.lang
     val actsList = data.cfg.acts.ifEmpty { Constants.ACTS }
     val locale = if (lang == "bn") Locale("bn", "BD") else Locale("en", "GB")
-    val dateHeader = remember(today, lang) { today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)) }
+    val dateHeader = remember(today, lang) { today.format(DateTimeFormatter.ofPattern("EEEE d MMMM", locale)) }
 
     StreakReportTheme {
         Box(modifier.fillMaxSize().background(SrBg)) {
@@ -147,8 +196,12 @@ fun StreakReportHost(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(onClick = onBack) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = SrText)
                             }
                             Column {
@@ -156,37 +209,46 @@ fun StreakReportHost(
                                 Text(dateHeader, color = SrMute, fontSize = 12.sp)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SrButton(t(lang, "বাংলা", "English")) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SrButton(t(lang, "বাংলা", "English"), pill = true, compact = true) {
                                 updateData { it.copy(cfg = it.cfg.copy(lang = if (lang == "en") "bn" else "en")) }
                             }
-                            SrButton(t(lang, "Urge help", "সাহায্য"), amber = true) { showSos = true }
+                            SrButton(
+                                t(lang, "Urge help", "সাহায্য"),
+                                amber = true,
+                                pill = true,
+                                compact = true,
+                                leadingIcon = Icons.Outlined.Schedule
+                            ) { showSos = true }
                         }
                     }
                 },
                 bottomBar = {
-                    NavigationBar(containerColor = SrCard, contentColor = SrMute) {
-                        val items = listOf(
-                            Triple("home", t(lang, "Today", "আজ"), Icons.Outlined.Home),
-                            Triple("insights", t(lang, "Insights", "বিশ্লেষণ"), Icons.Outlined.BarChart),
-                            Triple("notes", t(lang, "Notes", "নোট"), Icons.Outlined.Description),
-                            Triple("settings", t(lang, "Settings", "সেটিংস"), Icons.Outlined.Settings)
-                        )
-                        items.forEach { (id, lbl, icon) ->
-                            val sel = activeTab == id
-                            NavigationBarItem(
-                                selected = sel,
-                                onClick = { activeTab = id },
-                                icon = { Icon(icon, contentDescription = lbl) },
-                                label = { Text(lbl, fontSize = 11.5.sp) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = SrGreen,
-                                    selectedTextColor = SrGreen,
-                                    unselectedIconColor = SrMute,
-                                    unselectedTextColor = SrMute,
-                                    indicatorColor = SrGreen.copy(alpha = 0.12f)
-                                )
+                    Column(Modifier.background(SrCard)) {
+                        HorizontalDivider(color = SrLine, thickness = 1.dp)
+                        NavigationBar(containerColor = SrCard, contentColor = SrMute, tonalElevation = 0.dp) {
+                            val items = listOf(
+                                Triple("home", t(lang, "Today", "আজ"), Icons.Outlined.Home),
+                                Triple("insights", t(lang, "Insights", "বিশ্লেষণ"), Icons.Outlined.BarChart),
+                                Triple("notes", t(lang, "Notes", "নোট"), Icons.Outlined.Description),
+                                Triple("settings", t(lang, "Settings", "সেটিংস"), Icons.Outlined.Settings)
                             )
+                            items.forEach { (id, lbl, icon) ->
+                                val sel = activeTab == id
+                                NavigationBarItem(
+                                    selected = sel,
+                                    onClick = { activeTab = id },
+                                    icon = { Icon(icon, contentDescription = lbl) },
+                                    label = { Text(lbl, fontSize = 11.5.sp, maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = SrGreen,
+                                        selectedTextColor = SrGreen,
+                                        unselectedIconColor = SrMute,
+                                        unselectedTextColor = SrMute,
+                                        indicatorColor = Color.Transparent
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -215,7 +277,6 @@ fun StreakReportHost(
                                     cur.copy(recovery = cur.recovery.copy(stopChecks = chks))
                                 }
                             },
-                            onEndStopMode = { updateData { it.copy(recovery = it.recovery.copy(stopModeUntil = 0L)) } },
                             onStartRecovery = { updateData { it.copy(recovery = it.recovery.copy(startDate = todayStr)) } },
                             onSetRecoveryEnergy = { e ->
                                 updateData { cur ->
@@ -238,6 +299,7 @@ fun StreakReportHost(
                             },
                             onSaveCheckin = { ci ->
                                 updateData { cur -> cur.copy(checkins = cur.checkins + (todayStr to ci)) }
+                                ReminderScheduler.cancelDailyNotification(context)
                             },
                             onToggleDailyNoti = {
                                 requestNotiPermissionIfNeeded()
@@ -281,6 +343,21 @@ fun StreakReportHost(
             if (showNotWell) {
                 NotFeelingWellSheet(
                     lang = lang,
+                    onStartResetTimer = {
+                        val resetUntil = System.currentTimeMillis() + 10 * 60_000L
+                        srUiPrefs.edit().putLong("urge_reset_until", resetUntil).apply()
+                        ReminderScheduler.scheduleStopModeEnd(context, resetUntil)
+                        hostScope.launch(Dispatchers.IO) { dpc.enforceEmergencyRestrictedPolicy(true) }
+                        dpc.lockDeviceNow()
+                    },
+                    onEndResetTimer = {
+                        srUiPrefs.edit().putLong("urge_reset_until", 0L).apply()
+                        hostScope.launch(Dispatchers.IO) {
+                            if (!repo.isStopModeOrResetActive()) {
+                                dpc.enforceEmergencyRestrictedPolicy(false)
+                            }
+                        }
+                    },
                     onDismiss = { showNotWell = false },
                     onFinish = { entry ->
                         showNotWell = false
@@ -333,14 +410,28 @@ fun StreakReportHost(
             if (showPinSheet) {
                 PinSetupSheet(
                     lang = lang, hasPin = data.cfg.pinHash != null,
-                    onCancel = { showPinSheet = false },
+                    onCancel = {
+                        srUiPrefs.edit().putBoolean("pin_prompted_once", true).apply()
+                        showPinSheet = false
+                    },
                     onTurnOff = {
+                        srUiPrefs.edit().putBoolean("pin_prompted_once", true).apply()
                         showPinSheet = false
                         updateData { cur -> cur.copy(cfg = cur.cfg.copy(pinHash = null)) }
                     },
                     onSavePin = { pin ->
+                        srUiPrefs.edit().putBoolean("pin_prompted_once", true).apply()
                         showPinSheet = false
                         updateData { cur -> cur.copy(cfg = cur.cfg.copy(pinHash = StreakRepository.sha256Pin(pin))) }
+                    }
+                )
+            }
+            if (requiresDailyCheckin && !locked) {
+                MandatoryCheckinSheet(
+                    lang = lang,
+                    onSave = { ci ->
+                        updateData { cur -> cur.copy(checkins = cur.checkins + (todayStr to ci)) }
+                        ReminderScheduler.cancelDailyNotification(context)
                     }
                 )
             }

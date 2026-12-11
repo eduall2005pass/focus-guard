@@ -3,9 +3,16 @@ package com.focusguard.streakreport.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,21 +57,26 @@ fun SettingsScreen(
         item {
             SrCardBox(modifier = Modifier) {
                 @Composable
-                fun rowBtn(title: String, sub: String, onClick: () -> Unit) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 10.dp)
+                fun rowBtn(icon: ImageVector, title: String, sub: String, onClick: () -> Unit) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = SrText)
-                        Text(sub, color = SrMute, fontSize = 12.5.sp)
+                        Icon(icon, contentDescription = title, tint = SrText, modifier = Modifier.size(20.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = SrText)
+                            Text(sub, color = SrMute, fontSize = 12.5.sp)
+                        }
                     }
                 }
-                rowBtn(t(lang, "Urge help plan", "ইচ্ছা সামলানোর প্ল্যান"), t(lang, "Your actions and a message to yourself", "কী করবেন, আর নিজের জন্য বার্তা"), onOpenPlanSheet)
+                rowBtn(Icons.Outlined.Schedule, t(lang, "Urge help plan", "ইচ্ছা সামলানোর প্ল্যান"), t(lang, "Your actions and a message to yourself", "কী করবেন, আর নিজের জন্য বার্তা"), onOpenPlanSheet)
                 HorizontalDivider(color = SrLine)
-                rowBtn(t(lang, "PIN lock", "PIN লক"), t(lang, "Keep others out of this page", "অন্য কেউ যেন খুলতে না পারে"), onOpenPinSheet)
+                rowBtn(Icons.Outlined.Lock, t(lang, "PIN lock", "PIN লক"), t(lang, "Keep others out of this page", "অন্য কেউ যেন খুলতে না পারে"), onOpenPinSheet)
                 HorizontalDivider(color = SrLine)
-                rowBtn(t(lang, "Export backup", "ব্যাকআপ নামান"), t(lang, "Save days and notes to a file", "দিন ও নোট ফাইলে রাখুন"), onExportBackup)
+                rowBtn(Icons.Outlined.Download, t(lang, "Export backup", "ব্যাকআপ নামান"), t(lang, "Save days and notes to a file", "দিন ও নোট ফাইলে রাখুন"), onExportBackup)
                 HorizontalDivider(color = SrLine)
-                rowBtn(t(lang, "Import backup", "ব্যাকআপ ফিরিয়ে আনুন"), t(lang, "Restore from a file", "ফাইল থেকে ফেরত আনুন"), onImportBackup)
+                rowBtn(Icons.Outlined.Upload, t(lang, "Import backup", "ব্যাকআপ ফিরিয়ে আনুন"), t(lang, "Restore from a file", "ফাইল থেকে ফেরত আনুন"), onImportBackup)
             }
         }
 
@@ -114,7 +126,7 @@ fun SettingsScreen(
                     HorizontalDivider(color = SrLine, modifier = Modifier.padding(vertical = 10.dp))
                     Text("${t(lang, "If", "যদি")} ${whenLabels[p.whenKey] ?: p.whenKey}", color = SrMute, fontSize = 12.5.sp)
                     Text(p.thenText, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, modifier = Modifier.padding(vertical = 4.dp))
-                    SrButton(t(lang, "Delete", "মুছুন")) { onDeletePlanRule(idx) }
+                    SrButton(t(lang, "Delete", "মুছুন"), compact = true) { onDeletePlanRule(idx) }
                 }
             }
         }

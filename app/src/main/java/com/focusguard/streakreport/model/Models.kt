@@ -118,7 +118,7 @@ data class AppConfig(
     val pinHash: String? = null,
     val plans: List<PlanRule> = emptyList(),
     val lang: String = "en",
-    val dailyNotiEnabled: Boolean = false,
+    val dailyNotiEnabled: Boolean = true,
     val peakNotiEnabled: Boolean = false,
     val peakNotiHour: Int = 21
 )

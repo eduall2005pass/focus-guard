@@ -85,10 +85,19 @@ fun DailyEssentialsMainHost(
     var showQazaSetupDialog by remember { mutableStateOf(false) }
     var qazaSettings by remember { mutableStateOf(QazaSettings()) }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         qazaSettings = repository.getQazaSettings()
+        com.focusguard.streakreport.notifications.ReminderScheduler.ensureChannel(context)
+        com.focusguard.streakreport.notifications.ReminderScheduler.syncAlarms(context)
+        val srData = com.focusguard.streakreport.data.StreakRepository(context).load()
+        val todayIso = LocalDate.now().toString()
+        val past1040 = !java.time.LocalTime.now().isBefore(java.time.LocalTime.of(22, 40))
+        if (srData.cfg.dailyNotiEnabled && past1040 && !srData.checkins.containsKey(todayIso)) {
+            currentTab = EssentialsNavigationTab.STREAK_REPORT
+        }
     }
 
     androidx.activity.compose.BackHandler(enabled = currentTab != EssentialsNavigationTab.HOME) {
@@ -414,6 +423,9 @@ private fun EssentialsProfileScreen(
     var isBackingUp by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
     var showRestorePinDialog by remember { mutableStateOf(false) }
+    var showStreakPinDialog by remember { mutableStateOf(false) }
+    val srRepo = remember(context) { com.focusguard.streakreport.data.StreakRepository(context) }
+    var hasStreakPin by remember { mutableStateOf(srRepo.load().cfg.pinHash != null) }
     var lastBackupMillis by remember {
         mutableLongStateOf(FocusGuardBackupManager.getLastBackupTimeMillis(context))
     }
@@ -751,6 +763,52 @@ private fun EssentialsProfileScreen(
             }
         }
 
+        // 4b. StreakReport PIN Card (Separate from Admin Console PIN)
+        Card(
+            shape = cardShape,
+            colors = CardDefaults.cardColors(containerColor = WarmIvorySurface),
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "StreakReport PIN",
+                    fontFamily = IslamicSansFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = DarkForestText
+                )
+                Text(
+                    text = if (hasStreakPin)
+                        "PIN is active. Separate from Admin Console PIN — protects your StreakReport section."
+                    else
+                        "No PIN set yet. Separate from Admin Console PIN — set a personal PIN for StreakReport.",
+                    fontFamily = IslamicSansFont,
+                    fontSize = 12.sp,
+                    color = MutedSlateText
+                )
+                OutlinedButton(
+                    onClick = { showStreakPinDialog = true },
+                    border = BorderStroke(1.dp, WarmCardBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = WarmIvorySubtle,
+                        contentColor = DarkForestText
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (hasStreakPin) "Change / Remove StreakReport PIN" else "Setup StreakReport PIN",
+                        fontFamily = IslamicSansFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
         // 5. Qaza Salah Balances Card
         Card(
             shape = cardShape,
@@ -813,4 +871,145 @@ private fun EssentialsProfileScreen(
             onCancel = { showRestorePinDialog = false }
         )
     }
+
+    if (showStreakPinDialog) {
+        StreakReportPinDialog(
+            currentPinHash = srRepo.load().cfg.pinHash,
+            onDismiss = { showStreakPinDialog = false },
+            onSavePin = { newPin ->
+                val cur = srRepo.load()
+                val nextHash = newPin?.let { com.focusguard.streakreport.data.StreakRepository.sha256Pin(it) }
+                srRepo.save(cur.copy(cfg = cur.cfg.copy(pinHash = nextHash)))
+                context.getSharedPreferences("streakreport_ui_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit().putBoolean("pin_prompted_once", true).apply()
+                hasStreakPin = nextHash != null
+                showStreakPinDialog = false
+                Toast.makeText(
+                    context,
+                    if (nextHash != null) "StreakReport PIN saved" else "StreakReport PIN removed",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun StreakReportPinDialog(
+    currentPinHash: String?,
+    onDismiss: () -> Unit,
+    onSavePin: (String?) -> Unit
+) {
+    var oldPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WarmIvorySurface,
+        title = {
+            Text(
+                text = if (currentPinHash != null) "Change StreakReport PIN" else "Setup StreakReport PIN",
+                fontFamily = IslamicSerifFont,
+                fontWeight = FontWeight.Bold,
+                color = DarkForestText
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "This is your personal StreakReport PIN (separate from Admin Console PIN).",
+                    fontFamily = IslamicSansFont,
+                    fontSize = 12.sp,
+                    color = MutedSlateText
+                )
+                if (currentPinHash != null) {
+                    OutlinedTextField(
+                        value = oldPin,
+                        onValueChange = { if (it.length <= 8) { oldPin = it; errorMsg = "" } },
+                        label = { Text("Current PIN") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { if (it.length <= 8) { newPin = it; errorMsg = "" } },
+                    label = { Text("New 4–8 digit PIN") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { if (it.length <= 8) { confirmPin = it; errorMsg = "" } },
+                    label = { Text("Confirm new PIN") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMsg.isNotBlank()) {
+                    Text(
+                        text = errorMsg,
+                        color = Color(0xFFF87171),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (currentPinHash != null) {
+                    TextButton(
+                        onClick = {
+                            if (com.focusguard.streakreport.data.StreakRepository.sha256Pin(oldPin) != currentPinHash) {
+                                errorMsg = "Current PIN is incorrect."
+                            } else {
+                                onSavePin(null)
+                            }
+                        }
+                    ) {
+                        Text("Remove PIN", color = Color(0xFFF87171))
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        if (currentPinHash != null &&
+                            com.focusguard.streakreport.data.StreakRepository.sha256Pin(oldPin) != currentPinHash
+                        ) {
+                            errorMsg = "Current PIN is incorrect."
+                            return@TextButton
+                        }
+                        if (!Regex("^\\d{4,8}$").matches(newPin)) {
+                            errorMsg = "Enter a 4 to 8 digit PIN."
+                            return@TextButton
+                        }
+                        if (newPin != confirmPin) {
+                            errorMsg = "New PINs do not match."
+                            return@TextButton
+                        }
+                        onSavePin(newPin)
+                    }
+                ) {
+                    Text("Save", color = DeepEmerald, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = MutedSlateText)
+            }
+        }
+    )
 }

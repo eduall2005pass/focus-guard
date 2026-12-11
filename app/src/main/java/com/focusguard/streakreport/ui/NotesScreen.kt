@@ -56,7 +56,9 @@ fun NotesScreen(
                             val isArmed = armedId == e.id
                             SrButton(
                                 if (isArmed) t(lang, "Tap again to delete", "নিশ্চিত করতে আবার চাপুন") else t(lang, "Delete", "মুছুন"),
-                                danger = isArmed
+                                danger = isArmed,
+                                pill = true,
+                                compact = true
                             ) {
                                 if (isArmed) {
                                     armedId = null

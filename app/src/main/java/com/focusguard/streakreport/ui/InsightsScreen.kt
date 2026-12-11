@@ -32,6 +32,7 @@ import com.focusguard.streakreport.model.AppData
 import com.focusguard.streakreport.ui.theme.*
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -100,6 +101,12 @@ fun InsightsScreen(
                 if (hr.inBed.total > 0 || hr.outBed.total > 0) {
                     SrBarRow(t(lang, "In bed", "বিছানায়"), hr.inBed.happened, hr.inBed.total)
                     SrBarRow(t(lang, "Out of bed", "বাইরে"), hr.outBed.happened, hr.outBed.total)
+                    if (hr.bedPreliminary) {
+                        Text(
+                            t(lang, "Shows % of logged moments that resulted in relapse. (Preliminary)", "লগ করা মুহূর্তের কত শতাংশ রিল্যাপ্স হয়েছে তা দেখায়। (প্রাথমিক)"),
+                            color = SrMute, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
                 } else {
                     Text(t(lang, "Use \"Not feeling well\" to compare in-bed vs out-of-bed moments.", "বিছানায় বনাম বাইরে তুলনা দেখতে \"এখন ভালো লাগছে না\" ব্যবহার করুন।"), color = SrMute, fontSize = 12.5.sp, modifier = Modifier.padding(top = 4.dp))
                 }
@@ -124,7 +131,7 @@ fun InsightsScreen(
                     val rH = (h + 23) % 24
                     h.toString() to "%02d:00 (${t(lang, "alert at", "রিমাইন্ডার")} %02d:30)".format(h, rH)
                 }
-                SrDropdown("", hourOpts.first { it.first == selectedHour.toString() }.second, hourOpts) {
+                SrDropdown("", hourOpts.firstOrNull { it.first == selectedHour.toString() }?.second ?: hourOpts.first().second, hourOpts) {
                     selectedHour = it.toIntOrNull() ?: 21
                     if (data.cfg.peakNotiEnabled) onSetPeakNoti(true, selectedHour)
                 }
@@ -269,34 +276,62 @@ fun InsightsScreen(
             val days30 = remember(today) { (0..29).map { today.minusDays((29 - it).toLong()) } }
             val vals = days30.map { runs.out[it.toString()] ?: 0 }
             val maxV = maxOf(4, vals.maxOrNull() ?: 4)
+            val midV = (maxV + 1) / 2
+            val xFmt = remember(locale) { DateTimeFormatter.ofPattern("d MMM", locale) }
 
             SrCardBox {
                 Text("${t(lang, "Streak trend", "স্ট্রিকের ওঠানামা")}  ${t(lang, "last 30 days", "শেষ ৩০ দিন")}", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 10.dp))
-                Canvas(modifier = Modifier.fillMaxWidth().height(110.dp)) {
-                    val stepX = size.width / 29f
-                    val linePath = Path()
-                    val fillPath = Path()
-                    vals.forEachIndexed { i, v ->
-                        val x = i * stepX
-                        val y = size.height - (v.toFloat() / maxV) * (size.height - 12f) - 6f
-                        if (i == 0) {
-                            linePath.moveTo(x, y)
-                            fillPath.moveTo(x, size.height)
-                            fillPath.lineTo(x, y)
-                        } else {
-                            linePath.lineTo(x, y)
-                            fillPath.lineTo(x, y)
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(116.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.width(24.dp).fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("$maxV", color = SrMute, fontSize = 11.sp)
+                        Text("$midV", color = SrMute, fontSize = 11.sp)
+                        Text("0", color = SrMute, fontSize = 11.sp)
+                    }
+                    Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val padY = 8f
+                        val usableH = size.height - padY * 2
+                        listOf(padY, padY + usableH * (1f - midV.toFloat() / maxV), size.height - padY).forEach { gy ->
+                            drawLine(color = SrLine, start = Offset(0f, gy), end = Offset(size.width, gy), strokeWidth = 1.5f)
+                        }
+                        val stepX = size.width / 29f
+                        val linePath = Path()
+                        val fillPath = Path()
+                        vals.forEachIndexed { i, v ->
+                            val x = i * stepX
+                            val y = size.height - padY - (v.toFloat() / maxV) * usableH
+                            if (i == 0) {
+                                linePath.moveTo(x, y)
+                                fillPath.moveTo(x, size.height - padY)
+                                fillPath.lineTo(x, y)
+                            } else {
+                                linePath.lineTo(x, y)
+                                fillPath.lineTo(x, y)
+                            }
+                        }
+                        fillPath.lineTo(size.width, size.height - padY)
+                        fillPath.close()
+                        drawPath(fillPath, color = SrGreen.copy(alpha = 0.14f))
+                        drawPath(linePath, color = SrGreen, style = Stroke(width = 4f, join = StrokeJoin.Round))
+                        days30.forEachIndexed { i, d ->
+                            if (data.days[d.toString()] == "x") {
+                                drawCircle(color = SrRed, radius = 6f, center = Offset(i * stepX, size.height - padY))
+                            }
                         }
                     }
-                    fillPath.lineTo(size.width, size.height)
-                    fillPath.close()
-                    drawPath(fillPath, color = SrGreen.copy(alpha = 0.14f))
-                    drawPath(linePath, color = SrGreen, style = Stroke(width = 4f, join = StrokeJoin.Round))
-                    days30.forEachIndexed { i, d ->
-                        if (data.days[d.toString()] == "x") {
-                            drawCircle(color = SrRed, radius = 6f, center = Offset(i * stepX, size.height - 6f))
-                        }
-                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 24.dp, top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(days30.first().format(xFmt), color = SrMute, fontSize = 11.sp)
+                    Text(days30[15].format(xFmt), color = SrMute, fontSize = 11.sp)
+                    Text(days30.last().format(xFmt), color = SrMute, fontSize = 11.sp)
                 }
             }
         }

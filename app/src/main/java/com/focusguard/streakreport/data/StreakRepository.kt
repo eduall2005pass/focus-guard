@@ -1,7 +1,9 @@
 package com.focusguard.streakreport.data
 
 import android.content.Context
+import com.focusguard.streakreport.logic.StreakAnalysis
 import com.focusguard.streakreport.model.*
+import java.time.LocalDate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,18 +13,94 @@ class StreakRepository(private val context: Context) {
     private val file: File get() = File(context.filesDir, "streakreport_data.json")
 
     fun load(): AppData {
-        if (!file.exists()) return AppData()
-        return try {
-            fromJson(file.readText())
-        } catch (_: Exception) {
+        val base = if (!file.exists()) {
             AppData()
+        } else {
+            try {
+                fromJson(file.readText())
+            } catch (_: Exception) {
+                AppData()
+            }
         }
+        return mergeFromStreakPrefs(base)
+    }
+
+    fun isStopModeOrResetActive(): Boolean {
+        val now = System.currentTimeMillis()
+        val resetUntil = context.getSharedPreferences("streakreport_ui_prefs", Context.MODE_PRIVATE)
+            .getLong("urge_reset_until", 0L)
+        if (resetUntil > now) return true
+        return load().recovery.stopModeUntil > now
     }
 
     fun save(data: AppData) {
         try {
             file.writeText(toJson(data, includePinAndPrefs = true))
+            syncToStreakPrefs(data)
         } catch (_: Exception) {}
+    }
+
+    private fun mergeFromStreakPrefs(data: AppData): AppData {
+        val prefs = context.getSharedPreferences(PREFS_STREAK, Context.MODE_PRIVATE)
+        val resetDates = prefs.getStringSet(KEY_RESET_DATES, emptySet())?.toSet() ?: emptySet()
+        val originIso = prefs.getString(KEY_ORIGIN_DATE, null) ?: prefs.getString(KEY_START_DATE, null)
+        val today = LocalDate.now()
+        val todayStr = today.toString()
+
+        val merged = data.days.toMutableMap()
+        var changed = false
+
+        resetDates.forEach { d ->
+            if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(d) && d <= todayStr && merged[d] == null) {
+                merged[d] = "x"
+                changed = true
+            }
+        }
+
+        val originDate = originIso?.let { StreakAnalysis.parseDate(it) }
+        if (originDate != null && !originDate.isAfter(today)) {
+            var cur = originDate
+            while (cur.isBefore(today)) {
+                val iso = cur.toString()
+                if (merged[iso] == null && iso !in resetDates) {
+                    merged[iso] = "c"
+                    changed = true
+                }
+                cur = cur.plusDays(1)
+            }
+        }
+
+        return if (changed) data.copy(days = merged) else data
+    }
+
+    private fun syncToStreakPrefs(data: AppData) {
+        val prefs = context.getSharedPreferences(PREFS_STREAK, Context.MODE_PRIVATE)
+        val today = LocalDate.now()
+        val todayStr = today.toString()
+        val validEntries = data.days.filterKeys { Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(it) && it <= todayStr }
+
+        val resetDates = validEntries.filterValues { it == "x" }.keys.toSet()
+        val lastRelapse = resetDates.maxOrNull()?.let { StreakAnalysis.parseDate(it) }
+        val earliestDate = validEntries.keys.minOrNull()?.let { StreakAnalysis.parseDate(it) }
+
+        val existingOrigin = prefs.getString(KEY_ORIGIN_DATE, null)?.let { StreakAnalysis.parseDate(it) }
+        val originDate = listOfNotNull(existingOrigin, earliestDate).minOrNull() ?: today
+
+        val startDate = when {
+            lastRelapse != null -> lastRelapse
+            earliestDate != null -> earliestDate.minusDays(1)
+            else -> prefs.getString(KEY_START_DATE, null)?.let { StreakAnalysis.parseDate(it) } ?: today
+        }
+
+        val runs = StreakAnalysis.runs(validEntries, today)
+        val best = maxOf(prefs.getInt(KEY_BEST_STREAK, 0), runs.best)
+
+        prefs.edit()
+            .putString(KEY_START_DATE, startDate.toString())
+            .putString(KEY_ORIGIN_DATE, originDate.toString())
+            .putInt(KEY_BEST_STREAK, best)
+            .putStringSet(KEY_RESET_DATES, resetDates)
+            .apply()
     }
 
     fun exportBackupJson(data: AppData): String = toJson(data, includePinAndPrefs = false)
@@ -30,7 +108,12 @@ class StreakRepository(private val context: Context) {
     fun importBackupJson(current: AppData, raw: String): AppData? {
         return try {
             val imported = fromJson(raw)
-            if (imported.days.isEmpty() && imported.log.isEmpty() && imported.highrisk.isEmpty() && imported.checkins.isEmpty()) {
+            if (
+                imported.days.isEmpty() && imported.log.isEmpty() &&
+                imported.highrisk.isEmpty() && imported.checkins.isEmpty() &&
+                imported.cfg.plans.isEmpty() && imported.cfg.acts.isEmpty() &&
+                imported.cfg.letter.isBlank() && imported.rests.isEmpty() && imported.returns.isEmpty()
+            ) {
                 return null
             }
             val mergedDays = current.days + imported.days
@@ -311,7 +394,7 @@ class StreakRepository(private val context: Context) {
             pinHash = j.optString("pinHash", "").takeIf { it.isNotBlank() },
             plans = plans,
             lang = if (j.optString("lang", "en") == "bn") "bn" else "en",
-            dailyNotiEnabled = j.optBoolean("dailyNotiEnabled", false),
+            dailyNotiEnabled = j.optBoolean("dailyNotiEnabled", true),
             peakNotiEnabled = j.optBoolean("peakNotiEnabled", false),
             peakNotiHour = j.optInt("peakNotiHour", 21).coerceIn(0, 23)
         )
@@ -320,6 +403,12 @@ class StreakRepository(private val context: Context) {
     }
 
     companion object {
+        private const val PREFS_STREAK = "focus_guard_streak_prefs"
+        private const val KEY_START_DATE = "streak_start_date"
+        private const val KEY_BEST_STREAK = "best_streak"
+        private const val KEY_RESET_DATES = "reset_dates"
+        private const val KEY_ORIGIN_DATE = "streak_origin_date"
+
         fun newId(): String = java.lang.Long.toString(System.currentTimeMillis(), 36) + (1000..9999).random().toString(36)
         fun sha256Pin(pin: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(("streakreport:$pin").toByteArray(Charsets.UTF_8))

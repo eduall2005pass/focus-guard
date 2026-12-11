@@ -383,6 +383,24 @@ fun FocusStreakCard(
                                     .putInt(KEY_BEST_STREAK, bestStreak)
                                     .putStringSet(KEY_RESET_DATES, updatedResetDates)
                                     .apply()
+                                val srRepo = com.focusguard.streakreport.data.StreakRepository(context)
+                                val srData = srRepo.load()
+                                val untilMs = System.currentTimeMillis() + 2 * 3600_000L
+                                val rec = srData.recovery
+                                val updatedSr = srData.copy(
+                                    days = srData.days + (todayIso to "x"),
+                                    recovery = rec.copy(
+                                        startDate = todayIso,
+                                        stopModeUntil = untilMs,
+                                        stopChecks = listOf(false, false, false)
+                                    )
+                                )
+                                srRepo.save(updatedSr)
+                                com.focusguard.streakreport.notifications.ReminderScheduler.scheduleStopModeEnd(context, untilMs)
+                                Thread {
+                                    com.focusguard.dpc.DevicePolicyController(context.applicationContext)
+                                        .enforceEmergencyRestrictedPolicy(true)
+                                }.start()
                                 showConfirmReset = false
                             }
                         ) {

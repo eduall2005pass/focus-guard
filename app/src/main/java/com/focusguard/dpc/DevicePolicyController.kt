@@ -1269,7 +1269,10 @@ class DevicePolicyController(private val context: Context) {
             DowntimeScheduler.scheduleNextTransitions(context.applicationContext)
             if (DowntimeManager.isDowntimeActive()) {
                 enforceNightlyDowntimePolicy(customAllowed)
-            } else if (StudyCoolingOffManager(context).isCoolingOffActive()) {
+            } else if (
+                StudyCoolingOffManager(context).isCoolingOffActive() ||
+                com.focusguard.streakreport.data.StreakRepository(context).isStopModeOrResetActive()
+            ) {
                 enforceEmergencyRestrictedPolicy(true, customAllowed)
             }
         } catch (e: Exception) {

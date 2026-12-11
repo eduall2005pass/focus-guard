@@ -11,13 +11,18 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.focusguard.ui.MainActivity
 import com.focusguard.streakreport.data.StreakRepository
+import java.time.LocalDate
 import java.util.Calendar
 
 object ReminderScheduler {
     const val CHANNEL_ID = "streakreport_reminders"
     const val REQ_DAILY = 4101
     const val REQ_PEAK = 4102
+    const val REQ_STOP_MODE_END = 4103
     const val EXTRA_TYPE = "reminder_type"
+    const val EXTRA_OPEN_DAILY_CHECKIN = "open_daily_checkin"
+    const val NOTI_ID_DAILY = 2001
+    const val NOTI_ID_PEAK = 2002
 
     fun ensureChannel(context: Context) {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -36,7 +41,7 @@ object ReminderScheduler {
     fun syncAlarms(context: Context) {
         val data = StreakRepository(context).load()
         if (data.cfg.dailyNotiEnabled) {
-            scheduleDaily(context, REQ_DAILY, 21, 0, "daily")
+            scheduleDaily(context, REQ_DAILY, 22, 40, "daily")
         } else {
             cancel(context, REQ_DAILY, "daily")
         }
@@ -69,6 +74,26 @@ object ReminderScheduler {
         }
     }
 
+    fun scheduleStopModeEnd(context: Context, untilMs: Long) {
+        if (untilMs <= System.currentTimeMillis()) return
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, StreakReminderReceiver::class.java).putExtra(EXTRA_TYPE, "stop_end")
+        val pi = PendingIntent.getBroadcast(
+            context, REQ_STOP_MODE_END, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, untilMs, pi)
+        } else {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, untilMs, pi)
+        }
+    }
+
+    fun cancelDailyNotification(context: Context) {
+        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        mgr.cancel(NOTI_ID_DAILY)
+    }
+
     private fun cancel(context: Context, reqCode: Int, type: String) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, StreakReminderReceiver::class.java).putExtra(EXTRA_TYPE, type)
@@ -84,38 +109,60 @@ class StreakReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         ReminderScheduler.ensureChannel(context)
         val type = intent.getStringExtra(ReminderScheduler.EXTRA_TYPE) ?: "daily"
+        if (type == "stop_end") {
+            val pending = goAsync()
+            Thread {
+                try {
+                    if (!StreakRepository(context).isStopModeOrResetActive()) {
+                        com.focusguard.dpc.DevicePolicyController(context.applicationContext)
+                            .enforceEmergencyRestrictedPolicy(false)
+                    }
+                } finally {
+                    pending.finish()
+                }
+            }.start()
+            return
+        }
         val data = StreakRepository(context).load()
         val bn = data.cfg.lang == "bn"
+
+        if (type == "daily" && data.checkins.containsKey(LocalDate.now().toString())) {
+            ReminderScheduler.syncAlarms(context)
+            return
+        }
 
         val (title, body, id) = if (type == "peak") {
             Triple(
                 if (bn) "StreakReport: ৩০ মিনিট পর ঝুঁকিপূর্ণ সময়" else "StreakReport: High-risk window in 30 min",
                 if (bn) "বিছানা ছাড়ুন, ফোন দূরে রাখুন এবং ছোট একটি কাজ শুরু করুন।" else "Leave the bed, put your phone away, and start a small task.",
-                2002
+                ReminderScheduler.NOTI_ID_PEAK
             )
         } else {
             Triple(
-                if (bn) "StreakReport প্রতিদিনের চেক-ইন" else "StreakReport daily check-in",
-                if (bn) "ঘুম, চাপ, মন ও দিনের অবস্থা লিখতে ৩০ সেকেন্ড নিন।" else "Take 30 seconds to record sleep, stress, mood and context.",
-                2001
+                if (bn) "রাত ১০:৪০ ডেইলি চেক-ইন (আবশ্যক)" else "10:40 PM Daily Check-in (Required)",
+                if (bn) "আজকের ঘুম, চাপ, মন ও দিনের তথ্য এখনই পূরণ করুন।" else "Fill in today's sleep, stress, mood and context now.",
+                ReminderScheduler.NOTI_ID_DAILY
             )
         }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (type == "daily") putExtra(ReminderScheduler.EXTRA_OPEN_DAILY_CHECKIN, true)
         }
         val pi = PendingIntent.getActivity(
             context, id, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val isDaily = type == "daily"
         val noti = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
+            .setOngoing(isDaily)
+            .setAutoCancel(!isDaily)
             .setContentIntent(pi)
             .build()
 

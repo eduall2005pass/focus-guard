@@ -31,6 +31,8 @@ import java.time.LocalTime
 @Composable
 fun NotFeelingWellSheet(
     lang: String,
+    onStartResetTimer: () -> Unit = {},
+    onEndResetTimer: () -> Unit = {},
     onDismiss: () -> Unit,
     onFinish: (HighRiskEntry) -> Unit
 ) {
@@ -55,7 +57,7 @@ fun NotFeelingWellSheet(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(SrBg).systemBarsPadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (!step2) {
                 Text(t(lang, "Not feeling well", "এখন ভালো লাগছে না"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -91,7 +93,7 @@ fun NotFeelingWellSheet(
 
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SrButton(t(lang, "Cancel", "বাতিল"), modifier = Modifier.weight(1f)) { onDismiss() }
-                    SrButton(t(lang, "Start 10-min reset", "১০ মিনিটের টাইমার শুরু"), modifier = Modifier.weight(1f), primary = true) { step2 = true }
+                    SrButton(t(lang, "Start 10-min reset", "১০ মিনিটের টাইমার শুরু"), modifier = Modifier.weight(1f), primary = true) { step2 = true; onStartResetTimer() }
                 }
             } else {
                 Text(t(lang, "Leave the bed, put your phone down", "বিছানা ছাড়ুন, ফোন রাখুন"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -110,6 +112,7 @@ fun NotFeelingWellSheet(
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SrButton(t(lang, "Handled it", "সামলেছি"), modifier = Modifier.weight(1f), primary = true) {
+                        onEndResetTimer()
                         onFinish(HighRiskEntry(StreakRepository.newId(), LocalDate.now().toString(), timeStr, nowTime.hour, energy, inBed, action, stateSel, contextSel, urge, "handled"))
                     }
                     SrButton(t(lang, "It happened", "হয়ে গেছে"), modifier = Modifier.weight(1f), danger = true) {
@@ -117,7 +120,7 @@ fun NotFeelingWellSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                SrButton(t(lang, "Close without saving", "সেভ না করে বন্ধ"), modifier = Modifier.fillMaxWidth()) { onDismiss() }
+                SrButton(t(lang, "Close without saving", "সেভ না করে বন্ধ"), modifier = Modifier.fillMaxWidth()) { onEndResetTimer(); onDismiss() }
             }
         }
     }
@@ -147,7 +150,7 @@ fun LogFormSheet(
 
     fun toggle(set: Set<String>, k: String): Set<String> = if (k in set) set - k else set + k
 
-    Box(Modifier.fillMaxSize().background(SrBg).systemBarsPadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
                 if (type == "fall") t(lang, "Log a relapse", "রিল্যাপ্স লিখুন") else t(lang, "Log a resisted urge", "সামলানোর কথা লিখুন"),
@@ -254,7 +257,7 @@ fun SosHelpSheet(
             secs--
         }
     }
-    Box(Modifier.fillMaxSize().background(SrBg).systemBarsPadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(t(lang, "Pause for 10 minutes", "১০ মিনিট থামুন"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(t(lang, "An urge rises and then fades. Do one of these now.", "ইচ্ছাটা বাড়ে, আবার কমে যায়। এখন এর একটি করুন।"), color = SrMute, fontSize = 13.sp)
@@ -287,7 +290,7 @@ fun UrgePlanSheet(
 ) {
     var actsText by remember { mutableStateOf(actsList.joinToString("\n") { tv(lang, it) }) }
     var letterText by remember { mutableStateOf(letter) }
-    Box(Modifier.fillMaxSize().background(SrBg).systemBarsPadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(t(lang, "Urge help plan", "ইচ্ছা সামলানোর প্ল্যান"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
@@ -318,7 +321,7 @@ fun PinSetupSheet(
     var p1 by remember { mutableStateOf("") }
     var p2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(SrBg).systemBarsPadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
         Column(Modifier.fillMaxSize()) {
             Text(t(lang, "PIN lock", "PIN লক"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
@@ -368,7 +371,7 @@ fun LockOverlay(
 ) {
     var pinIn by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(SrBg).systemBarsPadding().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Text(t(lang, "Enter PIN", "PIN দিন"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(14.dp))
@@ -384,6 +387,184 @@ fun LockOverlay(
                 if (StreakRepository.sha256Pin(pinIn) == pinHash) onUnlock()
                 else { err = t(lang, "Wrong PIN", "ভুল PIN"); pinIn = "" }
             }
+        }
+    }
+}
+
+@Composable
+fun MandatoryCheckinSheet(
+    lang: String,
+    onSave: (Checkin) -> Unit
+) {
+    var ciSleep by remember { mutableStateOf("") }
+    var ciStress by remember { mutableStateOf("") }
+    var ciMood by remember { mutableStateOf("") }
+    var ciAlone by remember { mutableStateOf("") }
+    var ciLonely by remember { mutableStateOf("") }
+    var ciBored by remember { mutableStateOf("") }
+    var ciPhone by remember { mutableStateOf("") }
+    var ciExam by remember { mutableStateOf("") }
+    var ciTime by remember { mutableStateOf("unknown") }
+    var ciExercise by remember { mutableStateOf("") }
+    var ciProductive by remember { mutableStateOf("") }
+    var ciEnergy by remember { mutableStateOf("") }
+    var ciClarity by remember { mutableStateOf("") }
+    var ciInterest by remember { mutableStateOf("") }
+    var ciSleepQuality by remember { mutableStateOf("") }
+    var ciBedTime by remember { mutableStateOf("") }
+    var ciErrors by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var ciStatusErr by remember { mutableStateOf("") }
+
+    val scaleOpts = listOf("" to t(lang, "Choose", "বাছুন")) + (1..5).map { it.toString() to it.toString() }
+    val ynOpts = listOf("" to t(lang, "Choose", "বাছুন"), "yes" to t(lang, "Yes", "হ্যাঁ"), "no" to t(lang, "No", "না"))
+    val timeOpts = listOf(
+        "unknown" to t(lang, "Not sure", "নিশ্চিত নই"),
+        "0" to tv(lang, "12 AM–6 AM"),
+        "1" to tv(lang, "6 AM–12 PM"),
+        "2" to tv(lang, "12 PM–6 PM"),
+        "3" to tv(lang, "6 PM–12 AM")
+    )
+    val sqOpts = listOf("" to t(lang, "Choose", "বাছুন")) + Constants.SLEEP_QUALITY_OPTS.map { it to tv(lang, it) }
+    val btOpts = listOf("" to t(lang, "Choose", "বাছুন")) + Constants.BED_TIME_OPTS.map { it to tv(lang, it) }
+
+    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            SrPill(t(lang, "10:40 PM Required Check-in", "রাত ১০:৪০ আবশ্যক চেক-ইন"), SrAmber)
+            Spacer(Modifier.height(8.dp))
+            Text(t(lang, "Complete today's check-in", "আজকের চেক-ইন পূরণ করুন"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SrText)
+            Text(t(lang, "It's past 10:40 PM. Fill in today's check-in to continue.", "রাত ১০:৪০ পেরিয়েছে। এগোতে হলে আজকের চেক-ইন পূরণ করতে হবে।"), color = SrMute, fontSize = 13.sp)
+            Spacer(Modifier.height(14.dp))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(t(lang, "Sleep (hours)", "ঘুম (ঘণ্টা)"), color = SrMute, fontSize = 12.5.sp)
+                    OutlinedTextField(
+                        value = ciSleep,
+                        onValueChange = { ciSleep = it; ciErrors = ciErrors - "sleep" },
+                        singleLine = true,
+                        isError = "sleep" in ciErrors,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine,
+                            errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText
+                        )
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Stress (1–5)", "চাপ (১–৫)"), ciStress.ifBlank { t(lang, "Choose", "বাছুন") }, scaleOpts, "stress" in ciErrors) {
+                        ciStress = it; ciErrors = ciErrors - "stress"
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Mood (1–5)", "মন (১–৫)"), ciMood.ifBlank { t(lang, "Choose", "বাছুন") }, scaleOpts, "mood" in ciErrors) {
+                        ciMood = it; ciErrors = ciErrors - "mood"
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Alone today?", "আজ একা ছিলেন?"), ynOpts.firstOrNull { it.first == ciAlone }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts, "alone" in ciErrors) {
+                        ciAlone = it; ciErrors = ciErrors - "alone"
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Felt lonely?", "নিঃসঙ্গ লেগেছে?"), ynOpts.firstOrNull { it.first == ciLonely }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts) { ciLonely = it }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Felt bored?", "বোর লেগেছে?"), ynOpts.firstOrNull { it.first == ciBored }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts) { ciBored = it }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Phone at night?", "রাতে ফোন?"), ynOpts.firstOrNull { it.first == ciPhone }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts, "phone" in ciErrors) {
+                        ciPhone = it; ciErrors = ciErrors - "phone"
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Exam pressure?", "পরীক্ষার চাপ?"), ynOpts.firstOrNull { it.first == ciExam }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts, "exam" in ciErrors) {
+                        ciExam = it; ciErrors = ciErrors - "exam"
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Hardest time tomorrow?", "কঠিন সময়?"), timeOpts.firstOrNull { it.first == ciTime }?.second ?: t(lang, "Not sure", "নিশ্চিত নই"), timeOpts) { ciTime = it }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Walked / exercised?", "হাঁটা বা ব্যায়াম?"), ynOpts.firstOrNull { it.first == ciExercise }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts) { ciExercise = it }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Useful activity?", "কাজের কাজ?"), ynOpts.firstOrNull { it.first == ciProductive }?.second ?: t(lang, "Choose", "বাছুন"), ynOpts) { ciProductive = it }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Energy (1–5)", "শক্তি (১–৫)"), ciEnergy.ifBlank { t(lang, "Choose", "বাছুন") }, scaleOpts) { ciEnergy = it }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Mental clarity (1–5)", "মনোযোগ (১–৫)"), ciClarity.ifBlank { t(lang, "Choose", "বাছুন") }, scaleOpts) { ciClarity = it }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Interest (1–5)", "আগ্রহ (১–৫)"), ciInterest.ifBlank { t(lang, "Choose", "বাছুন") }, scaleOpts) { ciInterest = it }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Sleep quality", "ঘুমের মান"), if (ciSleepQuality.isBlank()) t(lang, "Choose", "বাছুন") else tv(lang, ciSleepQuality), sqOpts) { ciSleepQuality = it }
+                }
+                Box(Modifier.weight(1f)) {
+                    SrDropdown(t(lang, "Inactive in bed", "বিছানায় সময়"), if (ciBedTime.isBlank()) t(lang, "Choose", "বাছুন") else tv(lang, ciBedTime), btOpts) { ciBedTime = it }
+                }
+            }
+
+            if (ciStatusErr.isNotBlank()) {
+                Text(ciStatusErr, color = SrRed, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            Spacer(Modifier.height(14.dp))
+            SrButton(t(lang, "Save check-in", "চেক-ইন সেভ"), modifier = Modifier.fillMaxWidth(), primary = true) {
+                val errs = mutableSetOf<String>()
+                val sl = ciSleep.toDoubleOrNull()
+                if (sl == null || sl < 0 || sl > 24) errs.add("sleep")
+                val st = ciStress.toIntOrNull(); if (st == null || st !in 1..5) errs.add("stress")
+                val md = ciMood.toIntOrNull(); if (md == null || md !in 1..5) errs.add("mood")
+                if (ciAlone.isBlank()) errs.add("alone")
+                if (ciPhone.isBlank()) errs.add("phone")
+                if (ciExam.isBlank()) errs.add("exam")
+                ciErrors = errs
+                if (errs.isNotEmpty()) {
+                    ciStatusErr = t(lang, "Please fill in the highlighted fields (Sleep, Stress, Mood, Alone, Phone, Exam).", "লাল চিহ্নিত ঘরগুলো পূরণ করুন (ঘুম, চাপ, মন, একা, ফোন, পরীক্ষা)।")
+                    return@SrButton
+                }
+                onSave(
+                    Checkin(
+                        sleep = sl!!, stress = st!!, mood = md!!,
+                        alone = ciAlone == "yes", phone = ciPhone == "yes", exam = ciExam == "yes",
+                        riskTime = ciTime,
+                        lonely = if (ciLonely.isBlank()) null else ciLonely == "yes",
+                        bored = if (ciBored.isBlank()) null else ciBored == "yes",
+                        exercise = if (ciExercise.isBlank()) null else ciExercise == "yes",
+                        productive = if (ciProductive.isBlank()) null else ciProductive == "yes",
+                        energy = ciEnergy.toIntOrNull(),
+                        clarity = ciClarity.toIntOrNull(),
+                        interest = ciInterest.toIntOrNull(),
+                        sleepQuality = ciSleepQuality,
+                        bedTime = ciBedTime
+                    )
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
