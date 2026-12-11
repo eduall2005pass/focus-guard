@@ -367,10 +367,18 @@ fun FocusStreakCard(
                         TextButton(
                             onClick = {
                                 val updatedResetDates = resetDates + todayIso
+                                // Preserve the streak being ended before it is wiped,
+                                // otherwise Best Streak can miss it (e.g. app not opened
+                                // since the streak last grew).
+                                val finishedStreak = currentStreak
+                                if (finishedStreak > bestStreak) {
+                                    bestStreak = finishedStreak
+                                }
                                 resetDates = updatedResetDates
                                 startDateIso = todayIso
                                 prefs.edit()
                                     .putString(KEY_START_DATE, todayIso)
+                                    .putInt(KEY_BEST_STREAK, bestStreak)
                                     .putStringSet(KEY_RESET_DATES, updatedResetDates)
                                     .apply()
                                 showConfirmReset = false
