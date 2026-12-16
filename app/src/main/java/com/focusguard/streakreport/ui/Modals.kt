@@ -57,7 +57,7 @@ fun NotFeelingWellSheet(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (!step2) {
                 Text(t(lang, "Not feeling well", "এখন ভালো লাগছে না"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -150,7 +150,7 @@ fun LogFormSheet(
 
     fun toggle(set: Set<String>, k: String): Set<String> = if (k in set) set - k else set + k
 
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
                 if (type == "fall") t(lang, "Log a relapse", "রিল্যাপ্স লিখুন") else t(lang, "Log a resisted urge", "সামলানোর কথা লিখুন"),
@@ -166,11 +166,11 @@ fun LogFormSheet(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(t(lang, "Date (YYYY-MM-DD)", "তারিখ"), color = SrMute, fontSize = 12.5.sp)
-                    OutlinedTextField(value = date, onValueChange = { date = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    OutlinedTextField(value = date, onValueChange = { date = it }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     Text(t(lang, "Time (HH:MM)", "সময়"), color = SrMute, fontSize = 12.5.sp)
-                    OutlinedTextField(value = time, onValueChange = { time = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    OutlinedTextField(value = time, onValueChange = { time = it }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                 }
             }
 
@@ -198,6 +198,7 @@ fun LogFormSheet(
             OutlinedTextField(
                 value = duration, onValueChange = { duration = it }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
 
@@ -208,11 +209,11 @@ fun LogFormSheet(
 
             Spacer(Modifier.height(12.dp))
             Text(t(lang, "Your note", "আপনার কথা"), color = SrMute, fontSize = 12.5.sp)
-            OutlinedTextField(value = note, onValueChange = { note = it }, minLines = 3, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            OutlinedTextField(value = note, onValueChange = { note = it }, minLines = 3, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
 
             Spacer(Modifier.height(10.dp))
             Text(t(lang, "Next time I will", "পরেরবার আমি যা করব"), color = SrMute, fontSize = 12.5.sp)
-            OutlinedTextField(value = plan, onValueChange = { plan = it }, minLines = 2, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            OutlinedTextField(value = plan, onValueChange = { plan = it }, minLines = 2, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
 
             if (err.isNotBlank()) Text(err, color = SrRed, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
 
@@ -257,7 +258,7 @@ fun SosHelpSheet(
             secs--
         }
     }
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(t(lang, "Pause for 10 minutes", "১০ মিনিট থামুন"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(t(lang, "An urge rises and then fades. Do one of these now.", "ইচ্ছাটা বাড়ে, আবার কমে যায়। এখন এর একটি করুন।"), color = SrMute, fontSize = 13.sp)
@@ -290,15 +291,15 @@ fun UrgePlanSheet(
 ) {
     var actsText by remember { mutableStateOf(actsList.joinToString("\n") { tv(lang, it) }) }
     var letterText by remember { mutableStateOf(letter) }
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(t(lang, "Urge help plan", "ইচ্ছা সামলানোর প্ল্যান"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Text(t(lang, "Actions, one per line", "কী কী করবেন (প্রতি লাইনে একটি)"), color = SrMute, fontSize = 13.sp)
-            OutlinedTextField(value = actsText, onValueChange = { actsText = it }, minLines = 5, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+            OutlinedTextField(value = actsText, onValueChange = { actsText = it }, minLines = 5, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen), modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             Spacer(Modifier.height(12.dp))
             Text(t(lang, "Message to yourself for a hard moment", "কঠিন মুহূর্তের জন্য নিজেকে বার্তা"), color = SrMute, fontSize = 13.sp)
-            OutlinedTextField(value = letterText, onValueChange = { letterText = it }, minLines = 4, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+            OutlinedTextField(value = letterText, onValueChange = { letterText = it }, minLines = 4, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen), modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SrButton(t(lang, "Cancel", "বাতিল"), modifier = Modifier.weight(1f)) { onCancel() }
                 SrButton(t(lang, "Save", "সেভ"), modifier = Modifier.weight(1f), primary = true) {
@@ -321,7 +322,7 @@ fun PinSetupSheet(
     var p1 by remember { mutableStateOf("") }
     var p2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize()) {
             Text(t(lang, "PIN lock", "PIN লক"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
@@ -335,6 +336,7 @@ fun PinSetupSheet(
                 value = p1, onValueChange = { if (it.length <= 8) p1 = it }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
             Spacer(Modifier.height(10.dp))
@@ -343,6 +345,7 @@ fun PinSetupSheet(
                 value = p2, onValueChange = { if (it.length <= 8) p2 = it }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
             if (err.isNotBlank()) Text(err, color = SrRed, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
@@ -371,7 +374,7 @@ fun LockOverlay(
 ) {
     var pinIn by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Text(t(lang, "Enter PIN", "PIN দিন"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(14.dp))
@@ -379,6 +382,7 @@ fun LockOverlay(
                 value = pinIn, onValueChange = { if (it.length <= 8) pinIn = it }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SrGreen, unfocusedBorderColor = SrLine, errorBorderColor = SrRed, focusedTextColor = SrText, unfocusedTextColor = SrText, cursorColor = SrGreen),
                 modifier = Modifier.fillMaxWidth()
             )
             if (err.isNotBlank()) Text(err, color = SrRed, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
@@ -427,7 +431,7 @@ fun MandatoryCheckinSheet(
     val sqOpts = listOf("" to t(lang, "Choose", "বাছুন")) + Constants.SLEEP_QUALITY_OPTS.map { it to tv(lang, it) }
     val btOpts = listOf("" to t(lang, "Choose", "বাছুন")) + Constants.BED_TIME_OPTS.map { it to tv(lang, it) }
 
-    Box(Modifier.fillMaxSize().background(SrBg).imePadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SrPill(t(lang, "10:40 PM Required Check-in", "রাত ১০:৪০ আবশ্যক চেক-ইন"), SrAmber)
             Spacer(Modifier.height(8.dp))
@@ -564,6 +568,249 @@ fun MandatoryCheckinSheet(
                     )
                 )
             }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+fun DayDetailSheet(
+    lang: String,
+    dateStr: String,
+    dayStatus: String?,
+    checkin: Checkin?,
+    logs: List<LogEntry>,
+    highRisks: List<HighRiskEntry>,
+    onDismiss: () -> Unit
+) {
+    val parsedDate = remember(dateStr) {
+        try { LocalDate.parse(dateStr) } catch (_: Exception) { LocalDate.now() }
+    }
+    val locale = if (lang == "bn") java.util.Locale("bn", "BD") else java.util.Locale("en", "GB")
+    val formattedDate = remember(parsedDate, lang) {
+        parsedDate.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale))
+    }
+    val (statusLabel, statusColor) = when (dayStatus) {
+        "c" -> t(lang, "Clean", "ক্লিন") to SrGreen
+        "x" -> t(lang, "Relapse", "রিল্যাপ্স") to SrRed
+        else -> t(lang, "Not marked", "চিহ্নিত নয়") to SrMute
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(SrBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = formattedDate,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SrText
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    SrPill(statusLabel, statusColor)
+                }
+                Spacer(Modifier.width(10.dp))
+                SrButton(t(lang, "Close", "বন্ধ"), compact = true) { onDismiss() }
+            }
+
+            // 1. Daily Check-in Section
+            SrCardBox {
+                Text(
+                    text = t(lang, "Daily Check-in", "দৈনিক চেক-ইন"),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    color = SrText
+                )
+                Spacer(Modifier.height(10.dp))
+                if (checkin == null) {
+                    Text(
+                        text = t(lang, "No check-in logged for this day.", "এই দিনের কোনো চেক-ইন সেভ করা নেই।"),
+                        color = SrMute,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    val yn = { b: Boolean? ->
+                        when (b) {
+                            true -> t(lang, "Yes", "হ্যাঁ")
+                            false -> t(lang, "No", "না")
+                            null -> "–"
+                        }
+                    }
+                    val timeLabel = when (checkin.riskTime) {
+                        "0" -> tv(lang, "12 AM–6 AM")
+                        "1" -> tv(lang, "6 AM–12 PM")
+                        "2" -> tv(lang, "12 PM–6 PM")
+                        "3" -> tv(lang, "6 PM–12 AM")
+                        else -> t(lang, "Not sure", "নিশ্চিত নই")
+                    }
+                    val metrics = buildList {
+                        add(t(lang, "Sleep", "ঘুম") to "${checkin.sleep}h")
+                        add(t(lang, "Stress", "চাপ") to "${checkin.stress}/5")
+                        add(t(lang, "Mood", "মন") to "${checkin.mood}/5")
+                        add(t(lang, "Energy", "শক্তি") to (checkin.energy?.let { "$it/5" } ?: "–"))
+                        add(t(lang, "Clarity", "মনোযোগ") to (checkin.clarity?.let { "$it/5" } ?: "–"))
+                        add(t(lang, "Interest", "আগ্রহ") to (checkin.interest?.let { "$it/5" } ?: "–"))
+                        add(t(lang, "Alone", "একা") to yn(checkin.alone))
+                        add(t(lang, "Phone at night", "রাতে ফোন") to yn(checkin.phone))
+                        add(t(lang, "Exam pressure", "পরীক্ষার চাপ") to yn(checkin.exam))
+                        if (checkin.lonely != null) add(t(lang, "Lonely", "নিঃসঙ্গ") to yn(checkin.lonely))
+                        if (checkin.bored != null) add(t(lang, "Bored", "বোর") to yn(checkin.bored))
+                        if (checkin.exercise != null) add(t(lang, "Exercise", "ব্যায়াম") to yn(checkin.exercise))
+                        if (checkin.productive != null) add(t(lang, "Useful work", "কাজের কাজ") to yn(checkin.productive))
+                        if (checkin.sleepQuality.isNotBlank()) add(t(lang, "Sleep quality", "ঘুমের মান") to tv(lang, checkin.sleepQuality))
+                        if (checkin.bedTime.isNotBlank()) add(t(lang, "In bed", "বিছানায়") to tv(lang, checkin.bedTime))
+                        add(t(lang, "Hardest time", "কঠিন সময়") to timeLabel)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        metrics.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { (k, v) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SrTile)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(k, color = SrMute, fontSize = 11.5.sp)
+                                        Text(v, color = SrText, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Relapse & Resisted Urge Logs
+            SrCardBox {
+                Text(
+                    text = t(lang, "Relapse & Resisted Logs (${logs.size})", "রিল্যাপ্স ও সামলানোর লগ (${logs.size})"),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    color = SrText
+                )
+                Spacer(Modifier.height(10.dp))
+                if (logs.isEmpty()) {
+                    Text(
+                        text = t(lang, "No relapse or urge logs recorded on this day.", "এই দিনে কোনো রিল্যাপ্স বা সামলানোর লগ নেই।"),
+                        color = SrMute,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        logs.forEach { entry ->
+                            val isFall = entry.type == "fall"
+                            val badgeColor = if (isFall) SrRed else SrGreen
+                            val badgeText = if (isFall) t(lang, "Relapse", "রিল্যাপ্স") else t(lang, "Resisted", "সামলেছি")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SrTile)
+                                    .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SrPill(badgeText, badgeColor)
+                                    val meta = buildList {
+                                        if (entry.time.isNotBlank()) add(entry.time)
+                                        entry.intensity?.let { add("${t(lang, "Intensity", "তীব্রতা")} $it/5") }
+                                        entry.duration?.let { add("${it}m") }
+                                    }.joinToString(" • ")
+                                    if (meta.isNotBlank()) {
+                                        Text(meta, color = SrMute, fontSize = 12.sp)
+                                    }
+                                }
+                                if (entry.place.isNotEmpty()) {
+                                    Text("${t(lang, "Place", "জায়গা")}: ${entry.place.joinToString(", ") { tv(lang, it) }}", fontSize = 13.sp, color = SrText)
+                                }
+                                if (entry.feel.isNotEmpty()) {
+                                    Text("${t(lang, "Feelings", "অনুভূতি")}: ${entry.feel.joinToString(", ") { tv(lang, it) }}", fontSize = 13.sp, color = SrText)
+                                }
+                                if (entry.trig.isNotEmpty()) {
+                                    Text("${t(lang, "Triggers", "কারণ")}: ${entry.trig.joinToString(", ") { tv(lang, it) }}", fontSize = 13.sp, color = SrText)
+                                }
+                                if (entry.act.isNotEmpty()) {
+                                    Text("${t(lang, "Actions", "পদক্ষেপ")}: ${entry.act.joinToString(", ") { tv(lang, it) }}", fontSize = 13.sp, color = SrGreen)
+                                }
+                                if (entry.note.isNotBlank()) {
+                                    Text("${t(lang, "Note", "নোট")}: ${entry.note}", fontSize = 13.sp, color = SrMute)
+                                }
+                                if (entry.plan.isNotBlank()) {
+                                    Text("${t(lang, "Next plan", "পরের প্ল্যান")}: ${entry.plan}", fontSize = 13.sp, color = SrAmber)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. High-Risk / 10-min Reset Logs (if any)
+            if (highRisks.isNotEmpty()) {
+                SrCardBox {
+                    Text(
+                        text = t(lang, "10-Min Reset Logs (${highRisks.size})", "১০ মিনিটের রিসেট লগ (${highRisks.size})"),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        color = SrText
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        highRisks.forEach { hr ->
+                            val handled = hr.outcome == "handled"
+                            val c = if (handled) SrGreen else SrRed
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SrTile)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SrPill(if (handled) t(lang, "Handled", "সামলেছি") else t(lang, "Happened", "হয়ে গেছে"), c)
+                                    Text(hr.time.ifBlank { "–" }, color = SrMute, fontSize = 12.sp)
+                                }
+                                Text("${t(lang, "Action", "কাজ")}: ${tv(lang, hr.action)}", fontSize = 13.sp, color = SrText)
+                                if (hr.state.isNotBlank()) {
+                                    Text("${t(lang, "State", "অবস্থা")}: ${tv(lang, hr.state)}", fontSize = 12.5.sp, color = SrMute)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
         }
     }

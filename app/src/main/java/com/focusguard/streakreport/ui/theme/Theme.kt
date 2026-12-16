@@ -1,8 +1,10 @@
 package com.focusguard.streakreport.ui.theme
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 val SrBg = Color(0xFF0B0D10)
@@ -30,8 +32,9 @@ private val DarkColors = darkColorScheme(
 
 @Composable
 fun StreakReportTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = DarkColors,
-        content = content
-    )
+    MaterialTheme(colorScheme = DarkColors) {
+        CompositionLocalProvider(LocalContentColor provides SrText) {
+            content()
+        }
+    }
 }

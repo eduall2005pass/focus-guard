@@ -320,6 +320,10 @@ class MainActivity : ComponentActivity() {
             "essentials" -> {
                 currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
             }
+            "streak_report" -> {
+                essentialsStartTab = EssentialsNavigationTab.STREAK_REPORT
+                currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
+            }
         }
     }
 

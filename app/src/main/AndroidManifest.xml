@@ -172,6 +172,19 @@
             </intent-filter>
         </activity>
 
+
+        <!-- Today's Alert Home Screen Widget Receiver -->
+        <receiver
+            android:name=".streakreport.widget.TodaysAlertWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/todays_alert_widget_info" />
+        </receiver>
+
         <!-- Study Resources Home Screen Widget Receiver -->
         <receiver
             android:name=".study.widget.StudyResourcesWidgetProvider"

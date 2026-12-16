@@ -90,6 +90,7 @@ fun StreakReportHost(
     var logFormType by remember { mutableStateOf<String?>(null) }
     var showSos by remember { mutableStateOf(false) }
     var showPlanSheet by remember { mutableStateOf(false) }
+    var detailDate by remember { mutableStateOf<String?>(null) }
     val srUiPrefs = remember(context) { context.getSharedPreferences("streakreport_ui_prefs", android.content.Context.MODE_PRIVATE) }
     var showPinSheet by remember {
         mutableStateOf(data.cfg.pinHash == null && !srUiPrefs.getBoolean("pin_prompted_once", false))
@@ -107,6 +108,7 @@ fun StreakReportHost(
             logFormType != null -> logFormType = null
             showSos -> showSos = false
             showPlanSheet -> showPlanSheet = false
+            detailDate != null -> detailDate = null
             showPinSheet -> showPinSheet = false
             activeTab != "home" -> activeTab = "home"
             else -> onBack()
@@ -320,7 +322,8 @@ fun StreakReportHost(
                             },
                             onLogRest = { reason, result ->
                                 updateData { cur -> cur.copy(rests = cur.rests + RestEntry(java.time.Instant.now().toString(), reason, result)) }
-                            }
+                            },
+                            onOpenDayDetails = { d -> detailDate = d }
                         )
                         "insights" -> InsightsScreen(
                             data = data, analysis = analysis, forecast = forecast, today = today,
@@ -442,6 +445,18 @@ fun StreakReportHost(
                         updateData { cur -> cur.copy(checkins = cur.checkins + (todayStr to ci)) }
                         ReminderScheduler.cancelDailyNotification(context)
                     }
+                )
+            }
+            val targetDetailDate = detailDate
+            if (targetDetailDate != null) {
+                DayDetailSheet(
+                    lang = lang,
+                    dateStr = targetDetailDate,
+                    dayStatus = data.days[targetDetailDate],
+                    checkin = data.checkins[targetDetailDate],
+                    logs = data.log.filter { it.date == targetDetailDate },
+                    highRisks = data.highrisk.filter { it.date == targetDetailDate },
+                    onDismiss = { detailDate = null }
                 )
             }
             val pinHash = data.cfg.pinHash

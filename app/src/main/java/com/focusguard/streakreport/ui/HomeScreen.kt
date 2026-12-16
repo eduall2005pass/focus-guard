@@ -2,7 +2,9 @@ package com.focusguard.streakreport.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +37,7 @@ import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     data: AppData,
@@ -51,8 +56,10 @@ fun HomeScreen(
     onSaveCheckin: (Checkin) -> Unit,
     onToggleDailyNoti: () -> Unit,
     onLogReturn: (String, Int, Int) -> Unit,
-    onLogRest: (String, String) -> Unit
+    onLogRest: (String, String) -> Unit,
+    onOpenDayDetails: (String) -> Unit = {}
 ) {
+    val haptic = LocalHapticFeedback.current
     val lang = data.cfg.lang
     val todayStr = today.toString()
     val runs = remember(data.days, todayStr) { StreakAnalysis.runs(data.days, today) }
@@ -674,10 +681,17 @@ fun HomeScreen(
                                                     else -> Modifier
                                                 }
                                             )
-                                            .clickable(enabled = !future) {
-                                                val nextV = when (v) { null -> "c"; "c" -> "x"; else -> null }
-                                                onToggleDay(k, nextV)
-                                            },
+                                            .combinedClickable(
+                                                enabled = !future,
+                                                onClick = {
+                                                    val nextV = when (v) { null -> "c"; "c" -> "x"; else -> null }
+                                                    onToggleDay(k, nextV)
+                                                },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onOpenDayDetails(k)
+                                                }
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -697,7 +711,7 @@ fun HomeScreen(
                         }
                     }
                 }
-                Text(t(lang, "Tap a date to switch between clean, relapse and empty.", "তারিখে ট্যাপ করলে ক্লিন, রিল্যাপ্স বা খালি হবে।"), color = SrMute, fontSize = 12.5.sp, modifier = Modifier.padding(top = 12.dp))
+                Text(t(lang, "Tap a date to switch status • Hold a date to view details.", "তারিখে ট্যাপ করলে স্ট্যাটাস বদলাবে • ধরে রাখলে ওই দিনের সব তথ্য দেখাবে।"), color = SrMute, fontSize = 12.5.sp, modifier = Modifier.padding(top = 12.dp))
             }
         }
     }

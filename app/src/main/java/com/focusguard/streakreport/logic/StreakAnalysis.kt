@@ -626,4 +626,37 @@ object StreakAnalysis {
         }
         return if (recs.isNotEmpty()) recs else listOf(RecommendationItem(null, "Keep recording both clean and fall days. No individual recommendation is supported by enough comparable data yet."))
     }
+
+    fun buildTodayAlerts(
+        data: AppData,
+        analysis: AnalysisResult,
+        forecast: ForecastResult,
+        today: LocalDate = LocalDate.now(),
+        curHour: Int = java.time.LocalTime.now().hour
+    ): List<String> {
+        val lang = data.cfg.lang
+        val todayStr = today.toString()
+        val runs = runs(data.days, today)
+        val out = mutableListOf<String>()
+        if (analysis.cycleWindow != null && runs.cur >= analysis.cycleWindow.lo && runs.cur <= analysis.cycleWindow.hi) {
+            out.add(StringsBn.t(lang, "You are in your usual cycle window (${analysis.cycleWindow.lo}–${analysis.cycleWindow.hi} days).", "আপনার সাধারণ চক্রের সময় চলছে (${analysis.cycleWindow.lo}–${analysis.cycleWindow.hi} দিন)।"))
+        }
+        if (analysis.riskyWeekday != null && jsDayOfWeek(today) == analysis.riskyWeekday.day) {
+            val wdList = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+            val wd = StringsBn.tv(lang, wdList[analysis.riskyWeekday.day])
+            out.add(StringsBn.t(lang, "Historically, $wd has had a higher relapse rate.", "আগের তথ্যে $wd-এ রিল্যাপ্সের হার বেশি দেখা গেছে।"))
+        }
+        val hr = analysis.highRisk
+        if (hr.peakHour != null && !hr.preliminary) {
+            val diff = (hr.peakHour - curHour + 24) % 24
+            if (diff <= 1) {
+                out.add(StringsBn.t(lang, "Approaching your high-risk hour (${"%02d".format(hr.peakHour)}:00). Keep your phone away and stay out of bed.", "আপনার ঝুঁকিপূর্ণ সময় (${"%02d".format(hr.peakHour)}:00) কাছাকাছি। ফোন দূরে রাখুন এবং বিছানায় থাকবেন না।"))
+            }
+        }
+        if (forecast.available && forecast.level == "high") {
+            out.add(StringsBn.t(lang, "Tomorrow’s estimated risk is High (${(forecast.probability * 100).toInt()}%). Prepare your if–then plan tonight.", "আগামীকালের ঝুঁকি বেশি (${(forecast.probability * 100).toInt()}%)। আজ রাতেই পরিকল্পনা ঠিক রাখুন।"))
+        }
+        return out
+    }
+
 }

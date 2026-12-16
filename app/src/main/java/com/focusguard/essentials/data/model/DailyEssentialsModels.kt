@@ -167,6 +167,27 @@ data class MonthlyQazaSummary(
     val totalRemaining: Int
 )
 
+
+data class DailySleepRecord(
+    val date: String,
+    val nightSleepMinutes: Int = 0,
+    val powerNapMinutes: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val totalMinutes: Int get() = nightSleepMinutes + powerNapMinutes
+    val hasData: Boolean get() = nightSleepMinutes > 0 || powerNapMinutes > 0
+}
+
+data class DailyWasteOfTimeRecord(
+    val date: String,
+    val screenTimeMinutes: Int = 0,
+    val othersMinutes: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val totalMinutes: Int get() = screenTimeMinutes + othersMinutes
+    val hasData: Boolean get() = screenTimeMinutes > 0 || othersMinutes > 0
+}
+
 data class SalahConsistencyStat(
     val type: SalahType,
     val completedDays: Int,
@@ -189,7 +210,13 @@ data class MonthlyReportData(
     val hadithStudyCount: Int,
     val hadithMemoCount: Int,
     val qazaSummary: MonthlyQazaSummary,
-    val dailyActivityIntensity: Map<String, Float> // date -> intensity 0f..1f for heatmap
+    val dailyActivityIntensity: Map<String, Float>, // date -> intensity 0f..1f for heatmap
+    val totalNightSleepMinutes: Int = 0,
+    val totalPowerNapMinutes: Int = 0,
+    val sleepLoggedDays: Int = 0,
+    val totalScreenTimeMinutes: Int = 0,
+    val totalOthersWasteMinutes: Int = 0,
+    val wasteLoggedDays: Int = 0
 )
 
 data class DailyEssentialsDayData(
@@ -198,5 +225,7 @@ data class DailyEssentialsDayData(
     val readings: List<DailyReadingRecord>,
     val quranHadith: QuranHadithRecord,
     val qaza: DailyQazaRecord,
-    val booksCatalog: List<Book>
+    val booksCatalog: List<Book>,
+    val sleep: DailySleepRecord = DailySleepRecord(date = date),
+    val wasteOfTime: DailyWasteOfTimeRecord = DailyWasteOfTimeRecord(date = date)
 )

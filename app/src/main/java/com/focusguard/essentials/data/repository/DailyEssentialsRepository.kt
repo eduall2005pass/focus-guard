@@ -732,6 +732,114 @@ class DailyEssentialsRepository(context: Context) {
     }
 
     // ==========================================
+    // 5B. SLEEP & WASTE OF TIME
+    // ==========================================
+
+    fun getSleepRecord(date: String): DailySleepRecord {
+        readableDb.query(
+            DailyEssentialsDatabaseHelper.TABLE_SLEEP,
+            arrayOf("night_sleep_minutes", "power_nap_minutes", "updated_at"),
+            "date = ?",
+            arrayOf(date),
+            null, null, null
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return DailySleepRecord(
+                    date = date,
+                    nightSleepMinutes = c.getInt(0),
+                    powerNapMinutes = c.getInt(1),
+                    updatedAt = c.getLong(2)
+                )
+            }
+        }
+        return DailySleepRecord(date = date)
+    }
+
+    suspend fun saveSleepRecord(record: DailySleepRecord) = withContext(Dispatchers.IO) {
+        val cv = ContentValues().apply {
+            put("date", record.date)
+            put("night_sleep_minutes", record.nightSleepMinutes.coerceAtLeast(0))
+            put("power_nap_minutes", record.powerNapMinutes.coerceAtLeast(0))
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDb.insertWithOnConflict(
+            DailyEssentialsDatabaseHelper.TABLE_SLEEP,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    fun getSleepHoursMap(startDate: String, endDateInclusive: String): Map<String, Double> {
+        val out = mutableMapOf<String, Double>()
+        readableDb.query(
+            DailyEssentialsDatabaseHelper.TABLE_SLEEP,
+            arrayOf("date", "night_sleep_minutes", "power_nap_minutes"),
+            "date >= ? AND date <= ?",
+            arrayOf(startDate, endDateInclusive),
+            null, null, null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val mins = c.getInt(1) + c.getInt(2)
+                if (mins > 0) out[c.getString(0)] = mins / 60.0
+            }
+        }
+        return out
+    }
+
+    fun getWasteOfTimeRecord(date: String): DailyWasteOfTimeRecord {
+        readableDb.query(
+            DailyEssentialsDatabaseHelper.TABLE_WASTE_OF_TIME,
+            arrayOf("screen_time_minutes", "others_minutes", "updated_at"),
+            "date = ?",
+            arrayOf(date),
+            null, null, null
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return DailyWasteOfTimeRecord(
+                    date = date,
+                    screenTimeMinutes = c.getInt(0),
+                    othersMinutes = c.getInt(1),
+                    updatedAt = c.getLong(2)
+                )
+            }
+        }
+        return DailyWasteOfTimeRecord(date = date)
+    }
+
+    suspend fun saveWasteOfTimeRecord(record: DailyWasteOfTimeRecord) = withContext(Dispatchers.IO) {
+        val cv = ContentValues().apply {
+            put("date", record.date)
+            put("screen_time_minutes", record.screenTimeMinutes.coerceAtLeast(0))
+            put("others_minutes", record.othersMinutes.coerceAtLeast(0))
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDb.insertWithOnConflict(
+            DailyEssentialsDatabaseHelper.TABLE_WASTE_OF_TIME,
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    fun getWasteHoursMap(startDate: String, endDateInclusive: String): Map<String, Double> {
+        val out = mutableMapOf<String, Double>()
+        readableDb.query(
+            DailyEssentialsDatabaseHelper.TABLE_WASTE_OF_TIME,
+            arrayOf("date", "screen_time_minutes", "others_minutes"),
+            "date >= ? AND date <= ?",
+            arrayOf(startDate, endDateInclusive),
+            null, null, null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val mins = c.getInt(1) + c.getInt(2)
+                if (mins > 0) out[c.getString(0)] = mins / 60.0
+            }
+        }
+        return out
+    }
+
+    // ==========================================
     // 6. COMPLETE MONTHLY REPORT
     // ==========================================
 
@@ -926,6 +1034,48 @@ class DailyEssentialsRepository(context: Context) {
             activityMap[date] = intensity
         }
 
+
+        // 5B. Sleep & Waste of time monthly totals
+        var totalNightSleepMinutes = 0
+        var totalPowerNapMinutes = 0
+        var sleepLoggedDays = 0
+        readableDb.rawQuery(
+            """
+            SELECT COALESCE(SUM(night_sleep_minutes), 0),
+                   COALESCE(SUM(power_nap_minutes), 0),
+                   COUNT(*)
+            FROM ${DailyEssentialsDatabaseHelper.TABLE_SLEEP}
+            WHERE date >= ? AND date < ? AND (night_sleep_minutes > 0 OR power_nap_minutes > 0)
+            """.trimIndent(),
+            monthRangeArgs
+        ).use { c ->
+            if (c.moveToFirst()) {
+                totalNightSleepMinutes = c.getInt(0)
+                totalPowerNapMinutes = c.getInt(1)
+                sleepLoggedDays = c.getInt(2)
+            }
+        }
+
+        var totalScreenTimeMinutes = 0
+        var totalOthersWasteMinutes = 0
+        var wasteLoggedDays = 0
+        readableDb.rawQuery(
+            """
+            SELECT COALESCE(SUM(screen_time_minutes), 0),
+                   COALESCE(SUM(others_minutes), 0),
+                   COUNT(*)
+            FROM ${DailyEssentialsDatabaseHelper.TABLE_WASTE_OF_TIME}
+            WHERE date >= ? AND date < ? AND (screen_time_minutes > 0 OR others_minutes > 0)
+            """.trimIndent(),
+            monthRangeArgs
+        ).use { c ->
+            if (c.moveToFirst()) {
+                totalScreenTimeMinutes = c.getInt(0)
+                totalOthersWasteMinutes = c.getInt(1)
+                wasteLoggedDays = c.getInt(2)
+            }
+        }
+
         MonthlyReportData(
             yearMonth = yearMonth,
             daysInMonth = daysInMonth,
@@ -941,7 +1091,13 @@ class DailyEssentialsRepository(context: Context) {
             hadithStudyCount = hadithStudyCount,
             hadithMemoCount = hadithMemoCount,
             qazaSummary = qazaSummary,
-            dailyActivityIntensity = activityMap
+            dailyActivityIntensity = activityMap,
+            totalNightSleepMinutes = totalNightSleepMinutes,
+            totalPowerNapMinutes = totalPowerNapMinutes,
+            sleepLoggedDays = sleepLoggedDays,
+            totalScreenTimeMinutes = totalScreenTimeMinutes,
+            totalOthersWasteMinutes = totalOthersWasteMinutes,
+            wasteLoggedDays = wasteLoggedDays
         )
     }
 
@@ -955,6 +1111,8 @@ class DailyEssentialsRepository(context: Context) {
         val quranHadith = getQuranHadithRecord(date)
         val qaza = getDailyQazaRecord(date)
         val catalog = getBooksCatalog()
+        val sleep = getSleepRecord(date)
+        val wasteOfTime = getWasteOfTimeRecord(date)
 
         DailyEssentialsDayData(
             date = date,
@@ -962,7 +1120,9 @@ class DailyEssentialsRepository(context: Context) {
             readings = readings,
             quranHadith = quranHadith,
             qaza = qaza,
-            booksCatalog = catalog
+            booksCatalog = catalog,
+            sleep = sleep,
+            wasteOfTime = wasteOfTime
         )
     }
 
