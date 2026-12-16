@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: branch-build-${{ github.ref }}
@@ -90,3 +90,8 @@ jobs:
           name: unit-test-reports
           path: app/build/reports/tests/
           retention-days: 7
+
+      - name: Temporary draft release for APK handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "tmp-apk-${GITHUB_SHA::7}" "$APK_NAME" --draft --target "$GITHUB_SHA" --title "tmp apk" --notes "temporary"
