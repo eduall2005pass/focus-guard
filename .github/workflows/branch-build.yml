@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: branch-build-${{ github.ref }}
@@ -42,7 +42,15 @@ jobs:
           echo "FG_KEYSTORE_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
+
+      - name: Emit compile errors as annotation
+        if: failure()
+        run: |
+          MSG=$(grep -E "^e: |error:|What went wrong|Execution failed|Unresolved" -A2 build.log | head -c 20000 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+          echo "::error title=BUILDERRORS::$MSG"
 
       - name: Verify APK signing certificate
         run: |
@@ -63,6 +71,11 @@ jobs:
           path: ${{ env.APK_NAME }}
           if-no-files-found: error
           retention-days: 14
+
+      - name: Temporary draft release for APK handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "tmp-apk-${GITHUB_SHA::7}" "$APK_NAME" --draft --target "$GITHUB_SHA" --title "tmp apk" --notes "temporary"
 
   unit-tests:
     name: Unit tests
