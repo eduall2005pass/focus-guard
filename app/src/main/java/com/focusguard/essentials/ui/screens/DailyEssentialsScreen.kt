@@ -407,6 +407,14 @@ fun DailyEssentialsScreen(
         )
 
         // ========================================================
+        // TUITION TRACKER CARD (above Reading card)
+        // ========================================================
+        TuitionTrackerCard(
+            repository = repository,
+            selectedDate = selectedDate
+        )
+
+        // ========================================================
         // 4. BOOK READING CARD (Multiple Books)
         // ========================================================
         ReadingCard(
