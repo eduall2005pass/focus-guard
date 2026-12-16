@@ -77,7 +77,9 @@ object FocusGuardBackupManager {
         DailyEssentialsDatabaseHelper.TABLE_QAZA_DAILY,
         DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
         DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
-        DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS
+        DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
+        DailyEssentialsDatabaseHelper.TABLE_SLEEP,
+        DailyEssentialsDatabaseHelper.TABLE_WASTE_OF_TIME
     )
 
     // Child-before-parent order for foreign-key-safe clears
@@ -90,7 +92,9 @@ object FocusGuardBackupManager {
         DailyEssentialsDatabaseHelper.TABLE_SALAH,
         DailyEssentialsDatabaseHelper.TABLE_QURAN_HADITH,
         DailyEssentialsDatabaseHelper.TABLE_QAZA_SETTINGS,
-        DailyEssentialsDatabaseHelper.TABLE_QAZA_DAILY
+        DailyEssentialsDatabaseHelper.TABLE_QAZA_DAILY,
+        DailyEssentialsDatabaseHelper.TABLE_SLEEP,
+        DailyEssentialsDatabaseHelper.TABLE_WASTE_OF_TIME
     )
 
     fun suggestedFileName(): String {

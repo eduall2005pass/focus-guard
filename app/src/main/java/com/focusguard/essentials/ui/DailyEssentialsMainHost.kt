@@ -77,7 +77,11 @@ fun DailyEssentialsMainHost(
     onInitialTabConsumed: () -> Unit = {}
 ) {
     var currentTab by remember { mutableStateOf(initialTab) }
-    LaunchedEffect(Unit) { onInitialTabConsumed() }
+    LaunchedEffect(initialTab) {
+        // Also handles widget taps while the app is already running (onNewIntent)
+        if (initialTab != EssentialsNavigationTab.HOME) currentTab = initialTab
+        onInitialTabConsumed()
+    }
     var selectedDate by remember {
         mutableStateOf(LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
     }

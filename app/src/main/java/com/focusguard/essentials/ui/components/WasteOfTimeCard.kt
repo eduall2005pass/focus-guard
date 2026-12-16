@@ -147,8 +147,8 @@ fun WasteOfTimeCard(
                     hours = screenH,
                     minutes = screenM,
                     totalMinutes = record.screenTimeMinutes,
-                    onHoursChange = { screenH = it.filter { ch -> ch.isDigit() }.take(2) },
-                    onMinutesChange = { screenM = it.filter { ch -> ch.isDigit() }.take(2) },
+                    onHoursChange = { screenH = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 24) "24" else s } },
+                    onMinutesChange = { screenM = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 59) "59" else s } },
                     modifier = Modifier.weight(1f)
                 )
                 DurationBox(
@@ -158,8 +158,8 @@ fun WasteOfTimeCard(
                     hours = othersH,
                     minutes = othersM,
                     totalMinutes = record.othersMinutes,
-                    onHoursChange = { othersH = it.filter { ch -> ch.isDigit() }.take(2) },
-                    onMinutesChange = { othersM = it.filter { ch -> ch.isDigit() }.take(2) },
+                    onHoursChange = { othersH = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 24) "24" else s } },
+                    onMinutesChange = { othersM = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 59) "59" else s } },
                     modifier = Modifier.weight(1f)
                 )
             }

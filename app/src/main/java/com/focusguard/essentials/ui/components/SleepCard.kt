@@ -163,8 +163,8 @@ fun SleepCard(
                     hours = nightH,
                     minutes = nightM,
                     totalMinutes = record.nightSleepMinutes,
-                    onHoursChange = { nightH = it.filter { ch -> ch.isDigit() }.take(2) },
-                    onMinutesChange = { nightM = it.filter { ch -> ch.isDigit() }.take(2) },
+                    onHoursChange = { nightH = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 24) "24" else s } },
+                    onMinutesChange = { nightM = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 59) "59" else s } },
                     modifier = Modifier.weight(1f)
                 )
                 DurationBox(
@@ -174,8 +174,8 @@ fun SleepCard(
                     hours = napH,
                     minutes = napM,
                     totalMinutes = record.powerNapMinutes,
-                    onHoursChange = { napH = it.filter { ch -> ch.isDigit() }.take(2) },
-                    onMinutesChange = { napM = it.filter { ch -> ch.isDigit() }.take(2) },
+                    onHoursChange = { napH = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 24) "24" else s } },
+                    onMinutesChange = { napM = it.filter { ch -> ch.isDigit() }.take(2).let { s -> if ((s.toIntOrNull() ?: 0) > 59) "59" else s } },
                     modifier = Modifier.weight(1f)
                 )
             }
