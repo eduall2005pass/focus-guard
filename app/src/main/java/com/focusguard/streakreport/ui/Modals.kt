@@ -1,5 +1,7 @@
 package com.focusguard.streakreport.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -57,7 +59,7 @@ fun NotFeelingWellSheet(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
+    Box(Modifier.fillMaxSize().background(SrBg).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (!step2) {
                 Text(t(lang, "Not feeling well", "এখন ভালো লাগছে না"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -376,7 +378,7 @@ fun LockOverlay(
     var err by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize().background(SrBg).statusBarsPadding().navigationBarsPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            Text(t(lang, "Enter PIN", "PIN দিন"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(t(lang, "Enter StreakReport PIN", "StreakReport PIN দিন"), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = SrText)
             Spacer(Modifier.height(14.dp))
             OutlinedTextField(
                 value = pinIn, onValueChange = { if (it.length <= 8) pinIn = it }, singleLine = true,

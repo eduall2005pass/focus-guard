@@ -178,19 +178,21 @@ fun DailyEssentialsMainHost(
                 }
 
                 EssentialsNavigationTab.PROFILE -> {
-                    EssentialsProfileScreen(
-                        repository = repository,
-                        onOpenFocusGuardAdmin = onOpenFocusGuardStatus,
-                        onOpenQazaSetup = { showQazaSetupDialog = true },
-                        onOpenStudyWebsite = onOpenStudyWebsite,
-                        onOpenAllStudySites = onOpenStudySitesTab,
-                        onDataRestored = {
-                            coroutineScope.launch {
-                                qazaSettings = repository.getQazaSettings()
-                            }
-                        },
-                        pinManager = pinManager
-                    )
+                    StreakPinGate {
+                        EssentialsProfileScreen(
+                            repository = repository,
+                            onOpenFocusGuardAdmin = onOpenFocusGuardStatus,
+                            onOpenQazaSetup = { showQazaSetupDialog = true },
+                            onOpenStudyWebsite = onOpenStudyWebsite,
+                            onOpenAllStudySites = onOpenStudySitesTab,
+                            onDataRestored = {
+                                coroutineScope.launch {
+                                    qazaSettings = repository.getQazaSettings()
+                                }
+                            },
+                            pinManager = pinManager
+                        )
+                    }
                 }
 
                 EssentialsNavigationTab.STREAK_REPORT -> {
@@ -412,6 +414,42 @@ private fun RowScope.EssentialsNavItem(
             fontSize = 11.sp,
             color = tint
         )
+    }
+}
+
+/** Asks for the StreakReport PIN (not the Admin Console PIN) before showing [content]. */
+@Composable
+private fun StreakPinGate(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val repo = remember(context) { com.focusguard.streakreport.data.StreakRepository(context) }
+    var locked by remember { mutableStateOf(repo.load().cfg.pinHash != null) }
+    var opened by remember { mutableStateOf(!locked) }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+
+    // Lock again whenever the app goes to the background.
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                locked = repo.load().cfg.pinHash != null
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // Kept composed after the first unlock so file picker results are not lost.
+        if (opened) content()
+        val data = if (locked) repo.load() else null
+        val pinHash = data?.cfg?.pinHash
+        if (data != null && pinHash != null) {
+            com.focusguard.streakreport.ui.theme.StreakReportTheme {
+                com.focusguard.streakreport.ui.LockOverlay(lang = data.cfg.lang, pinHash = pinHash) {
+                    locked = false
+                    opened = true
+                }
+            }
+        }
     }
 }
 

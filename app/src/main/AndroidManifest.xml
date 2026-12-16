@@ -173,16 +173,33 @@
         </activity>
 
 
-        <!-- Today's Alert Home Screen Widget Receiver -->
+        <!-- StreakReport Home Screen Widgets -->
         <receiver
             android:name=".streakreport.widget.TodaysAlertWidgetProvider"
+            android:label="@string/todays_alert_widget_name"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/todays_alert_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".streakreport.widget.StreakTrendWidgetProvider"
+            android:label="@string/streak_trend_widget_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/streak_trend_widget_info" />
         </receiver>
 
         <!-- Study Resources Home Screen Widget Receiver -->

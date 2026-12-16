@@ -1,41 +1,21 @@
 package com.focusguard.streakreport.widget
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
 import com.focusguard.R
 import com.focusguard.streakreport.data.StreakRepository
 import com.focusguard.streakreport.logic.StreakAnalysis
 import com.focusguard.streakreport.logic.StringsBn.t
-import com.focusguard.ui.MainActivity
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-class TodaysAlertWidgetProvider : AppWidgetProvider() {
+class TodaysAlertWidgetProvider : LiveStreakWidgetProvider() {
 
     companion object {
-        const val EXTRA_SCREEN_MODE = "screen_mode"
-        const val SCREEN_MODE_STREAK_REPORT = "streak_report"
-
-        fun refreshAll(context: Context) {
-            try {
-                val appContext = context.applicationContext
-                val mgr = AppWidgetManager.getInstance(appContext)
-                val ids = mgr.getAppWidgetIds(ComponentName(appContext, TodaysAlertWidgetProvider::class.java))
-                if (ids != null && ids.isNotEmpty()) {
-                    ids.forEach { id -> updateWidget(appContext, mgr, id) }
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        private fun updateWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+        fun render(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
             val views = RemoteViews(context.packageName, R.layout.widget_todays_alert)
             val data = StreakRepository(context).load()
             val lang = data.cfg.lang
@@ -54,10 +34,10 @@ class TodaysAlertWidgetProvider : AppWidgetProvider() {
             val runs = StreakAnalysis.runs(data.days, today)
 
             views.setTextViewText(R.id.tv_alert_title, t(lang, "Today's Alert", "আজকের সতর্কতা"))
+            views.setTextViewText(R.id.tv_alert_streak, "${runs.cur}")
             views.setTextViewText(
-                R.id.tv_alert_streak,
-                if (runs.cur == 1) t(lang, "1d streak", "১ দিন স্ট্রিক")
-                else t(lang, "${runs.cur}d streak", "${runs.cur} দিন স্ট্রিক")
+                R.id.tv_alert_streak_label,
+                t(lang, "day streak • best ${runs.best}", "দিনের স্ট্রিক • সেরা ${runs.best}")
             )
 
             if (alerts.isNotEmpty()) {
@@ -93,29 +73,13 @@ class TodaysAlertWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.tv_alert_line3, View.GONE)
             }
 
-            val timeText = nowTime.format(DateTimeFormatter.ofPattern("HH:mm"))
+            val timeText = nowTime.format(DateTimeFormatter.ofPattern("h:mm a"))
             views.setTextViewText(R.id.tv_alert_updated, t(lang, "Updated $timeText", "আপডেট $timeText"))
-            views.setTextViewText(R.id.tv_alert_open, t(lang, "Open StreakReport →", "StreakReport খুলুন →"))
-
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_SCREEN_MODE, SCREEN_MODE_STREAK_REPORT)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                appWidgetId + 4200,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.widget_todays_alert_root, pendingIntent)
+            views.setTextViewText(R.id.tv_alert_open, t(lang, "Open →", "খুলুন →"))
+            views.setOnClickPendingIntent(R.id.tv_alert_refresh, StreakWidgets.refreshIntent(context, 9103))
+            StreakWidgets.openStreakReport(context, views, R.id.widget_todays_alert_root, appWidgetId + 4200)
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
-        }
-    }
-
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
         }
     }
 }
