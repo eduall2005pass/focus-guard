@@ -16,7 +16,7 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "daily_essentials.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         const val TABLE_SALAH = "daily_salah"
         const val TABLE_BOOKS = "books"
@@ -27,6 +27,8 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
         const val TABLE_TUITIONS = "tuitions"
         const val TABLE_TUITION_ATTENDANCE = "tuition_attendance"
         const val TABLE_TUITION_PAYMENTS = "tuition_payments"
+        const val TABLE_SLEEP = "daily_sleep"
+        const val TABLE_WASTE_OF_TIME = "daily_waste_of_time"
 
         @Volatile
         private var instance: DailyEssentialsDatabaseHelper? = null
@@ -155,6 +157,7 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
         db.insertWithOnConflict(TABLE_QAZA_SETTINGS, null, defaultQaza, SQLiteDatabase.CONFLICT_IGNORE)
 
         createTuitionTables(db)
+        createSleepAndWasteTables(db)
     }
 
     private fun createTuitionTables(db: SQLiteDatabase) {
@@ -194,9 +197,36 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
         )
     }
 
+
+    private fun createSleepAndWasteTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SLEEP (
+                date TEXT PRIMARY KEY,
+                night_sleep_minutes INTEGER NOT NULL DEFAULT 0,
+                power_nap_minutes INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_WASTE_OF_TIME (
+                date TEXT PRIMARY KEY,
+                screen_time_minutes INTEGER NOT NULL DEFAULT 0,
+                others_minutes INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createTuitionTables(db)
+        }
+        if (oldVersion < 3) {
+            createSleepAndWasteTables(db)
         }
     }
 }

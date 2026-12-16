@@ -38,6 +38,7 @@ import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.ExplicitFilterCard
 import com.focusguard.essentials.ui.components.QazaBalanceDialog
 import com.focusguard.essentials.ui.components.StudyResourcesCard
+import com.focusguard.essentials.ui.components.TuitionTrackerCard
 import com.focusguard.essentials.ui.screens.DailyEssentialsScreen
 import com.focusguard.essentials.ui.screens.MonthlyReportScreen
 import com.focusguard.essentials.ui.screens.ReadingLibraryScreen
@@ -536,6 +537,11 @@ private fun EssentialsProfileScreen(
         )
 
         // 2. Explicit Filter & Blocklist Card (Zero PIN required!)
+        TuitionTrackerCard(
+            repository = repository,
+            selectedDate = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        )
+
         ExplicitFilterCard()
 
         // 3. Google Drive Backup & Restore Card

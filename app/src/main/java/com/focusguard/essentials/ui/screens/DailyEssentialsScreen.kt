@@ -339,7 +339,7 @@ fun DailyEssentialsScreen(
         }
 
         // ========================================================
-        // B. DAILY SALAH CARD
+        // 1. DAILY SALAH CARD
         // ========================================================
         SalahCard(
             record = dayData.salah,
@@ -355,47 +355,7 @@ fun DailyEssentialsScreen(
         )
 
         // ========================================================
-        // C. BOOK READING CARD (Multiple Books)
-        // ========================================================
-        ReadingCard(
-            readingsToday = dayData.readings,
-            booksCatalog = dayData.booksCatalog,
-            onAddReading = { title, pages, totalPages ->
-                val targetDate = selectedDate
-                coroutineScope.launch {
-                    repository.saveReading(targetDate, title, pages, totalPages)
-                    fetchDateData(targetDate)
-                }
-            },
-            onDeleteReading = { readingId ->
-                val targetDate = selectedDate
-                coroutineScope.launch {
-                    repository.deleteReading(readingId)
-                    fetchDateData(targetDate)
-                }
-            }
-        )
-
-        // ========================================================
-        // D. QURAN, HADITH & TAFSIR CARD
-        // ========================================================
-        QuranHadithCard(
-            record = dayData.quranHadith,
-            onUpdateRecord = { updated ->
-                val targetDate = updated.date
-                if (currentSelectedDate == targetDate) {
-                    dayData = dayData.copy(quranHadith = updated)
-                }
-                coroutineScope.launch {
-                    repository.saveQuranHadithRecord(updated)
-                    fetchDateData(targetDate)
-                }
-            },
-            isLoading = isLoadingDay
-        )
-
-        // ========================================================
-        // E. QAZA SALAH CARD
+        // 2. QAZA SALAH CARD
         // ========================================================
         QazaSalahCard(
             record = dayData.qaza,
@@ -429,15 +389,83 @@ fun DailyEssentialsScreen(
         )
 
         // ========================================================
-        // F. TUITION TRACKER CARD
+        // 3. QURAN, HADITH & TAFSIR CARD
         // ========================================================
-        TuitionTrackerCard(
-            repository = repository,
-            selectedDate = selectedDate
+        QuranHadithCard(
+            record = dayData.quranHadith,
+            onUpdateRecord = { updated ->
+                val targetDate = updated.date
+                if (currentSelectedDate == targetDate) {
+                    dayData = dayData.copy(quranHadith = updated)
+                }
+                coroutineScope.launch {
+                    repository.saveQuranHadithRecord(updated)
+                    fetchDateData(targetDate)
+                }
+            },
+            isLoading = isLoadingDay
         )
 
         // ========================================================
-        // MONTHLY REPORT BANNER CARD: [ Bar chart | November 2026 | > ]
+        // 4. BOOK READING CARD (Multiple Books)
+        // ========================================================
+        ReadingCard(
+            readingsToday = dayData.readings,
+            booksCatalog = dayData.booksCatalog,
+            onAddReading = { title, pages, totalPages ->
+                val targetDate = selectedDate
+                coroutineScope.launch {
+                    repository.saveReading(targetDate, title, pages, totalPages)
+                    fetchDateData(targetDate)
+                }
+            },
+            onDeleteReading = { readingId ->
+                val targetDate = selectedDate
+                coroutineScope.launch {
+                    repository.deleteReading(readingId)
+                    fetchDateData(targetDate)
+                }
+            }
+        )
+
+        // ========================================================
+        // 5. SLEEP CARD (Night sleep & Power nap)
+        // ========================================================
+        SleepCard(
+            record = dayData.sleep,
+            onSaveRecord = { updated ->
+                val targetDate = updated.date
+                if (currentSelectedDate == targetDate) {
+                    dayData = dayData.copy(sleep = updated)
+                }
+                coroutineScope.launch {
+                    repository.saveSleepRecord(updated)
+                    fetchDateData(targetDate)
+                }
+            },
+            isLoading = isLoadingDay
+        )
+
+        // ========================================================
+        // 6. WASTE OF TIME CARD (Screen time & Others)
+        // ========================================================
+        WasteOfTimeCard(
+            record = dayData.wasteOfTime,
+            onSaveRecord = { updated ->
+                val targetDate = updated.date
+                if (currentSelectedDate == targetDate) {
+                    dayData = dayData.copy(wasteOfTime = updated)
+                }
+                coroutineScope.launch {
+                    repository.saveWasteOfTimeRecord(updated)
+                    fetchDateData(targetDate)
+                }
+            },
+            isLoading = isLoadingDay
+        )
+
+        // ========================================================
+        // MONTHLY REPORT BANNER CARD: [ Bar chart | Month YYYY | > ]
         // ========================================================
         Box(
             modifier = Modifier

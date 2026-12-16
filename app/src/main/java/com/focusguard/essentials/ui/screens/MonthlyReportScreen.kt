@@ -35,6 +35,7 @@ import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.MonthlyActivityCalendar
 import com.focusguard.essentials.ui.components.MonthlyTuitionOverviewCard
 import com.focusguard.essentials.ui.components.QazaBalanceDialog
+import com.focusguard.essentials.ui.components.formatMinutesCompact
 import com.focusguard.essentials.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -750,6 +751,128 @@ fun MonthlyReportScreen(
                     onSelectDay(tappedDate)
                 }
             )
+
+            // ========================================================
+            // 5B. MONTHLY SLEEP OVERVIEW
+            // ========================================================
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(WarmIvorySurface)
+                    .border(1.dp, WarmCardBorder, RoundedCornerShape(20.dp))
+                    .padding(14.dp)
+            ) {
+                val totalSleep = report.totalNightSleepMinutes + report.totalPowerNapMinutes
+                val avgSleepPerDay = if (report.sleepLoggedDays > 0) totalSleep / report.sleepLoggedDays else 0
+                val avgNightPerDay = if (report.sleepLoggedDays > 0) report.totalNightSleepMinutes / report.sleepLoggedDays else 0
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Sleep Overview",
+                            fontFamily = IslamicSerifFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = DarkForestText
+                        )
+                        Text(
+                            text = "${report.sleepLoggedDays}/${report.daysInMonth} days logged",
+                            fontFamily = IslamicSansFont,
+                            fontSize = 12.sp,
+                            color = DeepEmerald,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricPill(
+                            title = "Night Sleep",
+                            value = formatMinutesCompact(report.totalNightSleepMinutes),
+                            subtitle = "avg ${formatMinutesCompact(avgNightPerDay)}/day",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricPill(
+                            title = "Power Nap",
+                            value = formatMinutesCompact(report.totalPowerNapMinutes),
+                            subtitle = "total this month",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    MetricPill(
+                        title = "Total Sleep (Night + Nap)",
+                        value = formatMinutesCompact(totalSleep),
+                        subtitle = "daily avg ${formatMinutesCompact(avgSleepPerDay)}",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // ========================================================
+            // 5C. MONTHLY WASTE OF TIME OVERVIEW
+            // ========================================================
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(WarmIvorySurface)
+                    .border(1.dp, WarmCardBorder, RoundedCornerShape(20.dp))
+                    .padding(14.dp)
+            ) {
+                val totalWaste = report.totalScreenTimeMinutes + report.totalOthersWasteMinutes
+                val avgWastePerDay = if (report.wasteLoggedDays > 0) totalWaste / report.wasteLoggedDays else 0
+                val avgScreenPerDay = if (report.wasteLoggedDays > 0) report.totalScreenTimeMinutes / report.wasteLoggedDays else 0
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Waste of Time Overview",
+                            fontFamily = IslamicSerifFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = DarkForestText
+                        )
+                        Text(
+                            text = "${report.wasteLoggedDays}/${report.daysInMonth} days logged",
+                            fontFamily = IslamicSansFont,
+                            fontSize = 12.sp,
+                            color = SoftAmberGold,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricPill(
+                            title = "Screen Time",
+                            value = formatMinutesCompact(report.totalScreenTimeMinutes),
+                            subtitle = "avg ${formatMinutesCompact(avgScreenPerDay)}/day",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricPill(
+                            title = "Others",
+                            value = formatMinutesCompact(report.totalOthersWasteMinutes),
+                            subtitle = "total this month",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    MetricPill(
+                        title = "Total Time Wasted",
+                        value = formatMinutesCompact(totalWaste),
+                        subtitle = "daily avg ${formatMinutesCompact(avgWastePerDay)}",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
 
             // ========================================================
             // 6. MONTHLY TUITION OVERVIEW
