@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
 
     private var currentScreenMode by mutableStateOf(AppScreenMode.DAILY_ESSENTIALS)
     private var initialSecurityTabIndex by mutableIntStateOf(0)
+    private var essentialsStartTab by mutableStateOf(EssentialsNavigationTab.HOME)
     private var activeFullscreenWebsite by mutableStateOf<ApprovedWebsite?>(null)
     private var currentStatus by mutableStateOf(DeviceOwnerStatus())
     private var isEnforcing by mutableStateOf(false)
@@ -145,7 +146,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val pinManager = remember { SecurityPinManager(this@MainActivity) }
             val studyWebsiteRegistry = remember { StudyWebsiteRegistry(this@MainActivity) }
-            var essentialsStartTab by remember { mutableStateOf(EssentialsNavigationTab.HOME) }
             var isPinSet by remember { mutableStateOf(pinManager.isPinSet()) }
 
             if (!isPinSet) {
