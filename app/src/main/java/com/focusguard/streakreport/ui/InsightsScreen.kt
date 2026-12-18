@@ -337,6 +337,63 @@ fun InsightsScreen(
                     Text(days30[15].format(xFmt), color = SrMute, fontSize = 11.sp)
                     Text(days30.last().format(xFmt), color = SrMute, fontSize = 11.sp)
                 }
+                val proj = remember(data.days, today, data.recovery.bestDays) {
+                    com.focusguard.streakreport.logic.RecoveryProjection.compute(
+                        days = data.days,
+                        today = today,
+                        historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SrTile)
+                        .border(1.dp, SrLine, RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                ) {
+                    if (!proj.hasEnoughData) {
+                        Text(
+                            t(lang, "Log at least 5 days to unlock auto recovery estimates.", "স্বয়ংক্রিয় রিকভারি হিসাবের জন্য অন্তত ৫ দিন লগ করুন।"),
+                            color = SrMute,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        val crPct = proj.markovCleanToRelapse?.let { "${(it * 100).toInt()}%" } ?: "–"
+                        val rrPct = proj.markovRelapseToRelapse?.let { "${(it * 100).toInt()}%" } ?: "–"
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                t(
+                                    lang,
+                                    "Goal ${proj.targetDays}d (${proj.remainingDays}d left) • Slip-free P ${(proj.slipFreeHitProb * 100).toInt()}%",
+                                    "লক্ষ্য ${proj.targetDays} দিন (বাকি ${proj.remainingDays} দিন) • slip-ছাড়া P ${(proj.slipFreeHitProb * 100).toInt()}%"
+                                ),
+                                color = SrGreen,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                t(
+                                    lang,
+                                    "Best: ${proj.bestCaseDate.format(xFmt)} (${proj.remainingDays}d) • 50%: ${proj.medianDateGood.format(xFmt)} (${proj.medianDaysGood}d) • Avg: ${proj.meanDateGood.format(xFmt)} (${proj.meanDaysGood}d)",
+                                    "সেরা: ${proj.bestCaseDate.format(xFmt)} (${proj.remainingDays} দিন) • ৫০%: ${proj.medianDateGood.format(xFmt)} (${proj.medianDaysGood} দিন) • গড়: ${proj.meanDateGood.format(xFmt)} (${proj.meanDaysGood} দিন)"
+                                ),
+                                color = SrText,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                t(
+                                    lang,
+                                    "Good-form w: ${(proj.goodFormProb * 100).toInt()}% • Target q*: ${"%.2f".format(proj.targetRiskFor50 * 100)}% • Slip cost T(${proj.currentStreak}): ${"%.1f".format(proj.recoverCurrentGoodDays)}–${"%.1f".format(proj.recoverCurrentNowDays)}d • C→R $crPct / R→R $rrPct",
+                                    "ভালো ফর্ম w: ${(proj.goodFormProb * 100).toInt()}% • লক্ষ্য q*: ${"%.2f".format(proj.targetRiskFor50 * 100)}% • Slip ক্ষতি T(${proj.currentStreak}): ${"%.1f".format(proj.recoverCurrentGoodDays)}–${"%.1f".format(proj.recoverCurrentNowDays)} দিন • C→R $crPct / R→R $rrPct"
+                                ),
+                                color = SrMute,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
             }
         }
 

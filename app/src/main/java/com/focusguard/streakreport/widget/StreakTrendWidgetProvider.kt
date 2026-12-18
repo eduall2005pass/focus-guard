@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.widget.RemoteViews
 import com.focusguard.R
 import com.focusguard.streakreport.data.StreakRepository
+import com.focusguard.streakreport.logic.RecoveryProjection
 import com.focusguard.streakreport.logic.StreakAnalysis
 import com.focusguard.streakreport.logic.StringsBn.t
 import java.time.LocalDate
@@ -56,17 +57,36 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
                 )
             )
 
+            val locale = if (lang == "bn") Locale("bn", "BD") else Locale("en", "GB")
+            val format = DateTimeFormatter.ofPattern("d MMM", locale)
+            val proj = RecoveryProjection.compute(
+                days = data.days,
+                today = today,
+                historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
+            )
+            val projText = if (!proj.hasEnoughData) {
+                t(lang, "Log 5+ days for auto recovery estimate", "স্বয়ংক্রিয় হিসাবের জন্য ৫+ দিন লগ করুন")
+            } else {
+                val pPct = (proj.slipFreeHitProb * 100).toInt()
+                val bestDateStr = proj.bestCaseDate.format(format)
+                val medDateStr = proj.medianDateGood.format(format)
+                t(
+                    lang,
+                    "${proj.targetDays}d: best $bestDateStr (${proj.remainingDays}d) • 50% $medDateStr (${proj.medianDaysGood}d) • P $pPct%",
+                    "${proj.targetDays} দিন: সেরা $bestDateStr (${proj.remainingDays} দিন) • ৫০% $medDateStr (${proj.medianDaysGood} দিন) • P $pPct%"
+                )
+            }
+            views.setTextViewText(R.id.tv_trend_projection, projText)
+
             val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
             val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 300
             val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: 180
-            val locale = if (lang == "bn") Locale("bn", "BD") else Locale("en", "GB")
-            val format = DateTimeFormatter.ofPattern("d MMM", locale)
             views.setImageViewBitmap(
                 R.id.iv_trend_chart,
                 drawChart(
                     context,
                     (widthDp - 28).coerceAtLeast(120),
-                    (heightDp - 80).coerceAtLeast(56),
+                    (heightDp - 94).coerceAtLeast(52),
                     values,
                     relapses,
                     days.first().format(format),

@@ -44,12 +44,23 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:layout_marginBottom="4dp"
         android:includeFontPadding="false"
         android:maxLines="1"
         android:ellipsize="end"
         android:textColor="#8D9AAE"
         android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/tv_trend_projection"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="4dp"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#34D399"
+        android:textSize="10sp" />
 
     <ImageView
         android:id="@+id/iv_trend_chart"
