@@ -362,18 +362,14 @@ fun InsightsScreen(
                     } else {
                         val enFmt = remember { DateTimeFormatter.ofPattern("d MMM", Locale("en", "GB")) }
                         val k = proj.currentStreak
-                        val ratePct = kotlin.math.round(proj.qCurrent * 100).toInt()
                         val fastDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
                         val recentDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
                         val fastDate = today.plusDays(fastDays).format(enFmt)
                         val recentDate = today.plusDays(recentDays).format(enFmt)
-                        val message = when {
-                            recentDays > 60 ->
-                                "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast — or several weeks at your recent $ratePct% slip rate."
-                            recentDays == fastDays ->
-                                "One slip resets you to Day 0. Getting back to ${k}d takes about ${fastDays}d ($fastDate) at your recent $ratePct% slip rate."
-                            else ->
-                                "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast, or ~${recentDays}d ($recentDate) at your recent $ratePct% slip rate."
+                        val message = if (recentDays == fastDays) {
+                            "One slip resets you to Day 0. Getting back to ${k}d takes about ${fastDays}d ($fastDate)."
+                        } else {
+                            "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast, or ~${recentDays}d ($recentDate) at your recent rate."
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(
