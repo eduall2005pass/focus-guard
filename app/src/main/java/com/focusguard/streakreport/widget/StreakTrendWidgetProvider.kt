@@ -66,19 +66,28 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
                     historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
                 )
             }.getOrNull()
-            val projText = if (proj == null) {
+            val projText = if (proj == null || proj.currentStreak <= 0) {
                 ""
-            } else if (!proj.hasEnoughData) {
-                t(lang, "Log 5+ days for auto recovery estimate", "স্বয়ংক্রিয় হিসাবের জন্য ৫+ দিন লগ করুন")
             } else {
-                val pPct = (proj.slipFreeHitProb * 100).toInt()
-                val bestDateStr = proj.bestCaseDate.format(format)
-                val medDateStr = proj.medianDateGood.format(format)
-                t(
-                    lang,
-                    "${proj.targetDays}d: best $bestDateStr (${proj.remainingDays}d) • 50% $medDateStr (${proj.medianDaysGood}d) • P $pPct%",
-                    "${proj.targetDays} দিন: সেরা $bestDateStr (${proj.remainingDays} দিন) • ৫০% $medDateStr (${proj.medianDaysGood} দিন) • P $pPct%"
-                )
+                val k = proj.currentStreak
+                val minDays = k
+                val goodDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
+                val nowDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(goodDays)
+                val minDateStr = today.plusDays(minDays.toLong()).format(format)
+                val nowDateStr = today.plusDays(nowDays).format(format)
+                if (nowDays <= minDays) {
+                    t(
+                        lang,
+                        "If slip → back to ${k}d: ~${minDays}d ($minDateStr)",
+                        "আজ slip → ${k} দিনে ফিরতে: ~${minDays} দিন ($minDateStr)"
+                    )
+                } else {
+                    t(
+                        lang,
+                        "If slip → back to ${k}d: $minDays–${nowDays}d ($minDateStr – $nowDateStr)",
+                        "আজ slip → ${k} দিনে ফিরতে: $minDays–$nowDays দিন ($minDateStr – $nowDateStr)"
+                    )
+                }
             }
             views.setTextViewText(R.id.tv_trend_projection, projText)
 

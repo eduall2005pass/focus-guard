@@ -351,23 +351,27 @@ fun InsightsScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(SrTile)
                         .border(1.dp, SrLine, RoundedCornerShape(10.dp))
-                        .padding(10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    if (!proj.hasEnoughData) {
+                    if (proj.currentStreak <= 0) {
                         Text(
-                            t(lang, "Log at least 5 days to unlock auto recovery estimates.", "স্বয়ংক্রিয় রিকভারি হিসাবের জন্য অন্তত ৫ দিন লগ করুন।"),
+                            t(lang, "No active streak to recover right now.", "এই মুহূর্তে ফেরার মতো কোনো active streak নেই।"),
                             color = SrMute,
                             fontSize = 12.sp
                         )
                     } else {
-                        val crPct = proj.markovCleanToRelapse?.let { "${(it * 100).toInt()}%" } ?: "–"
-                        val rrPct = proj.markovRelapseToRelapse?.let { "${(it * 100).toInt()}%" } ?: "–"
+                        val k = proj.currentStreak
+                        val minDate = today.plusDays(k.toLong()).format(xFmt)
+                        val goodDays = proj.recoverCurrentGoodDays
+                        val goodDate = today.plusDays(kotlin.math.round(goodDays).toLong()).format(xFmt)
+                        val nowDays = proj.recoverCurrentNowDays
+                        val nowDate = today.plusDays(kotlin.math.round(nowDays).toLong()).format(xFmt)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 t(
                                     lang,
-                                    "Goal ${proj.targetDays}d (${proj.remainingDays}d left) • Slip-free P ${(proj.slipFreeHitProb * 100).toInt()}%",
-                                    "লক্ষ্য ${proj.targetDays} দিন (বাকি ${proj.remainingDays} দিন) • slip-ছাড়া P ${(proj.slipFreeHitProb * 100).toInt()}%"
+                                    "If you slip today → back to ${k}d streak:",
+                                    "আজ slip করলে → আবার ${k} দিনে ফিরতে:"
                                 ),
                                 color = SrGreen,
                                 fontWeight = FontWeight.SemiBold,
@@ -376,20 +380,11 @@ fun InsightsScreen(
                             Text(
                                 t(
                                     lang,
-                                    "Best: ${proj.bestCaseDate.format(xFmt)} (${proj.remainingDays}d) • 50%: ${proj.medianDateGood.format(xFmt)} (${proj.medianDaysGood}d) • Avg: ${proj.meanDateGood.format(xFmt)} (${proj.meanDaysGood}d)",
-                                    "সেরা: ${proj.bestCaseDate.format(xFmt)} (${proj.remainingDays} দিন) • ৫০%: ${proj.medianDateGood.format(xFmt)} (${proj.medianDaysGood} দিন) • গড়: ${proj.meanDateGood.format(xFmt)} (${proj.meanDaysGood} দিন)"
+                                    "Min: ${k}d ($minDate) • Good form: ~${"%.1f".format(Locale.US, goodDays)}d ($goodDate) • Current: ~${"%.1f".format(Locale.US, nowDays)}d ($nowDate)",
+                                    "কমপক্ষে: $k দিন ($minDate) • ভালো ফর্ম: ~${"%.1f".format(Locale.US, goodDays)} দিন ($goodDate) • এখনকার ফর্ম: ~${"%.1f".format(Locale.US, nowDays)} দিন ($nowDate)"
                                 ),
                                 color = SrText,
                                 fontSize = 11.sp
-                            )
-                            Text(
-                                t(
-                                    lang,
-                                    "Good-form w: ${(proj.goodFormProb * 100).toInt()}% • Target q*: ${"%.2f".format(proj.targetRiskFor50 * 100)}% • Slip cost T(${proj.currentStreak}): ${"%.1f".format(proj.recoverCurrentGoodDays)}–${"%.1f".format(proj.recoverCurrentNowDays)}d • C→R $crPct / R→R $rrPct",
-                                    "ভালো ফর্ম w: ${(proj.goodFormProb * 100).toInt()}% • লক্ষ্য q*: ${"%.2f".format(proj.targetRiskFor50 * 100)}% • Slip ক্ষতি T(${proj.currentStreak}): ${"%.1f".format(proj.recoverCurrentGoodDays)}–${"%.1f".format(proj.recoverCurrentNowDays)} দিন • C→R $crPct / R→R $rrPct"
-                                ),
-                                color = SrMute,
-                                fontSize = 10.sp
                             )
                         }
                     }
