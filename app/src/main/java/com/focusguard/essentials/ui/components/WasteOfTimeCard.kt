@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.essentials.data.model.DailyWasteOfTimeRecord
+import com.focusguard.essentials.data.usage.DigitalWellbeingHelper
 import com.focusguard.essentials.ui.theme.*
 
 @Composable
@@ -30,7 +31,8 @@ fun WasteOfTimeCard(
     record: DailyWasteOfTimeRecord,
     onSaveRecord: (DailyWasteOfTimeRecord) -> Unit,
     modifier: Modifier = Modifier,
-    isLoading: Boolean = false
+    isLoading: Boolean = false,
+    onSyncAuto: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -81,9 +83,9 @@ fun WasteOfTimeCard(
                     )
                     Text(
                         text = if (record.hasData && !isEditing) {
-                            "Total: ${formatMinutesCompact(record.totalMinutes)}"
+                            "Total: ${formatMinutesCompact(record.totalMinutes)} • Excludes Quran/Hadith/Study"
                         } else {
-                            "Log screen time & other distractions"
+                            "Excludes Quran, Hadith, Samsung Notes & Study"
                         },
                         fontFamily = IslamicSansFont,
                         fontSize = 11.5.sp,
@@ -91,6 +93,33 @@ fun WasteOfTimeCard(
                     )
                 }
 
+                val hasUsage = remember { DigitalWellbeingHelper.hasUsageAccess(context) }
+                if (onSyncAuto != null) {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MutedGold.copy(alpha = 0.14f))
+                            .clickable {
+                                if (DigitalWellbeingHelper.hasUsageAccess(context)) {
+                                    onSyncAuto()
+                                    Toast.makeText(context, "Screen time synced", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    DigitalWellbeingHelper.openUsageAccessSettings(context)
+                                    Toast.makeText(context, "Allow Usage Access for Focus Guard", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (hasUsage) "Auto" else "Enable",
+                            fontFamily = IslamicSansFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            color = MutedGold
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))

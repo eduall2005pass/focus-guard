@@ -70,7 +70,18 @@ fun DailyEssentialsScreen(
     var showQazaDialog by remember { mutableStateOf(false) }
 
     suspend fun fetchDateData(targetDate: String) {
-        val data = repository.getDayData(targetDate)
+        var data = repository.getDayData(targetDate)
+        val autoScreenMins = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.focusguard.essentials.data.usage.DigitalWellbeingHelper.getWastedScreenTimeMinutes(context, targetDate)
+        }
+        if (autoScreenMins != null && autoScreenMins != data.wasteOfTime.screenTimeMinutes) {
+            val updatedWaste = data.wasteOfTime.copy(
+                screenTimeMinutes = autoScreenMins,
+                updatedAt = System.currentTimeMillis()
+            )
+            repository.saveWasteOfTimeRecord(updatedWaste)
+            data = data.copy(wasteOfTime = updatedWaste)
+        }
         val currentYearMonth = targetDate.take(7)
         val settings = repository.getQazaSettings()
         val summary = repository.getMonthlyQazaSummary(currentYearMonth)
@@ -469,7 +480,11 @@ fun DailyEssentialsScreen(
                     fetchDateData(targetDate)
                 }
             },
-            isLoading = isLoadingDay
+            isLoading = isLoadingDay,
+            onSyncAuto = {
+                val targetDate = currentSelectedDate
+                coroutineScope.launch { fetchDateData(targetDate) }
+            }
         )
 
         // ========================================================

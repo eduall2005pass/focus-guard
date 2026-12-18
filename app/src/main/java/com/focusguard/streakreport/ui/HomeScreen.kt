@@ -91,6 +91,26 @@ fun HomeScreen(
     // Check-in form state
     val savedCi = data.checkins[todayStr]
     var ciSleep by remember(todayStr, savedCi) { mutableStateOf(savedCi?.sleep?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
+    val hsContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(todayStr, savedCi) {
+        if (ciSleep.isBlank()) {
+            val homeSleepHours = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val rec = com.focusguard.essentials.data.repository.DailyEssentialsRepository(hsContext).getSleepRecord(todayStr)
+                    if (rec.totalMinutes > 0) rec.totalMinutes / 60.0 else null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (homeSleepHours != null) {
+                ciSleep = if (homeSleepHours % 1.0 == 0.0) {
+                    homeSleepHours.toInt().toString()
+                } else {
+                    String.format(java.util.Locale.US, "%.1f", homeSleepHours)
+                }
+            }
+        }
+    }
     var ciStress by remember(todayStr, savedCi) { mutableStateOf(savedCi?.stress?.toString() ?: "") }
     var ciMood by remember(todayStr, savedCi) { mutableStateOf(savedCi?.mood?.toString() ?: "") }
     var ciAlone by remember(todayStr, savedCi) { mutableStateOf(savedCi?.alone?.let { if (it) "yes" else "no" } ?: "") }
