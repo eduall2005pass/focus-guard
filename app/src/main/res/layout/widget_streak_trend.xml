@@ -54,13 +54,14 @@
         android:id="@+id/tv_trend_projection"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:layout_marginBottom="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="5dp"
         android:includeFontPadding="false"
         android:maxLines="1"
         android:ellipsize="end"
-        android:textColor="#34D399"
-        android:textSize="10sp" />
+        android:textColor="#FBBF24"
+        android:textSize="11.5sp"
+        android:textStyle="bold" />
 
     <ImageView
         android:id="@+id/iv_trend_chart"

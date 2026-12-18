@@ -348,16 +348,16 @@ fun InsightsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(SrTile)
-                        .border(1.dp, SrLine, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SrAmber.copy(alpha = 0.08f))
+                        .border(1.dp, SrAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     if (proj.currentStreak <= 0) {
                         Text(
-                            t(lang, "No active streak to recover right now.", "এই মুহূর্তে ফেরার মতো কোনো active streak নেই।"),
+                            t(lang, "Start clean today — every day builds momentum.", "আজ থেকেই পরিচ্ছন্ন শুরু করুন — প্রতিটি দিন নতুন ভিত্তি তৈরি করে।"),
                             color = SrMute,
-                            fontSize = 12.sp
+                            fontSize = 13.sp
                         )
                     } else {
                         val k = proj.currentStreak
@@ -366,25 +366,26 @@ fun InsightsScreen(
                         val goodDate = today.plusDays(kotlin.math.round(goodDays).toLong()).format(xFmt)
                         val nowDays = proj.recoverCurrentNowDays
                         val nowDate = today.plusDays(kotlin.math.round(nowDays).toLong()).format(xFmt)
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(
                                 t(
                                     lang,
-                                    "If you slip today → back to ${k}d streak:",
-                                    "আজ slip করলে → আবার ${k} দিনে ফিরতে:"
+                                    "⚠ Protect your $k-day streak",
+                                    "⚠ $k দিনের স্ট্রিক ধরে রাখুন"
                                 ),
-                                color = SrGreen,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
+                                color = SrAmber,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
                             )
                             Text(
                                 t(
                                     lang,
-                                    "Min: ${k}d ($minDate) • Good form: ~${"%.1f".format(Locale.US, goodDays)}d ($goodDate) • Current: ~${"%.1f".format(Locale.US, nowDays)}d ($nowDate)",
-                                    "কমপক্ষে: $k দিন ($minDate) • ভালো ফর্ম: ~${"%.1f".format(Locale.US, goodDays)} দিন ($goodDate) • এখনকার ফর্ম: ~${"%.1f".format(Locale.US, nowDays)} দিন ($nowDate)"
+                                    "One slip resets you to Day 0. Rebuilding $k days takes at least ${k}d ($minDate) — or ~${"%.1f".format(Locale.US, goodDays)}d ($goodDate) in good form and ~${"%.1f".format(Locale.US, nowDays)}d ($nowDate) at your current pace.",
+                                    "আজ একটি ভুল মানেই শূন্য থেকে শুরু। আবার $k দিনে ফিরতে কমপক্ষে $k দিন ($minDate), ভালো ফর্মে ~${"%.1f".format(Locale.US, goodDays)} দিন ($goodDate), অথবা বর্তমান হারে ~${"%.1f".format(Locale.US, nowDays)} দিন ($nowDate) লাগবে।"
                                 ),
                                 color = SrText,
-                                fontSize = 11.sp
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp
                             )
                         }
                     }

@@ -78,14 +78,14 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
                 if (nowDays <= minDays) {
                     t(
                         lang,
-                        "If slip → back to ${k}d: ~${minDays}d ($minDateStr)",
-                        "আজ slip → ${k} দিনে ফিরতে: ~${minDays} দিন ($minDateStr)"
+                        "⚠ Slip cost: ${k}d takes ~${minDays}d ($minDateStr)",
+                        "⚠ সতর্কতা: ভাঙলে ফিরতে ~${minDays} দিন ($minDateStr)"
                     )
                 } else {
                     t(
                         lang,
-                        "If slip → back to ${k}d: $minDays–${nowDays}d ($minDateStr – $nowDateStr)",
-                        "আজ slip → ${k} দিনে ফিরতে: $minDays–$nowDays দিন ($minDateStr – $nowDateStr)"
+                        "⚠ Slip cost: ${k}d takes $minDays–${nowDays}d ($minDateStr–$nowDateStr)",
+                        "⚠ সতর্কতা: ভাঙলে ফিরতে $minDays–$nowDays দিন ($minDateStr–$nowDateStr)"
                     )
                 }
             }
