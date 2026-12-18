@@ -401,7 +401,7 @@ fun DailyEssentialsScreen(
 
         // ========================================================
         // 3. QURAN, HADITH & TAFSIR CARD
-        // ========================================================
+        // =================================================        // ========================================================
         QuranHadithCard(
             record = dayData.quranHadith,
             onUpdateRecord = { updated ->
@@ -415,14 +415,6 @@ fun DailyEssentialsScreen(
                 }
             },
             isLoading = isLoadingDay
-        )
-
-        // ========================================================
-        // TUITION TRACKER CARD (above Reading card)
-        // ========================================================
-        TuitionTrackerCard(
-            repository = repository,
-            selectedDate = selectedDate
         )
 
         // ========================================================
