@@ -355,34 +355,34 @@ fun InsightsScreen(
                 ) {
                     if (proj.currentStreak <= 0) {
                         Text(
-                            t(lang, "Start clean today — every day builds momentum.", "আজ থেকেই পরিচ্ছন্ন শুরু করুন — প্রতিটি দিন নতুন ভিত্তি তৈরি করে।"),
+                            "Start clean today — every day builds momentum.",
                             color = SrMute,
                             fontSize = 13.sp
                         )
                     } else {
+                        val enFmt = remember { DateTimeFormatter.ofPattern("d MMM", Locale("en", "GB")) }
                         val k = proj.currentStreak
-                        val minDate = today.plusDays(k.toLong()).format(xFmt)
-                        val goodDays = proj.recoverCurrentGoodDays
-                        val goodDate = today.plusDays(kotlin.math.round(goodDays).toLong()).format(xFmt)
-                        val nowDays = proj.recoverCurrentNowDays
-                        val nowDate = today.plusDays(kotlin.math.round(nowDays).toLong()).format(xFmt)
+                        val fastDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
+                        val recentDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
+                        val fastDate = today.plusDays(fastDays).format(enFmt)
+                        val recentDate = today.plusDays(recentDays).format(enFmt)
+                        val message = when {
+                            recentDays > 60 ->
+                                "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast — or several weeks at your recent rate."
+                            recentDays == fastDays ->
+                                "One slip resets you to Day 0. Getting back to ${k}d takes about ${fastDays}d ($fastDate)."
+                            else ->
+                                "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast, or ~${recentDays}d ($recentDate) at your recent rate."
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(
-                                t(
-                                    lang,
-                                    "⚠ Protect your $k-day streak",
-                                    "⚠ $k দিনের স্ট্রিক ধরে রাখুন"
-                                ),
+                                "⚠ Protect your $k-day streak",
                                 color = SrAmber,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
                             )
                             Text(
-                                t(
-                                    lang,
-                                    "One slip resets you to Day 0. Rebuilding $k days takes at least ${k}d ($minDate) — or ~${"%.1f".format(Locale.US, goodDays)}d ($goodDate) in good form and ~${"%.1f".format(Locale.US, nowDays)}d ($nowDate) at your current pace.",
-                                    "আজ একটি ভুল মানেই শূন্য থেকে শুরু। আবার $k দিনে ফিরতে কমপক্ষে $k দিন ($minDate), ভালো ফর্মে ~${"%.1f".format(Locale.US, goodDays)} দিন ($goodDate), অথবা বর্তমান হারে ~${"%.1f".format(Locale.US, nowDays)} দিন ($nowDate) লাগবে।"
-                                ),
+                                message,
                                 color = SrText,
                                 fontSize = 12.5.sp,
                                 lineHeight = 18.sp

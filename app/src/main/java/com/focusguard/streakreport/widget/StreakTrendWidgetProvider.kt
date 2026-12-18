@@ -69,24 +69,16 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
             val projText = if (proj == null || proj.currentStreak <= 0) {
                 ""
             } else {
+                val enFmt = DateTimeFormatter.ofPattern("d MMM", Locale("en", "GB"))
                 val k = proj.currentStreak
-                val minDays = k
-                val goodDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
-                val nowDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(goodDays)
-                val minDateStr = today.plusDays(minDays.toLong()).format(format)
-                val nowDateStr = today.plusDays(nowDays).format(format)
-                if (nowDays <= minDays) {
-                    t(
-                        lang,
-                        "⚠ Slip cost: ${k}d takes ~${minDays}d ($minDateStr)",
-                        "⚠ সতর্কতা: ভাঙলে ফিরতে ~${minDays} দিন ($minDateStr)"
-                    )
-                } else {
-                    t(
-                        lang,
-                        "⚠ Slip cost: ${k}d takes $minDays–${nowDays}d ($minDateStr–$nowDateStr)",
-                        "⚠ সতর্কতা: ভাঙলে ফিরতে $minDays–$nowDays দিন ($minDateStr–$nowDateStr)"
-                    )
+                val fastDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
+                val recentDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
+                val fastDateStr = today.plusDays(fastDays).format(enFmt)
+                val recentDateStr = today.plusDays(recentDays).format(enFmt)
+                when {
+                    recentDays > 60 -> "⚠ Slip today: ~${fastDays}d to recover ($fastDateStr), or several weeks"
+                    recentDays == fastDays -> "⚠ Slip today: ~${fastDays}d to recover ($fastDateStr)"
+                    else -> "⚠ Slip today: $fastDays–${recentDays}d to recover ($fastDateStr–$recentDateStr)"
                 }
             }
             views.setTextViewText(R.id.tv_trend_projection, projText)
