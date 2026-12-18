@@ -20,6 +20,15 @@ object StreakWidgets {
     private const val REQ_PERIODIC = 9101
     private const val REQ_MIDNIGHT = 9102
 
+    fun refreshAllAsync(context: Context) {
+        val app = context.applicationContext
+        Thread { refreshAll(app) }.apply {
+            name = "StreakWidgetsRefresh"
+            isDaemon = true
+            start()
+        }
+    }
+
     fun refreshAll(context: Context) {
         val app = context.applicationContext
         try {

@@ -123,7 +123,7 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
             // Capped so the bitmap stays well within the RemoteViews memory limit.
             val scale = min(
                 context.resources.displayMetrics.density,
-                min(1000f / widthDp, 600f / heightDp)
+                min(640f / widthDp, 360f / heightDp)
             )
             val safeScale = if (scale.isFinite() && scale > 0f) scale else 1f
             val wPx = (widthDp * safeScale).toInt().coerceAtLeast(1)

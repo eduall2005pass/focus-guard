@@ -341,11 +341,13 @@ fun InsightsScreen(
                     Text(days30.last().format(xFmt), color = SrMute, fontSize = 11.sp)
                 }
                 val proj = remember(data.days, today, data.recovery.bestDays) {
-                    com.focusguard.streakreport.logic.RecoveryProjection.compute(
-                        days = data.days,
-                        today = today,
-                        historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
-                    )
+                    runCatching {
+                        com.focusguard.streakreport.logic.RecoveryProjection.compute(
+                            days = data.days,
+                            today = today,
+                            historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
+                        )
+                    }.getOrNull()
                 }
                 Spacer(Modifier.height(10.dp))
                 Box(
@@ -356,7 +358,7 @@ fun InsightsScreen(
                         .border(1.dp, SrRed.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 13.dp)
                 ) {
-                    if (proj.currentStreak <= 0) {
+                    if (proj == null || proj.currentStreak <= 0) {
                         Text(
                             "Start clean today — every day builds momentum.",
                             color = SrMute,
