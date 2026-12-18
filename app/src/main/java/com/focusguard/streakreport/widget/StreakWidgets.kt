@@ -24,11 +24,21 @@ object StreakWidgets {
         val app = context.applicationContext
         try {
             val mgr = AppWidgetManager.getInstance(app)
-            ids(app, mgr, TodaysAlertWidgetProvider::class.java)
-                .forEach { TodaysAlertWidgetProvider.render(app, mgr, it) }
-            ids(app, mgr, StreakTrendWidgetProvider::class.java)
-                .forEach { StreakTrendWidgetProvider.render(app, mgr, it) }
-        } catch (error: Exception) {
+            ids(app, mgr, TodaysAlertWidgetProvider::class.java).forEach { id ->
+                try {
+                    TodaysAlertWidgetProvider.render(app, mgr, id)
+                } catch (error: Throwable) {
+                    Log.e(TAG, "Could not refresh Today's Alert widget $id", error)
+                }
+            }
+            ids(app, mgr, StreakTrendWidgetProvider::class.java).forEach { id ->
+                try {
+                    StreakTrendWidgetProvider.render(app, mgr, id)
+                } catch (error: Throwable) {
+                    Log.e(TAG, "Could not refresh Streak Trend widget $id", error)
+                }
+            }
+        } catch (error: Throwable) {
             Log.e(TAG, "Could not refresh widgets", error)
         }
     }

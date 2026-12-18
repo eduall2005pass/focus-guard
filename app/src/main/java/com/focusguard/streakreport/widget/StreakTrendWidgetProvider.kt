@@ -59,12 +59,16 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
 
             val locale = if (lang == "bn") Locale("bn", "BD") else Locale("en", "GB")
             val format = DateTimeFormatter.ofPattern("d MMM", locale)
-            val proj = RecoveryProjection.compute(
-                days = data.days,
-                today = today,
-                historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
-            )
-            val projText = if (!proj.hasEnoughData) {
+            val proj = runCatching {
+                RecoveryProjection.compute(
+                    days = data.days,
+                    today = today,
+                    historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
+                )
+            }.getOrNull()
+            val projText = if (proj == null) {
+                ""
+            } else if (!proj.hasEnoughData) {
                 t(lang, "Log 5+ days for auto recovery estimate", "স্বয়ংক্রিয় হিসাবের জন্য ৫+ দিন লগ করুন")
             } else {
                 val pPct = (proj.slipFreeHitProb * 100).toInt()
@@ -111,11 +115,12 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
                 context.resources.displayMetrics.density,
                 min(1000f / widthDp, 600f / heightDp)
             )
-            val bitmap = Bitmap.createBitmap(
-                (widthDp * scale).toInt(), (heightDp * scale).toInt(), Bitmap.Config.ARGB_8888
-            )
+            val safeScale = if (scale.isFinite() && scale > 0f) scale else 1f
+            val wPx = (widthDp * safeScale).toInt().coerceAtLeast(1)
+            val hPx = (heightDp * safeScale).toInt().coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.scale(scale, scale)
+            canvas.scale(safeScale, safeScale)
 
             val max = maxOf(4, values.maxOrNull() ?: 0)
             val mid = (max + 1) / 2

@@ -162,8 +162,9 @@ object RecoveryProjection {
     fun expectedHittingTime(k: Int, n: Int, q: Double): Double {
         if (n <= k) return 0.0
         if (q <= 1e-9) return (n - k).toDouble()
-        val p = (1.0 - q).coerceAtLeast(1e-6)
-        return (p.pow(-n) - p.pow(-k)) / q
+        val p = (1.0 - q).coerceIn(1e-6, 1.0 - 1e-9)
+        val raw = (p.pow(-n) - p.pow(-k)) / q
+        return if (raw.isFinite() && raw >= 0.0) raw.coerceAtMost(99999.0) else 99999.0
     }
 
     /** Exact DP median days (50% cumulative probability) to hit streak `n` starting from `k`. */
