@@ -330,7 +330,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         SecurityPinManager.lockSession()
-        com.focusguard.streakreport.widget.StreakWidgets.refreshAll(this)
+        com.focusguard.streakreport.widget.StreakWidgets.refreshAllAsync(this)
         activeFullscreenWebsite = null
         currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
     }

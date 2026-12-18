@@ -22,7 +22,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
@@ -338,54 +341,59 @@ fun InsightsScreen(
                     Text(days30.last().format(xFmt), color = SrMute, fontSize = 11.sp)
                 }
                 val proj = remember(data.days, today, data.recovery.bestDays) {
-                    com.focusguard.streakreport.logic.RecoveryProjection.compute(
-                        days = data.days,
-                        today = today,
-                        historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
-                    )
+                    runCatching {
+                        com.focusguard.streakreport.logic.RecoveryProjection.compute(
+                            days = data.days,
+                            today = today,
+                            historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
+                        )
+                    }.getOrNull()
                 }
                 Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SrAmber.copy(alpha = 0.08f))
-                        .border(1.dp, SrAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .background(SrRed.copy(alpha = 0.08f))
+                        .border(1.dp, SrRed.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 13.dp)
                 ) {
-                    if (proj.currentStreak <= 0) {
+                    if (proj == null || proj.currentStreak <= 0) {
                         Text(
                             "Start clean today — every day builds momentum.",
                             color = SrMute,
-                            fontSize = 13.sp
+                            fontSize = 13.5.sp
                         )
                     } else {
                         val enFmt = remember { DateTimeFormatter.ofPattern("d MMM", Locale("en", "GB")) }
                         val k = proj.currentStreak
                         val fastDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
-                        val recentDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
-                        val fastDate = today.plusDays(fastDays).format(enFmt)
-                        val recentDate = today.plusDays(recentDays).format(enFmt)
-                        val message = when {
-                            recentDays > 60 ->
-                                "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast — or several weeks at your recent rate."
-                            recentDays == fastDays ->
-                                "One slip resets you to Day 0. Getting back to ${k}d takes about ${fastDays}d ($fastDate)."
-                            else ->
-                                "One slip resets you to Day 0. Getting back to ${k}d takes ~${fastDays}d ($fastDate) if you bounce back fast, or ~${recentDays}d ($recentDate) at your recent rate."
+                        val maxDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
+                        val maxDate = today.plusDays(maxDays).format(enFmt)
+                        val body = buildAnnotatedString {
+                            append("One slip resets you to Day 0. Rebuilding takes up to ")
+                            withStyle(SpanStyle(color = SrRed, fontWeight = FontWeight.ExtraBold)) {
+                                append("$maxDays ${if (maxDays == 1L) "day" else "days"}")
+                            }
+                            append(" (")
+                            withStyle(SpanStyle(color = SrText, fontWeight = FontWeight.Bold)) {
+                                append(maxDate)
+                            }
+                            append(").")
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 "⚠ Protect your $k-day streak",
-                                color = SrAmber,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                color = SrRed,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
                             )
                             Text(
-                                message,
+                                body,
                                 color = SrText,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.5.sp,
+                                lineHeight = 20.sp
                             )
                         }
                     }

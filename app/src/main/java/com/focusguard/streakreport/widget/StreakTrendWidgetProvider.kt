@@ -8,7 +8,12 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.widget.RemoteViews
 import com.focusguard.R
 import com.focusguard.streakreport.data.StreakRepository
@@ -66,19 +71,23 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
                     historicalBestDays = maxOf(28, data.recovery.bestDays, runs.best)
                 )
             }.getOrNull()
-            val projText = if (proj == null || proj.currentStreak <= 0) {
+            val projText: CharSequence = if (proj == null || proj.currentStreak <= 0) {
                 ""
             } else {
                 val enFmt = DateTimeFormatter.ofPattern("d MMM", Locale("en", "GB"))
                 val k = proj.currentStreak
                 val fastDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
-                val recentDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
-                val fastDateStr = today.plusDays(fastDays).format(enFmt)
-                val recentDateStr = today.plusDays(recentDays).format(enFmt)
-                when {
-                    recentDays > 60 -> "⚠ Slip today: ~${fastDays}d to recover ($fastDateStr), or several weeks"
-                    recentDays == fastDays -> "⚠ Slip today: ~${fastDays}d to recover ($fastDateStr)"
-                    else -> "⚠ Slip today: $fastDays–${recentDays}d to recover ($fastDateStr–$recentDateStr)"
+                val maxDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
+                val maxDateStr = today.plusDays(maxDays).format(enFmt)
+                val dayToken = "${maxDays}d"
+                val prefix = "⚠ Slip resets ${k}d → "
+                val full = "$prefix$dayToken to recover ($maxDateStr)"
+                SpannableString(full).apply {
+                    setSpan(ForegroundColorSpan(0xFFFBBF24.toInt()), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val dStart = prefix.length
+                    val dEnd = dStart + dayToken.length
+                    setSpan(ForegroundColorSpan(0xFFF87171.toInt()), dStart, dEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(StyleSpan(Typeface.BOLD), dStart, dEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
             views.setTextViewText(R.id.tv_trend_projection, projText)
@@ -91,7 +100,7 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
                 drawChart(
                     context,
                     (widthDp - 28).coerceAtLeast(120),
-                    (heightDp - 94).coerceAtLeast(52),
+                    (heightDp - 98).coerceAtLeast(50),
                     values,
                     relapses,
                     days.first().format(format),
@@ -114,7 +123,7 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
             // Capped so the bitmap stays well within the RemoteViews memory limit.
             val scale = min(
                 context.resources.displayMetrics.density,
-                min(1000f / widthDp, 600f / heightDp)
+                min(640f / widthDp, 360f / heightDp)
             )
             val safeScale = if (scale.isFinite() && scale > 0f) scale else 1f
             val wPx = (widthDp * safeScale).toInt().coerceAtLeast(1)
