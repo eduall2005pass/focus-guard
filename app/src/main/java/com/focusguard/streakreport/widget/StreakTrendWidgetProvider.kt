@@ -71,14 +71,15 @@ class StreakTrendWidgetProvider : LiveStreakWidgetProvider() {
             } else {
                 val enFmt = DateTimeFormatter.ofPattern("d MMM", Locale("en", "GB"))
                 val k = proj.currentStreak
+                val ratePct = kotlin.math.round(proj.qCurrent * 100).toInt()
                 val fastDays = kotlin.math.round(proj.recoverCurrentGoodDays).toLong().coerceAtLeast(k.toLong())
                 val recentDays = kotlin.math.round(proj.recoverCurrentNowDays).toLong().coerceAtLeast(fastDays)
                 val fastDateStr = today.plusDays(fastDays).format(enFmt)
                 val recentDateStr = today.plusDays(recentDays).format(enFmt)
                 when {
-                    recentDays > 60 -> "⚠ Slip today: ~${fastDays}d to recover ($fastDateStr), or several weeks"
-                    recentDays == fastDays -> "⚠ Slip today: ~${fastDays}d to recover ($fastDateStr)"
-                    else -> "⚠ Slip today: $fastDays–${recentDays}d to recover ($fastDateStr–$recentDateStr)"
+                    recentDays > 60 -> "⚠ Slip today: ~${fastDays}d ($fastDateStr) or weeks • $ratePct% rate"
+                    recentDays == fastDays -> "⚠ Slip today: ~${fastDays}d ($fastDateStr) • $ratePct% rate"
+                    else -> "⚠ Slip today: $fastDays–${recentDays}d ($fastDateStr–$recentDateStr) • $ratePct% rate"
                 }
             }
             views.setTextViewText(R.id.tv_trend_projection, projText)
