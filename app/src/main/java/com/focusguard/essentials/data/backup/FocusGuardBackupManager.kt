@@ -116,6 +116,27 @@ object FocusGuardBackupManager {
         return try {
             val appCtx = context.applicationContext
             val now = System.currentTimeMillis()
+            val (root, summary) = buildBackupJson(appCtx, now)
+
+            val outputStream = appCtx.contentResolver.openOutputStream(uri, "wt")
+                ?: appCtx.contentResolver.openOutputStream(uri)
+                ?: return Result.failure(IllegalStateException("Could not open destination file for writing"))
+
+            outputStream.use { os ->
+                OutputStreamWriter(os, StandardCharsets.UTF_8).use { writer ->
+                    writer.write(root.toString(2))
+                    writer.flush()
+                }
+            }
+
+            saveLastBackupTimeMillis(appCtx, now)
+            Result.success(summary)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    internal fun buildBackupJson(appCtx: Context, now: Long): Pair<JSONObject, BackupSummary> {
             val root = JSONObject()
             root.put("app", BACKUP_APP_ID)
             root.put("schemaVersion", BACKUP_SCHEMA_VERSION)
@@ -184,22 +205,7 @@ object FocusGuardBackupManager {
             val srData = srRepo.load()
             root.put("streakReportData", JSONObject(srRepo.exportBackupJson(srData)))
 
-            // Write formatted JSON to SAF Uri
-            val outputStream = appCtx.contentResolver.openOutputStream(uri, "wt")
-                ?: appCtx.contentResolver.openOutputStream(uri)
-                ?: return Result.failure(IllegalStateException("Could not open destination file for writing"))
-
-            outputStream.use { os ->
-                OutputStreamWriter(os, StandardCharsets.UTF_8).use { writer ->
-                    writer.write(root.toString(2))
-                    writer.flush()
-                }
-            }
-
-            saveLastBackupTimeMillis(appCtx, now)
-
-            Result.success(
-                BackupSummary(
+            return root to BackupSummary(
                     timestampMillis = now,
                     totalDatabaseRows = totalRows,
                     tableRowCounts = tableCounts,
@@ -209,10 +215,6 @@ object FocusGuardBackupManager {
                     policyIncluded = true,
                     streakIncluded = streakObj.length() > 0
                 )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
     }
 
     fun restoreBackupFromUri(context: Context, uri: Uri): Result<BackupSummary> {

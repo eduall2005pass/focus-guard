@@ -7,6 +7,7 @@ import android.os.PowerManager
 import android.util.Log
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.essentials.data.backup.DailyBackupScheduler
 import com.focusguard.ui.SleepTimeActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,13 @@ class DowntimeAlarmReceiver : BroadcastReceiver() {
         }
 
         val appCtx = context.applicationContext
+        if (isTimeChange) {
+            try {
+                DailyBackupScheduler.rescheduleForTimeOrZoneChange(appCtx)
+            } catch (e: Exception) {
+                Log.w(TAG, "Daily backup rescheduling notice: ${e.message}")
+            }
+        }
         Log.i(TAG, "DowntimeAlarmReceiver triggered: $action")
         DowntimeManager.ensureConfigLoaded(appCtx)
         DowntimeScheduler.scheduleNextTransitions(appCtx)
