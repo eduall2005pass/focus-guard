@@ -239,15 +239,6 @@ private fun PrayerBalanceInputField(
             onValueChange = onValueChange,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = DarkForestText,
-                unfocusedTextColor = DarkForestText,
-                focusedContainerColor = InputPillBackground,
-                unfocusedContainerColor = InputPillBackground,
-                focusedBorderColor = DeepEmerald,
-                unfocusedBorderColor = WarmCardBorder,
-                cursorColor = DeepEmerald
-            ),
             modifier = Modifier.width(110.dp)
         )
     }

@@ -316,15 +316,6 @@ fun ReadingLibraryScreen(
                         onValueChange = { newTitle = it },
                         label = { Text("Book Title", color = MutedSlateText) },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = DarkForestText,
-                            unfocusedTextColor = DarkForestText,
-                            focusedContainerColor = InputPillBackground,
-                            unfocusedContainerColor = InputPillBackground,
-                            focusedBorderColor = DeepEmerald,
-                            unfocusedBorderColor = WarmCardBorder,
-                            cursorColor = DeepEmerald
-                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(colors = essentialsFieldColors(),
@@ -337,15 +328,6 @@ fun ReadingLibraryScreen(
                         label = { Text("Total Pages (Optional)", color = MutedSlateText) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = DarkForestText,
-                            unfocusedTextColor = DarkForestText,
-                            focusedContainerColor = InputPillBackground,
-                            unfocusedContainerColor = InputPillBackground,
-                            focusedBorderColor = DeepEmerald,
-                            unfocusedBorderColor = WarmCardBorder,
-                            cursorColor = DeepEmerald
-                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

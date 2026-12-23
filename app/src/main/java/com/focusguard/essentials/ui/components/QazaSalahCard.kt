@@ -211,15 +211,6 @@ fun QazaSalahCard(
                         value = tempCount,
                         onValueChange = { if (it.all { ch -> ch.isDigit() }) tempCount = it },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = DarkForestText,
-                            unfocusedTextColor = DarkForestText,
-                            focusedContainerColor = InputPillBackground,
-                            unfocusedContainerColor = InputPillBackground,
-                            focusedBorderColor = DeepEmerald,
-                            unfocusedBorderColor = WarmCardBorder,
-                            cursorColor = DeepEmerald
-                        ),
                         modifier = Modifier.width(120.dp)
                     )
                 }
