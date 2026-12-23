@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import com.focusguard.accessibility.AccessibilityServiceWatcher
 import com.focusguard.accessibility.AccessibilityWatchdogService
+import com.focusguard.essentials.data.backup.DailyBackupScheduler
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfigRepository
@@ -12,6 +13,11 @@ import com.focusguard.study.filter.CustomBlockedFilterRepository
 class FocusGuardApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        try {
+            DailyBackupScheduler.ensureScheduled(this)
+        } catch (e: Exception) {
+            Log.w("FocusGuardApp", "DailyBackupScheduler startup notice: ${e.message}")
+        }
         try {
             PolicyConfigRepository.getInstance(this)
         } catch (e: Exception) {

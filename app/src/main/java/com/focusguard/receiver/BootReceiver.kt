@@ -10,6 +10,7 @@ import com.focusguard.accessibility.AccessibilityServiceWatcher
 import com.focusguard.accessibility.AccessibilityWatchdogService
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.essentials.data.backup.DailyBackupScheduler
 import com.focusguard.policy.DowntimeManager
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfigRepository
@@ -33,6 +34,11 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         val appCtx = context.applicationContext
+        try {
+            DailyBackupScheduler.ensureScheduled(appCtx)
+        } catch (e: Exception) {
+            Log.w(TAG, "Daily backup scheduling notice: ${e.message}")
+        }
 
         if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
             Log.i(TAG, "Received LOCKED_BOOT_COMPLETED (Direct Boot). Offloading accessibility & policy enforcement.")

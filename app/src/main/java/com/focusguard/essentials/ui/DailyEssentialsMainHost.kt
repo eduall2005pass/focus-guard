@@ -32,7 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.R
 import com.focusguard.data.security.SecurityPinManager
+import com.focusguard.essentials.data.backup.DailyBackupScheduler
 import com.focusguard.essentials.data.backup.FocusGuardBackupManager
+import com.focusguard.essentials.data.backup.LocalAutoBackupManager
+import com.focusguard.essentials.data.backup.MediaStoreBackupStorage
 import com.focusguard.essentials.data.model.QazaSettings
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.ExplicitFilterCard
@@ -470,12 +473,25 @@ private fun EssentialsProfileScreen(
 
     var isBackingUp by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
+    var isLocalBackupRunning by remember { mutableStateOf(false) }
+    var isLocalRestoreRunning by remember { mutableStateOf(false) }
+    var showLocalNewerDialog by remember { mutableStateOf(false) }
     var showRestorePinDialog by remember { mutableStateOf(false) }
     var showStreakPinDialog by remember { mutableStateOf(false) }
     val srRepo = remember(context) { com.focusguard.streakreport.data.StreakRepository(context) }
     var hasStreakPin by remember { mutableStateOf(srRepo.load().cfg.pinHash != null) }
     var lastBackupMillis by remember {
         mutableLongStateOf(FocusGuardBackupManager.getLastBackupTimeMillis(context))
+    }
+    var autoBackupEnabled by remember { mutableStateOf(LocalAutoBackupManager.isEnabled(context)) }
+    var backupInfoVersion by remember { mutableIntStateOf(0) }
+    val localBackupPrefs = remember(context) { LocalAutoBackupManager.preferences(context) }
+    DisposableEffect(localBackupPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            backupInfoVersion++
+        }
+        localBackupPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { localBackupPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     val backupCreateLauncher = rememberLauncherForActivityResult(
@@ -545,7 +561,29 @@ private fun EssentialsProfileScreen(
 
     val cardShape = RoundedCornerShape(14.dp)
     val cardBorder = BorderStroke(1.dp, WarmCardBorder)
-    val isBusy = isBackingUp || isRestoring
+    val isBusy = isBackingUp || isRestoring || isLocalBackupRunning || isLocalRestoreRunning
+
+    fun refreshLocalBackupInfo() {
+        backupInfoVersion++
+        autoBackupEnabled = LocalAutoBackupManager.isEnabled(context)
+    }
+
+    fun restoreLocalBackup(forceOverwriteNewerData: Boolean) {
+        coroutineScope.launch {
+            isLocalRestoreRunning = true
+            val result = withContext(Dispatchers.IO) {
+                LocalAutoBackupManager.restoreLocalBackup(context, forceOverwriteNewerData)
+            }
+            isLocalRestoreRunning = false
+            result.onSuccess {
+                onDataRestored()
+                refreshLocalBackupInfo()
+                Toast.makeText(context, "Local backups restored", Toast.LENGTH_LONG).show()
+            }.onFailure { error ->
+                Toast.makeText(context, "Local restore failed: ${error.message ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -588,7 +626,7 @@ private fun EssentialsProfileScreen(
 
         ExplicitFilterCard()
 
-        // 3. Google Drive Backup & Restore Card
+        // 3. Unified local and Google Drive backup & restore card
         Card(
             shape = cardShape,
             colors = CardDefaults.cardColors(containerColor = WarmIvorySurface),
@@ -618,18 +656,133 @@ private fun EssentialsProfileScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Google Drive Backup & Restore",
+                            text = "Backup & Restore",
                             fontFamily = IslamicSansFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
                             color = DarkForestText
                         )
                         Text(
-                            text = "Save or restore Salah, Qaza, books, events, streaks & policy settings",
+                            text = "Daily local backups for Focus Guard and StreakReport",
                             fontFamily = IslamicSansFont,
                             fontSize = 12.sp,
                             color = MutedSlateText
                         )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-backup 10:40 PM",
+                            fontFamily = IslamicSansFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = DarkForestText
+                        )
+                        Text(
+                            text = "Saves both files to ${MediaStoreBackupStorage.FOLDER_PATH}",
+                            fontFamily = IslamicSansFont,
+                            fontSize = 11.sp,
+                            color = MutedSlateText
+                        )
+                    }
+                    Switch(
+                        checked = autoBackupEnabled,
+                        onCheckedChange = { enabled ->
+                            autoBackupEnabled = enabled
+                            try {
+                                LocalAutoBackupManager.setEnabled(context, enabled)
+                                refreshLocalBackupInfo()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Could not update schedule: ${e.message}", Toast.LENGTH_LONG).show()
+                                autoBackupEnabled = LocalAutoBackupManager.isEnabled(context)
+                            }
+                        }
+                    )
+                }
+
+                backupInfoVersion
+                val localStatus = localBackupPrefs.getString(LocalAutoBackupManager.KEY_STATUS, "SCHEDULED") ?: "SCHEDULED"
+                val focusSize = localBackupPrefs.getLong(LocalAutoBackupManager.KEY_LAST_BACKUP_SIZE_BYTES, 0L)
+                val streakSize = localBackupPrefs.getLong(LocalAutoBackupManager.KEY_LAST_STREAK_BACKUP_SIZE_BYTES, 0L)
+                val localLast = localBackupPrefs.getLong(LocalAutoBackupManager.KEY_LAST_SUCCESS_MILLIS, 0L)
+                val nextBackup = localBackupPrefs.getLong(LocalAutoBackupManager.KEY_NEXT_SCHEDULED_MILLIS, 0L)
+                val backupError = localBackupPrefs.getString(LocalAutoBackupManager.KEY_LAST_ERROR, "").orEmpty()
+                fun formatLocalTime(millis: Long): String =
+                    if (millis <= 0L) "Not available" else Instant.ofEpochMilli(millis)
+                        .atZone(ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofPattern("MMM d, yyyy 'at' h:mm a", Locale.getDefault()))
+                fun formatBackupSize(bytes: Long): String =
+                    if (bytes <= 0L) "Not available" else String.format(Locale.getDefault(), "%.1f KB", bytes / 1024.0)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(WarmIvorySubtle, RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Folder: ${MediaStoreBackupStorage.FOLDER_PATH}", fontSize = 11.sp, color = MutedSlateText)
+                    Text("Status: $localStatus", fontSize = 11.sp, color = DarkForestText)
+                    Text("Focus Guard: ${formatBackupSize(focusSize)} | StreakReport: ${formatBackupSize(streakSize)}", fontSize = 11.sp, color = DarkForestText)
+                    Text("Last backup: ${formatLocalTime(localLast)}", fontSize = 11.sp, color = DarkForestText)
+                    Text("Next scheduled: ${formatLocalTime(nextBackup)}", fontSize = 11.sp, color = DarkForestText)
+                    if (backupError.isNotBlank()) {
+                        Text("Last error: $backupError", fontSize = 11.sp, color = Color(0xFFB42318))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                isLocalBackupRunning = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        LocalAutoBackupManager.performLocalBackup(context)
+                                    }
+                                    refreshLocalBackupInfo()
+                                    Toast.makeText(context, "Both local backups overwritten", Toast.LENGTH_LONG).show()
+                                } catch (e: Exception) {
+                                    LocalAutoBackupManager.markStatus(context, "FAILED", e.message)
+                                    refreshLocalBackupInfo()
+                                    Toast.makeText(context, "Backup failed: ${e.message ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    isLocalBackupRunning = false
+                                }
+                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald, contentColor = Color(0xFF042217))
+                    ) {
+                        Text(if (isLocalBackupRunning) "Backing up..." else "Backup Now (Overwrite Both)", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                try {
+                                    val inspection = withContext(Dispatchers.IO) {
+                                        LocalAutoBackupManager.inspectLocalBackup(context)
+                                    }
+                                    if (inspection.localDataNewer) showLocalNewerDialog = true
+                                    else restoreLocalBackup(false)
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Could not inspect local backup: ${e.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isLocalRestoreRunning) "Restoring..." else "Restore Local", fontSize = 12.sp)
                     }
                 }
 
@@ -689,7 +842,7 @@ private fun EssentialsProfileScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Backup to Google Drive",
+                                text = "Save to Drive",
                                 fontFamily = IslamicSansFont,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp,
@@ -741,16 +894,34 @@ private fun EssentialsProfileScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Restore from Drive",
+                                text = "Restore from Google Drive / File",
                                 fontFamily = IslamicSansFont,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp,
                                 maxLines = 1
                             )
                         }
+
                     }
                 }
             }
+        }
+
+        if (showLocalNewerDialog) {
+            AlertDialog(
+                onDismissRequest = { showLocalNewerDialog = false },
+                title = { Text("Local Data Is Newer") },
+                text = { Text("The data on this device is newer than the local backup. Overwrite it with the backup anyway?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showLocalNewerDialog = false
+                        restoreLocalBackup(true)
+                    }) { Text("Overwrite") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLocalNewerDialog = false }) { Text("Cancel") }
+                }
+            )
         }
 
         // 4. Focus Guard Protection Card
