@@ -1759,6 +1759,11 @@ class DevicePolicyController(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+        val stopModeBlocked = try {
+            com.focusguard.streakreport.data.StreakRepository(context).isStopModeOrResetActive()
+        } catch (_: Exception) {
+            false
+        }
         var allOk = true
         for (storePkg in SCHEDULED_STORE_PACKAGES) {
             val downtimeBlocked = try {
@@ -1766,7 +1771,7 @@ class DevicePolicyController(private val context: Context) {
             } catch (_: Exception) {
                 false
             }
-            val shouldSuspend = downtimeBlocked || coolingOffBlocked ||
+            val shouldSuspend = downtimeBlocked || coolingOffBlocked || stopModeBlocked ||
                 (cfg.playStoreScheduleEnabled && !cfg.isPlayStoreAllowedNow())
             try {
                 // Never hide stores; only suspend them so Play Services & OS update agents remain active.
