@@ -97,9 +97,15 @@ object TelegramLinkParser {
                 val parts = path.substring(2).split('/')
                 val rawChannelId = parts.getOrNull(0) ?: ""
                 if (!rawChannelId.matches(Regex("\\d+"))) return null
-                val postId = parts.getOrNull(1)?.toIntOrNull()
+                val topicId = if (parts.size >= 3) parts.getOrNull(1)?.toIntOrNull() else null
+                val postId = if (parts.size >= 3) parts.getOrNull(2)?.toIntOrNull() else parts.getOrNull(1)?.toIntOrNull()
                 val webkId = "-$rawChannelId"
-                val routeHash = if (postId != null) "#/im?p=$webkId&post=$postId" else "#$webkId"
+                val routeHash = when {
+                    topicId != null && postId != null -> "#/im?p=$webkId&thread=$topicId&post=$postId"
+                    topicId != null -> "#${webkId}_${topicId}"
+                    postId != null -> "#/im?p=$webkId&post=$postId"
+                    else -> "#$webkId"
+                }
                 return TelegramDestinationInfo(
                     rawUrl = clean,
                     targetIdentifier = webkId,
