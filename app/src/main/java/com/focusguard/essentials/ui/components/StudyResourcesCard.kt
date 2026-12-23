@@ -317,7 +317,7 @@ private fun AddStudySiteDialog(
                     color = MutedSlateText
                 )
 
-                OutlinedTextField(
+                OutlinedTextField(colors = essentialsFieldColors(),
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Website Title") },
@@ -326,7 +326,7 @@ private fun AddStudySiteDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                OutlinedTextField(colors = essentialsFieldColors(),
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("URL / Domain") },
@@ -335,7 +335,7 @@ private fun AddStudySiteDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                OutlinedTextField(colors = essentialsFieldColors(),
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("Note / Category (Optional)") },
@@ -364,7 +364,7 @@ private fun AddStudySiteDialog(
                 Text("Cancel", color = MutedSlateText)
             }
         },
-        containerColor = WarmIvorySurface,
+        containerColor = EssentialsDialogSurface,
         shape = RoundedCornerShape(16.dp)
     )
 }

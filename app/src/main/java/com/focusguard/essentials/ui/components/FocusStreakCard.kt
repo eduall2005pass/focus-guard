@@ -419,7 +419,7 @@ fun FocusStreakCard(
                             )
                         }
                     },
-                    containerColor = WarmIvorySurface,
+                    containerColor = EssentialsDialogSurface,
                     shape = RoundedCornerShape(18.dp)
                 )
             }

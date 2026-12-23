@@ -210,7 +210,7 @@ fun QazaBalanceDialog(
                 }
             }
         },
-        containerColor = WarmIvorySurface,
+        containerColor = EssentialsDialogSurface,
         shape = RoundedCornerShape(22.dp)
     )
 }
@@ -234,7 +234,7 @@ private fun PrayerBalanceInputField(
             color = DarkCharcoalText
         )
 
-        OutlinedTextField(
+        OutlinedTextField(colors = essentialsFieldColors(),
             value = value,
             onValueChange = onValueChange,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

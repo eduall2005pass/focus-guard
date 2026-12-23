@@ -33,7 +33,7 @@ import com.focusguard.R
 import com.focusguard.essentials.data.model.*
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.MonthlyActivityCalendar
-import com.focusguard.essentials.ui.components.MonthlyTuitionOverviewCard
+import com.focusguard.essentials.ui.components.MonthlyEventOverviewCard
 import com.focusguard.essentials.ui.components.QazaBalanceDialog
 import com.focusguard.essentials.ui.components.formatMinutesCompact
 import com.focusguard.essentials.ui.theme.*
@@ -766,6 +766,7 @@ fun MonthlyReportScreen(
                 val totalSleep = data.totalNightSleepMinutes + data.totalPowerNapMinutes
                 val avgSleepPerDay = if (data.sleepLoggedDays > 0) totalSleep / data.sleepLoggedDays else 0
                 val avgNightPerDay = if (data.sleepLoggedDays > 0) data.totalNightSleepMinutes / data.sleepLoggedDays else 0
+                val avgNapPerDay = if (data.sleepLoggedDays > 0) data.totalPowerNapMinutes / data.sleepLoggedDays else 0
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -791,23 +792,26 @@ fun MonthlyReportScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        MetricPill(
+                        AvgMetricPill(
                             title = "Night Sleep",
-                            value = formatMinutesCompact(data.totalNightSleepMinutes),
-                            subtitle = "avg ${formatMinutesCompact(avgNightPerDay)}/day",
+                            average = formatMinutesCompact(avgNightPerDay),
+                            total = formatMinutesCompact(data.totalNightSleepMinutes),
+                            accent = DeepEmerald,
                             modifier = Modifier.weight(1f)
                         )
-                        MetricPill(
+                        AvgMetricPill(
                             title = "Power Nap",
-                            value = formatMinutesCompact(data.totalPowerNapMinutes),
-                            subtitle = "total this month",
+                            average = formatMinutesCompact(avgNapPerDay),
+                            total = formatMinutesCompact(data.totalPowerNapMinutes),
+                            accent = DeepEmerald,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    MetricPill(
+                    AvgMetricPill(
                         title = "Total Sleep (Night + Nap)",
-                        value = formatMinutesCompact(totalSleep),
-                        subtitle = "daily avg ${formatMinutesCompact(avgSleepPerDay)}",
+                        average = formatMinutesCompact(avgSleepPerDay),
+                        total = formatMinutesCompact(totalSleep),
+                        accent = DeepEmerald,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -827,6 +831,7 @@ fun MonthlyReportScreen(
                 val totalWaste = data.totalScreenTimeMinutes + data.totalOthersWasteMinutes
                 val avgWastePerDay = if (data.wasteLoggedDays > 0) totalWaste / data.wasteLoggedDays else 0
                 val avgScreenPerDay = if (data.wasteLoggedDays > 0) data.totalScreenTimeMinutes / data.wasteLoggedDays else 0
+                val avgOthersPerDay = if (data.wasteLoggedDays > 0) data.totalOthersWasteMinutes / data.wasteLoggedDays else 0
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -852,32 +857,35 @@ fun MonthlyReportScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        MetricPill(
+                        AvgMetricPill(
                             title = "Screen Time",
-                            value = formatMinutesCompact(data.totalScreenTimeMinutes),
-                            subtitle = "avg ${formatMinutesCompact(avgScreenPerDay)}/day",
+                            average = formatMinutesCompact(avgScreenPerDay),
+                            total = formatMinutesCompact(data.totalScreenTimeMinutes),
+                            accent = MutedGold,
                             modifier = Modifier.weight(1f)
                         )
-                        MetricPill(
+                        AvgMetricPill(
                             title = "Others",
-                            value = formatMinutesCompact(data.totalOthersWasteMinutes),
-                            subtitle = "total this month",
+                            average = formatMinutesCompact(avgOthersPerDay),
+                            total = formatMinutesCompact(data.totalOthersWasteMinutes),
+                            accent = MutedGold,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    MetricPill(
+                    AvgMetricPill(
                         title = "Total Time Wasted",
-                        value = formatMinutesCompact(totalWaste),
-                        subtitle = "daily avg ${formatMinutesCompact(avgWastePerDay)}",
+                        average = formatMinutesCompact(avgWastePerDay),
+                        total = formatMinutesCompact(totalWaste),
+                        accent = MutedGold,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
 
             // ========================================================
-            // 6. MONTHLY TUITION OVERVIEW
+            // 6. MONTHLY EVENT OVERVIEW
             // ========================================================
-            MonthlyTuitionOverviewCard(
+            MonthlyEventOverviewCard(
                 repository = repository,
                 yearMonth = safeYearMonth
             )
@@ -908,6 +916,59 @@ fun MonthlyReportScreen(
                 }
             },
             onDismiss = { showQazaDialog = false }
+        )
+    }
+}
+
+/**
+ * Pill that leads with the per-day average (large) and shows the month total underneath (small).
+ */
+@Composable
+private fun AvgMetricPill(
+    title: String,
+    average: String,
+    total: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(WarmIvorySubtle)
+            .border(1.dp, WarmCardBorder, RoundedCornerShape(12.dp))
+            .padding(10.dp)
+    ) {
+        Text(
+            text = title,
+            fontFamily = IslamicSansFont,
+            fontSize = 11.sp,
+            color = MutedSlateText
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = average,
+                fontFamily = IslamicSansFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 22.sp,
+                color = DarkForestText
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "avg / day",
+                fontFamily = IslamicSansFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                color = accent,
+                modifier = Modifier.padding(bottom = 3.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "total $total",
+            fontFamily = IslamicSansFont,
+            fontSize = 11.sp,
+            color = SubtleGrayText
         )
     }
 }

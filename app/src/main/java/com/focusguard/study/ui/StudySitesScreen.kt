@@ -893,7 +893,7 @@ private fun AddStudySiteDialog(
                 Text("Cancel", color = TextMuted)
             }
         },
-        containerColor = DarkSurface,
+        containerColor = Color(0xFF1C222B),
         textContentColor = TextPrimary
     )
 }

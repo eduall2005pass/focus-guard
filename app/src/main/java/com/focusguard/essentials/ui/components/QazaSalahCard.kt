@@ -207,7 +207,7 @@ fun QazaSalahCard(
                         color = MutedSlateText
                     )
 
-                    OutlinedTextField(
+                    OutlinedTextField(colors = essentialsFieldColors(),
                         value = tempCount,
                         onValueChange = { if (it.all { ch -> ch.isDigit() }) tempCount = it },
                         singleLine = true,
@@ -242,7 +242,7 @@ fun QazaSalahCard(
                     Text("Cancel", color = MutedSlateText)
                 }
             },
-            containerColor = WarmIvorySurface,
+            containerColor = EssentialsDialogSurface,
             shape = RoundedCornerShape(20.dp)
         )
     }

@@ -30,6 +30,8 @@ import com.focusguard.essentials.data.model.Book
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.theme.*
 import kotlinx.coroutines.launch
+import com.focusguard.essentials.ui.components.EssentialsDialogSurface
+import com.focusguard.essentials.ui.components.essentialsFieldColors
 
 @Composable
 fun ReadingLibraryScreen(
@@ -309,7 +311,7 @@ fun ReadingLibraryScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
+                    OutlinedTextField(colors = essentialsFieldColors(),
                         value = newTitle,
                         onValueChange = { newTitle = it },
                         label = { Text("Book Title", color = MutedSlateText) },
@@ -325,7 +327,7 @@ fun ReadingLibraryScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    OutlinedTextField(colors = essentialsFieldColors(),
                         value = newTotalPages,
                         onValueChange = {
                             if (it.all { ch -> ch in '0'..'9' } && it.length <= 6) {
@@ -377,7 +379,7 @@ fun ReadingLibraryScreen(
                     Text("Cancel", color = MutedSlateText)
                 }
             },
-            containerColor = WarmIvorySurface,
+            containerColor = EssentialsDialogSurface,
             shape = RoundedCornerShape(20.dp)
         )
     }

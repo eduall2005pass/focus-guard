@@ -16,7 +16,7 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "daily_essentials.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         const val TABLE_SALAH = "daily_salah"
         const val TABLE_BOOKS = "books"
@@ -167,7 +167,8 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'tuition'
             );
             """.trimIndent()
         )
@@ -190,6 +191,7 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 tuition_id TEXT NOT NULL,
                 date TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
+                amount INTEGER,
                 PRIMARY KEY (tuition_id, date),
                 FOREIGN KEY(tuition_id) REFERENCES $TABLE_TUITIONS(id) ON DELETE CASCADE
             );
@@ -227,6 +229,32 @@ class DailyEssentialsDatabaseHelper(context: Context) : SQLiteOpenHelper(
         }
         if (oldVersion < 3) {
             createSleepAndWasteTables(db)
+        }
+        if (oldVersion < 4) {
+            // Event Tracker: tuitions become one event kind; payments can carry an amount.
+            addColumnIfMissing(db, TABLE_TUITIONS, "kind", "TEXT NOT NULL DEFAULT 'tuition'")
+            addColumnIfMissing(db, TABLE_TUITION_PAYMENTS, "amount", "INTEGER")
+        }
+    }
+
+    private fun addColumnIfMissing(
+        db: SQLiteDatabase,
+        table: String,
+        column: String,
+        definition: String
+    ) {
+        var exists = false
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIndex >= 0 && cursor.getString(nameIndex) == column) {
+                    exists = true
+                    break
+                }
+            }
+        }
+        if (!exists) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
         }
     }
 }

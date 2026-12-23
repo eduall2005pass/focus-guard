@@ -498,7 +498,7 @@ fun ReadingCard(
                         fontSize = 13.sp,
                         color = MutedSlateText
                     )
-                    OutlinedTextField(
+                    OutlinedTextField(colors = essentialsFieldColors(),
                         value = editPages,
                         onValueChange = {
                             if (it.all { ch -> ch in '0'..'9' } && it.length <= 5) editPages = it
@@ -541,7 +541,7 @@ fun ReadingCard(
                     Text("Cancel", color = MutedSlateText)
                 }
             },
-            containerColor = WarmIvorySurface,
+            containerColor = EssentialsDialogSurface,
             shape = RoundedCornerShape(20.dp)
         )
     }

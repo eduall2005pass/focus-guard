@@ -38,7 +38,7 @@ import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.ExplicitFilterCard
 import com.focusguard.essentials.ui.components.QazaBalanceDialog
 import com.focusguard.essentials.ui.components.StudyResourcesCard
-import com.focusguard.essentials.ui.components.TuitionTrackerCard
+import com.focusguard.essentials.ui.components.EventTrackerCard
 import com.focusguard.essentials.ui.screens.DailyEssentialsScreen
 import com.focusguard.essentials.ui.screens.MonthlyReportScreen
 import com.focusguard.essentials.ui.screens.ReadingLibraryScreen
@@ -56,6 +56,8 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.focusguard.essentials.ui.components.EssentialsDialogSurface
+import com.focusguard.essentials.ui.components.essentialsFieldColors
 
 enum class EssentialsNavigationTab {
     HOME,
@@ -279,7 +281,7 @@ fun DailyEssentialsMainHost(
                     Text("Close", color = Color(0xFF042217), fontWeight = FontWeight.SemiBold)
                 }
             },
-            containerColor = WarmIvorySurface,
+            containerColor = EssentialsDialogSurface,
             shape = RoundedCornerShape(16.dp)
         )
     }
@@ -579,7 +581,7 @@ private fun EssentialsProfileScreen(
         )
 
         // 2. Explicit Filter & Blocklist Card (Zero PIN required!)
-        TuitionTrackerCard(
+        EventTrackerCard(
             repository = repository,
             selectedDate = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         )
@@ -623,7 +625,7 @@ private fun EssentialsProfileScreen(
                             color = DarkForestText
                         )
                         Text(
-                            text = "Save or restore Salah, Qaza, books, tuitions, streaks & policy settings",
+                            text = "Save or restore Salah, Qaza, books, events, streaks & policy settings",
                             fontFamily = IslamicSansFont,
                             fontSize = 12.sp,
                             color = MutedSlateText
@@ -958,7 +960,7 @@ private fun StreakReportPinDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = WarmIvorySurface,
+        containerColor = EssentialsDialogSurface,
         title = {
             Text(
                 text = if (currentPinHash != null) "Change StreakReport PIN" else "Setup StreakReport PIN",
@@ -980,6 +982,7 @@ private fun StreakReportPinDialog(
                         value = oldPin,
                         onValueChange = { if (it.length <= 8) { oldPin = it; errorMsg = "" } },
                         label = { Text("Current PIN") },
+                        colors = essentialsFieldColors(),
                         singleLine = true,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -992,6 +995,7 @@ private fun StreakReportPinDialog(
                     value = newPin,
                     onValueChange = { if (it.length <= 8) { newPin = it; errorMsg = "" } },
                     label = { Text("New 4–8 digit PIN") },
+                    colors = essentialsFieldColors(),
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -1003,6 +1007,7 @@ private fun StreakReportPinDialog(
                     value = confirmPin,
                     onValueChange = { if (it.length <= 8) { confirmPin = it; errorMsg = "" } },
                     label = { Text("Confirm new PIN") },
+                    colors = essentialsFieldColors(),
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(

@@ -14,6 +14,31 @@ import java.time.YearMonth
 import java.util.Locale
 import java.util.UUID
 
+/**
+ * Event Tracker kinds. Tuition is an income event (salary); every other kind is
+ * an expense event (cost). Stored in the `kind` column of the `tuitions` table.
+ */
+object EventKinds {
+    const val TUITION = "tuition"
+    const val WALKING = "walking"
+    const val TOUR = "tour"
+    const val CUSTOM = "custom"
+
+    val all: List<String> = listOf(TUITION, WALKING, TOUR, CUSTOM)
+
+    fun normalize(raw: String?): String =
+        if (raw != null && all.contains(raw)) raw else TUITION
+
+    fun isIncome(kind: String): Boolean = kind == TUITION
+
+    fun label(kind: String): String = when (kind) {
+        WALKING -> "Walking"
+        TOUR -> "Tour"
+        CUSTOM -> "Other"
+        else -> "Tuition"
+    }
+}
+
 class DailyEssentialsRepository(context: Context) {
 
     companion object {
@@ -1127,24 +1152,31 @@ class DailyEssentialsRepository(context: Context) {
     }
 
     // ==========================================
-    // 8. TUITION TRACKER
+    // 8. EVENT TRACKER (tuition = income event, others = cost events)
     // ==========================================
 
-    data class TuitionEntry(
+    data class EventEntry(
         val id: String,
         val name: String,
-        val taughtDatesInMonth: List<String>,
-        val salaryDatesInMonth: List<String>
-    )
+        val kind: String,
+        val doneDatesInMonth: List<String>,
+        val paymentDatesInMonth: List<String>,
+        val amountByDate: Map<String, Long>
+    ) {
+        val isIncome: Boolean get() = EventKinds.isIncome(kind)
+        val totalAmount: Long get() = amountByDate.values.sum()
+    }
 
-    suspend fun getTuitionsForMonth(yearMonth: String): List<TuitionEntry> = withContext(Dispatchers.IO) {
+    private data class EventRow(val id: String, val name: String, val kind: String)
+
+    suspend fun getEventsForMonth(yearMonth: String): List<EventEntry> = withContext(Dispatchers.IO) {
         val ym = YearMonth.parse(yearMonth)
         val monthStart = "$yearMonth-01"
         val nextMonthStart = "${ym.plusMonths(1)}-01"
-        val items = mutableListOf<Pair<String, String>>()
+        val rows = mutableListOf<EventRow>()
         readableDb.query(
             DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
-            arrayOf("id", "name"),
+            arrayOf("id", "name", "kind"),
             "is_active = 1",
             null,
             null,
@@ -1152,57 +1184,65 @@ class DailyEssentialsRepository(context: Context) {
             "created_at ASC"
         ).use { c ->
             while (c.moveToNext()) {
-                items.add(c.getString(0) to c.getString(1))
+                rows.add(EventRow(c.getString(0), c.getString(1), EventKinds.normalize(c.getString(2))))
             }
         }
 
-        items.map { (id, name) ->
-            val taught = mutableListOf<String>()
+        rows.map { row ->
+            val done = mutableListOf<String>()
             readableDb.query(
                 DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
                 arrayOf("date"),
                 "tuition_id = ? AND date >= ? AND date < ?",
-                arrayOf(id, monthStart, nextMonthStart),
+                arrayOf(row.id, monthStart, nextMonthStart),
                 null,
                 null,
                 "date ASC"
             ).use { c ->
                 while (c.moveToNext()) {
-                    taught.add(c.getString(0))
+                    done.add(c.getString(0))
                 }
             }
 
-            val salaries = mutableListOf<String>()
+            val paymentDates = mutableListOf<String>()
+            val amounts = LinkedHashMap<String, Long>()
             readableDb.query(
                 DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
-                arrayOf("date"),
+                arrayOf("date", "amount"),
                 "tuition_id = ? AND date >= ? AND date < ?",
-                arrayOf(id, monthStart, nextMonthStart),
+                arrayOf(row.id, monthStart, nextMonthStart),
                 null,
                 null,
                 "date ASC"
             ).use { c ->
                 while (c.moveToNext()) {
-                    salaries.add(c.getString(0))
+                    val date = c.getString(0)
+                    paymentDates.add(date)
+                    if (!c.isNull(1)) {
+                        amounts[date] = c.getLong(1)
+                    }
                 }
             }
 
-            TuitionEntry(
-                id = id,
-                name = name,
-                taughtDatesInMonth = taught,
-                salaryDatesInMonth = salaries
+            EventEntry(
+                id = row.id,
+                name = row.name,
+                kind = row.kind,
+                doneDatesInMonth = done,
+                paymentDatesInMonth = paymentDates,
+                amountByDate = amounts
             )
         }
     }
 
-    suspend fun addTuition(name: String): String = withContext(Dispatchers.IO) {
+    suspend fun addEvent(name: String, kind: String): String = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             val trimmed = name.trim()
             val id = UUID.randomUUID().toString()
             val values = ContentValues().apply {
                 put("id", id)
                 put("name", trimmed)
+                put("kind", EventKinds.normalize(kind))
                 put("is_active", 1)
                 put("created_at", System.currentTimeMillis())
             }
@@ -1211,7 +1251,7 @@ class DailyEssentialsRepository(context: Context) {
         }
     }
 
-    suspend fun renameTuition(tuitionId: String, newName: String): Int = withContext(Dispatchers.IO) {
+    suspend fun renameEvent(eventId: String, newName: String): Int = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             val values = ContentValues().apply {
                 put("name", newName.trim())
@@ -1220,34 +1260,34 @@ class DailyEssentialsRepository(context: Context) {
                 DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
                 values,
                 "id = ?",
-                arrayOf(tuitionId)
+                arrayOf(eventId)
             )
         }
     }
 
-    suspend fun deleteTuition(tuitionId: String): Int = withContext(Dispatchers.IO) {
+    suspend fun deleteEvent(eventId: String): Int = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             inWriteTransaction { db ->
                 db.delete(
                     DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
                     "tuition_id = ?",
-                    arrayOf(tuitionId)
+                    arrayOf(eventId)
                 )
                 db.delete(
                     DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
                     "tuition_id = ?",
-                    arrayOf(tuitionId)
+                    arrayOf(eventId)
                 )
                 db.delete(
                     DailyEssentialsDatabaseHelper.TABLE_TUITIONS,
                     "id = ?",
-                    arrayOf(tuitionId)
+                    arrayOf(eventId)
                 )
             }
         }
     }
 
-    suspend fun toggleTuitionTaught(tuitionId: String, date: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun toggleEventDone(eventId: String, date: String): Boolean = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             inWriteTransaction { db ->
                 var exists = false
@@ -1255,7 +1295,7 @@ class DailyEssentialsRepository(context: Context) {
                     DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
                     arrayOf("date"),
                     "tuition_id = ? AND date = ?",
-                    arrayOf(tuitionId, date),
+                    arrayOf(eventId, date),
                     null,
                     null,
                     null
@@ -1267,12 +1307,12 @@ class DailyEssentialsRepository(context: Context) {
                     db.delete(
                         DailyEssentialsDatabaseHelper.TABLE_TUITION_ATTENDANCE,
                         "tuition_id = ? AND date = ?",
-                        arrayOf(tuitionId, date)
+                        arrayOf(eventId, date)
                     )
                     false
                 } else {
                     val values = ContentValues().apply {
-                        put("tuition_id", tuitionId)
+                        put("tuition_id", eventId)
                         put("date", date)
                         put("created_at", System.currentTimeMillis())
                     }
@@ -1288,28 +1328,38 @@ class DailyEssentialsRepository(context: Context) {
         }
     }
 
-    suspend fun recordTuitionSalary(tuitionId: String, date: String): Long = withContext(Dispatchers.IO) {
-        dbMutex.withLock {
-            val values = ContentValues().apply {
-                put("tuition_id", tuitionId)
-                put("date", date)
-                put("created_at", System.currentTimeMillis())
+    /**
+     * Records (or updates) the payment for [date]: salary received for a tuition,
+     * or the cost for any other event. [amount] is in taka; null means "no amount".
+     */
+    suspend fun recordEventPayment(eventId: String, date: String, amount: Long?): Long =
+        withContext(Dispatchers.IO) {
+            dbMutex.withLock {
+                val values = ContentValues().apply {
+                    put("tuition_id", eventId)
+                    put("date", date)
+                    put("created_at", System.currentTimeMillis())
+                    if (amount != null && amount >= 0L) {
+                        put("amount", amount)
+                    } else {
+                        putNull("amount")
+                    }
+                }
+                writableDb.insertWithOnConflict(
+                    DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
             }
-            writableDb.insertWithOnConflict(
-                DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
-                null,
-                values,
-                SQLiteDatabase.CONFLICT_IGNORE
-            )
         }
-    }
 
-    suspend fun removeTuitionSalary(tuitionId: String, date: String): Int = withContext(Dispatchers.IO) {
+    suspend fun removeEventPayment(eventId: String, date: String): Int = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             writableDb.delete(
                 DailyEssentialsDatabaseHelper.TABLE_TUITION_PAYMENTS,
                 "tuition_id = ? AND date = ?",
-                arrayOf(tuitionId, date)
+                arrayOf(eventId, date)
             )
         }
     }

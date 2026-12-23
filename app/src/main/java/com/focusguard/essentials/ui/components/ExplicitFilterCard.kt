@@ -224,7 +224,7 @@ fun ExplicitFilterCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlateText
                     )
-                    OutlinedTextField(
+                    OutlinedTextField(colors = essentialsFieldColors(),
                         value = newKeyword,
                         onValueChange = {
                             newKeyword = it
@@ -276,7 +276,7 @@ fun ExplicitFilterCard(
                     Text("Cancel", color = MutedSlateText)
                 }
             },
-            containerColor = WarmIvorySurface,
+            containerColor = EssentialsDialogSurface,
             shape = RoundedCornerShape(16.dp)
         )
     }
@@ -311,7 +311,7 @@ fun ExplicitFilterCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlateText
                     )
-                    OutlinedTextField(
+                    OutlinedTextField(colors = essentialsFieldColors(),
                         value = newDomain,
                         onValueChange = {
                             newDomain = it
@@ -363,7 +363,7 @@ fun ExplicitFilterCard(
                     Text("Cancel", color = MutedSlateText)
                 }
             },
-            containerColor = WarmIvorySurface,
+            containerColor = EssentialsDialogSurface,
             shape = RoundedCornerShape(16.dp)
         )
     }
