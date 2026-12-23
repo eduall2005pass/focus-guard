@@ -31,7 +31,14 @@ object InAppBrowserGuard {
         "com.samsung.android.honeyboard",
         "com.google.android.webview",
         "com.android.webview",
-        "com.google.android.trichromelibrary"
+        "com.google.android.trichromelibrary",
+        // Quran & Islamic study apps (use internal WebView for Tafsir/translations)
+        "com.greentech.quran",
+        "com.quran.labs.androidquran",
+        "com.ihadis.ihadis",
+        "com.hadithbd",
+        "com.tos.namajtime",
+        "com.muslimbangla"
     )
 
     /**
