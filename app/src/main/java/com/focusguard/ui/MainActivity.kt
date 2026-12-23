@@ -317,6 +317,15 @@ class MainActivity : ComponentActivity() {
                 initialSecurityTabIndex = 1
                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
             }
+            "telegram_study" -> {
+                initialSecurityTabIndex = 1
+                currentScreenMode = AppScreenMode.DEVICE_SECURITY
+                val tgSite = StudyWebsiteRegistry(this).loadWebsites()
+                    .firstOrNull { it.domain.contains("telegram", ignoreCase = true) }
+                if (tgSite != null) {
+                    openStudyWebsiteIfAllowed(tgSite)
+                }
+            }
             "essentials" -> {
                 currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
             }
@@ -331,8 +340,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         SecurityPinManager.lockSession()
         com.focusguard.streakreport.widget.StreakWidgets.refreshAllAsync(this)
-        activeFullscreenWebsite = null
-        currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
+        // Keep active study site (e.g. Telegram Study) alive when switching apps;
+        // otherwise return to Daily Essentials Home as before.
+        if (activeFullscreenWebsite == null) {
+            currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
+        }
     }
 
     private fun refreshStatusSafely() {
