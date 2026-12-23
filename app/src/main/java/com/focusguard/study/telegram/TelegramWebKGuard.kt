@@ -84,12 +84,12 @@ object TelegramWebKGuard {
   var lastToastAt = 0;
 
   var GUARD_CSS = [
-    /* 1. Hide Global Search in #column-left ONLY (never touch #column-center or #column-right) */
+    /* 1. Hide BOTH Global Search (#column-left) AND In-Group/Chat/Channel Search */
     '#column-left .sidebar-header .input-search,',
     '#column-left .main-search-sidebar-header .input-search,',
     '#column-left .input-search,',
     '#column-left .input-search-input,',
-    '#search-container,',
+    '#column-left #search-container,',
     '#column-left .search-super,',
     '#column-left .search-group-people,',
     '#column-left .search-group-global,',
@@ -98,13 +98,26 @@ object TelegramWebKGuard {
     '#column-left .search-super-tab-channels,',
     '#column-left .search-super-tab-apps,',
     '#column-left .search-super-tab-posts,',
-    '#folders-container .input-search {',
+    '#folders-container .input-search,',
+    '#column-center .chat-search,',
+    '#column-center .chat-search-top,',
+    '#column-center .topbar-search-container,',
+    '#column-center .btn-search-toggle,',
+    '#column-center .chat-utils .tgico-search,',
+    '#column-center .input-search,',
+    '#column-right .input-search,',
+    '#column-right .search-container {',
     '  display: none !important;',
     '  visibility: hidden !important;',
     '  pointer-events: none !important;',
     '  width: 0 !important;',
     '  height: 0 !important;',
     '  overflow: hidden !important;',
+    '}',
+    /* 1b. Keep Group Info / Profile drawer visible (prevents blank screen) */
+    '#column-right .profile-content, #column-right .profile-container, #column-right .sidebar-content {',
+    '  visibility: visible !important;',
+    '  opacity: 1 !important;',
     '}',
     /* 2. Hide Similar / Recommended Channels panels */
     '.similar-channels,',
@@ -225,20 +238,18 @@ object TelegramWebKGuard {
 
   /* Strictly identify Global Search elements inside #column-left / #search-container ONLY.
      Never match in-chat search inside #column-center or #column-right. */
+  /* Group info / profile drawer itself is allowed; only search controls are blocked. */
   function isInChatSearchElement(el) {
-    if (!el || !el.closest) return false;
-    if (el.closest('#column-right')) return true;
-    if (el.closest('#column-center .chat-search, #column-center .chat-search-top, #column-center .topbar-search-container, #column-center .btn-search-toggle, #column-center .chat-utils')) {
-      return true;
-    }
     return false;
   }
 
   function isGlobalSearchElement(el) {
     if (!el || !el.closest) return false;
     if (isAuthElement(el)) return false;
-    if (isInChatSearchElement(el)) return false;
-    if (el.closest('#search-container')) return true;
+    if (el.closest('#column-center .chat-search, #column-center .chat-search-top, #column-center .topbar-search-container, #column-center .btn-search-toggle, #column-center .input-search, #column-right .input-search, #column-right .search-container')) {
+      return true;
+    }
+    if (el.closest('#column-left #search-container')) return true;
     var leftCol = el.closest('#column-left');
     if (!leftCol) return false;
     return !!el.closest('.input-search, .input-search-input, .search-super, .search-group-people, .search-group-global, .search-group-chats, .search-group-recent, .search-super-tab-channels, .search-super-tab-apps, .search-super-tab-posts');
@@ -252,6 +263,11 @@ object TelegramWebKGuard {
   function isApprovedToken(raw) {
     var tok = normalizePeerToken(raw);
     if (!tok) return false;
+    // Auto-approve all forum topics/sections under an approved parent group (e.g. -123456_42 -> -123456)
+    var topicMatch = tok.match(/^(-?\d+)_\d+$/);
+    if (topicMatch && topicMatch[1]) {
+      tok = topicMatch[1];
+    }
     var map = window.__fgTelegramApproved || {};
     if (map[tok]) return true;
 
@@ -285,8 +301,9 @@ object TelegramWebKGuard {
         if (pVal.charAt(0) === '@') {
           return { kind: 'username', token: pVal.slice(1) };
         }
-        if (/^-?\d+$/.test(pVal)) {
-          return { kind: 'peer', token: pVal };
+        var pParent = pVal.replace(/_\d+$/, '');
+        if (/^-?\d+$/.test(pParent)) {
+          return { kind: 'peer', token: pParent };
         }
         return { kind: 'peer', token: pVal };
       }
@@ -303,8 +320,9 @@ object TelegramWebKGuard {
     if (seg.charAt(0) === '@') {
       return { kind: 'username', token: seg.slice(1) };
     }
-    if (/^-?\d+$/.test(seg)) {
-      return { kind: 'peer', token: seg };
+    var segParent = seg.replace(/_\d+$/, '');
+    if (/^-?\d+$/.test(segParent)) {
+      return { kind: 'peer', token: segParent };
     }
     return null;
   }
@@ -526,7 +544,7 @@ object TelegramWebKGuard {
     ensureStyle();
 
     /* Blur and clear any global search input inside #column-left */
-    var leftInputs = document.querySelectorAll('#column-left .input-search-input, #column-left .input-search input, #search-container input');
+    var leftInputs = document.querySelectorAll('#column-left .input-search-input, #column-left .input-search input, #column-left #search-container input, #column-center .chat-search input, #column-center .topbar-search-container input, #column-right .input-search input');
     for (var i = 0; i < leftInputs.length; i++) {
       var inp = leftInputs[i];
       if (inp.value) {
@@ -639,15 +657,13 @@ object TelegramWebKGuard {
   }, true);
 
   /* SPA navigation & dynamic DOM mutation enforcement */
-  var scheduled = false;
+  var enforceTimer = null;
   function scheduleEnforce() {
-    if (scheduled) return;
-    scheduled = true;
-    var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
-    raf(function () {
-      scheduled = false;
+    if (enforceTimer) return;
+    enforceTimer = setTimeout(function () {
+      enforceTimer = null;
       try { enforce(); } catch (e) {}
-    });
+    }, 300);
   }
 
   window.addEventListener('hashchange', scheduleEnforce, true);
@@ -678,7 +694,7 @@ object TelegramWebKGuard {
     if (!root || typeof MutationObserver === 'undefined') return;
     try {
       var observer = new MutationObserver(scheduleEnforce);
-      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-peer-id'] });
+      observer.observe(root, { childList: true, subtree: true });
     } catch (e) {}
   }
 

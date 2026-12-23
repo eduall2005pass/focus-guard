@@ -313,7 +313,7 @@ class MainActivity : ComponentActivity() {
                 initialSecurityTabIndex = intent.getIntExtra("tab_index", 0)
                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
             }
-            "study_sites", "study_resources" -> {
+            "study_sites", "study_resources", "telegram_study" -> {
                 initialSecurityTabIndex = 1
                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
             }
