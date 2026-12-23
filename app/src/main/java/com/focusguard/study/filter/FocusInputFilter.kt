@@ -13,7 +13,7 @@ object FocusInputFilter {
     const val INPUT_FILTER_NAME = "Focus Input Filter"
 
     // Zero-width characters to strip
-    private val ZERO_WIDTH_REGEX = Pattern.compile("[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
+    private val ZERO_WIDTH_REGEX = Pattern.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
     // Letter matching regex (latin letters, digits, and Bengali script range \u0980-\u09FF)
     private val LETTER_REGEX = Pattern.compile("[a-z0-9\u0980-\u09FF]")
@@ -21,7 +21,9 @@ object FocusInputFilter {
     // Tokens too risky for compact substring matching -> whole-word match only
     val BLOCK_WORD_ONLY: Set<String> = setOf(
         "sex", "anal", "anus", "cum", "dick", "cock", "nude", "xxx",
-        "magi", "randi", "bhabi", "mms", "fuck", "cuda", "rapist"
+        "magi", "randi", "bhabi", "mms", "fuck", "cuda", "rapist",
+        // Short Bangla words that appear inside benign words (e.g. কামাল, গুদাম, চটি জুতা)
+        "কাম", "গুদ", "চটি", "বুব", "কক", "ডিক"
     )
 
     // Leetspeak and Cyrillic/Greek homoglyph transliteration mapping
@@ -286,8 +288,8 @@ object FocusInputFilter {
                     if (at < 0) break
                     val end = at + compWord.length
 
-                    if (isWordOnly) {
-                        // Strict both-sides word boundary check ONLY for BLOCK_WORD_ONLY terms
+                    val needsBoundary = isWordOnly || (item.isCustom && compWord.length <= 4)
+                    if (needsBoundary) {
                         val isLeftBoundary = (at == 0) || (at < gaps.size && gaps[at])
                         val isRightBoundary = (end >= comp.length) || (end < gaps.size && gaps[end])
                         if (isLeftBoundary && isRightBoundary) {
@@ -343,7 +345,7 @@ object FocusInputFilter {
   window.__focusInputFilter = true;
   var RAW = [];
   var CUSTOM = {};
-  var ZERO = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g;
+  var ZERO = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
   var LEET = {
     '0':'o','1':'i','3':'e','4':'a','5':'s','6':'g','7':'t','8':'b','9':'g',
     '@':'a','$':'s','!':'i','|':'i',
@@ -413,9 +415,13 @@ object FocusInputFilter {
     }
   };
   var WORD_ONLY = {'sex':1,'anal':1,'anus':1,'cum':1,'dick':1,'cock':1,'nude':1,'xxx':1,
-                   'magi':1,'randi':1,'bhabi':1,'mms':1,'fuck':1,'cuda':1,'rapist':1};
+                   'magi':1,'randi':1,'bhabi':1,'mms':1,'fuck':1,'cuda':1,'rapist':1,
+                   'কাম':1,'গুদ':1,'চটি':1,'বুব':1,'কক':1,'ডিক':1};
   function hit(text) {
     if (!text) { return null; }
+    var trimmed = String(text).trim();
+    if (!trimmed) { return null; }
+    if (trimmed.length < 3 && !/[\u0980-\u09FF]/.test(trimmed)) { return null; }
     var t = spaced(text);
     var i;
     for (i = 0; i < BAN.length; i++) {
@@ -435,7 +441,8 @@ object FocusInputFilter {
           if (at < 0) { break; }
           var end = at + cw.length;
 
-          if (isWordOnly) {
+          var needsBoundary = isWordOnly || (CUSTOM[word] && cw.length <= 4);
+          if (needsBoundary) {
             var isLeftBoundary = (at === 0) || (at < cm.g.length && cm.g[at]);
             var isRightBoundary = (end >= cm.c.length) || (end < cm.g.length && cm.g[end]);
             if (isLeftBoundary && isRightBoundary) {
@@ -481,49 +488,84 @@ object FocusInputFilter {
   }
   function val(el) { return el.isContentEditable ? el.innerText : el.value; }
   var lastGood = new WeakMap();
+  var isComposing = false;
+  var rollingBack = false;
+
+  function restoreSafe(el, good) {
+    rollingBack = true;
+    try {
+      if (el.isContentEditable) {
+        el.textContent = good;
+      } else {
+        el.value = good;
+      }
+    } finally {
+      rollingBack = false;
+    }
+  }
+
+  function checkAndBlock(el, warnMsg) {
+    if (!editable(el)) { return false; }
+    var curText = String(val(el) || '');
+    var bad = hit(curText);
+    if (bad) {
+      var good = lastGood.has(el) ? lastGood.get(el) : '';
+      restoreSafe(el, good);
+      toast(warnMsg || ('explicit content blocked (' + bad + ')'));
+      if (window.FocusInputBridge && window.FocusInputBridge.onExplicitAttempt) {
+        window.FocusInputBridge.onExplicitAttempt(bad);
+      }
+      return true;
+    }
+    lastGood.set(el, curText);
+    return false;
+  }
 
   function initElement(el) {
     if (editable(el) && !lastGood.has(el)) {
-      var cur = el.isContentEditable ? el.innerHTML : el.value;
-      lastGood.set(el, hit(val(el)) ? '' : cur);
+      var cur = String(val(el) || '');
+      lastGood.set(el, hit(cur) ? '' : cur);
     }
   }
   initElement(document.activeElement);
 
+  document.addEventListener('compositionstart', function () { isComposing = true; }, true);
+  document.addEventListener('compositionend', function (e) {
+    isComposing = false;
+    checkAndBlock(getEventTarget(e));
+  }, true);
+
   document.addEventListener('focusin', function (e) {
     var el = getEventTarget(e);
     if (editable(el)) {
-      var cur = el.isContentEditable ? el.innerHTML : el.value;
-      lastGood.set(el, hit(val(el)) ? '' : cur);
+      var cur = String(val(el) || '');
+      lastGood.set(el, hit(cur) ? '' : cur);
     }
   }, true);
 
   document.addEventListener('input', function (e) {
-    var el = getEventTarget(e);
-    if (!editable(el)) { return; }
-    var bad = hit(val(el));
-    if (bad) {
-      var good = lastGood.has(el) ? lastGood.get(el) : '';
-      if (el.isContentEditable) { el.innerHTML = good; } else { el.value = good; }
-      toast('explicit content blocked (' + bad + ')');
-      if (window.FocusInputBridge && window.FocusInputBridge.onExplicitAttempt) {
-        window.FocusInputBridge.onExplicitAttempt(bad);
-      }
-      return;
-    }
-    lastGood.set(el, el.isContentEditable ? el.innerHTML : el.value);
+    if (rollingBack || isComposing || e.isComposing) { return; }
+    checkAndBlock(getEventTarget(e));
   }, true);
 
   document.addEventListener('keydown', function (e) {
     var el = getEventTarget(e);
     if (e.key !== 'Enter' || !editable(el)) { return; }
-    var badEnter = hit(val(el));
-    if (badEnter) {
+    if (checkAndBlock(el, 'message not allowed')) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      toast('message not allowed');
-      if (window.FocusInputBridge && window.FocusInputBridge.onExplicitAttempt) {
-        window.FocusInputBridge.onExplicitAttempt(badEnter);
+    }
+  }, true);
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.querySelectorAll) { return; }
+    var fields = form.querySelectorAll('input, textarea, [contenteditable="true"]');
+    for (var i = 0; i < fields.length; i++) {
+      if (checkAndBlock(fields[i], 'message not allowed')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
       }
     }
   }, true);

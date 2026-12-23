@@ -379,7 +379,8 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 c.contains("queryentry") ||
                 c.contains("searchwidget") ||
                 c.contains("discover") ||
-                c.contains("feed") ||
+                c.contains("discoverfeed") ||
+                c.contains("homefeed") ||
                 c.contains("websearch")
         }
 
@@ -392,9 +393,9 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             val t = text.lowercase(Locale.ROOT).trim()
             if (t.isEmpty()) return false
             return t == "lens" ||
+                t == "লেন্স" ||
                 t.contains("google lens") ||
                 t.contains("গুগল লেন্স") ||
-                t.contains("লেন্স") ||
                 t.contains("search image") ||
                 t.contains("circle to search")
         }
