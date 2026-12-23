@@ -25,8 +25,24 @@ data class PolicyConfig(
     val blockVpnConfig: Boolean = true,
     val blockPrivateSpace: Boolean = true,
     val blockSecureFolder: Boolean = true,
-    val lockAccessibilityService: Boolean = true
+    val lockAccessibilityService: Boolean = true,
+    val playStoreScheduleEnabled: Boolean = false,
+    val playStoreStartHour: Int = 21,
+    val playStoreStartMinute: Int = 0,
+    val playStoreEndHour: Int = 22,
+    val playStoreEndMinute: Int = 0
 ) {
+    fun isPlayStoreAllowedNow(calendar: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {
+        if (!playStoreScheduleEnabled) return true
+        val nowMins = calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 + calendar.get(java.util.Calendar.MINUTE)
+        val startMins = playStoreStartHour * 60 + playStoreStartMinute
+        val endMins = playStoreEndHour * 60 + playStoreEndMinute
+        return if (startMins <= endMins) {
+            nowMins in startMins until endMins
+        } else {
+            nowMins >= startMins || nowMins < endMins
+        }
+    }
     fun sanitized(): PolicyConfig {
         val cleanBlocked = blockedOverrides
             .map { it.trim() }
@@ -59,7 +75,11 @@ data class PolicyConfig(
             downtimeAllowedPackages = cleanDowntimeAllowed,
             coolingOffThreshold = coolingOffThreshold.coerceIn(3, 30),
             coolingOffDurationMinutes = coolingOffDurationMinutes.coerceIn(5, 240),
-            privateDnsHost = cleanDnsHost
+            privateDnsHost = cleanDnsHost,
+            playStoreStartHour = playStoreStartHour.coerceIn(0, 23),
+            playStoreStartMinute = playStoreStartMinute.coerceIn(0, 59),
+            playStoreEndHour = playStoreEndHour.coerceIn(0, 23),
+            playStoreEndMinute = playStoreEndMinute.coerceIn(0, 59)
         )
     }
 

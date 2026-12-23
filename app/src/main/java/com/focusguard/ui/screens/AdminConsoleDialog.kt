@@ -158,6 +158,7 @@ fun AdminConsoleDialog(
                         allowlistRepo.removeCustomAllowedPackage(pkg)
                     }
                     DowntimeScheduler.scheduleNextTransitions(context)
+                    dpcController.enforcePlayStoreSchedulePolicy()
                     if (dpcController.isDeviceOwner()) {
                         val customAllowed = try {
                             allowlistRepo.customAllowedPackagesFlow.first()
@@ -1008,6 +1009,31 @@ private fun DowntimeTab(
                 minute = draft.downtimeEndMinute,
                 onChange = { h, m ->
                     onUpdate(draft.copy(downtimeEndHour = h, downtimeEndMinute = m))
+                }
+            )
+        }
+
+        AdminCard(title = "App Stores Allowed Window") {
+            AdminSwitchRow(
+                title = "Limit Play Store & Galaxy Store Hours",
+                subtitle = "Outside this window both stores stay suspended. Play Services & OS updates stay active.",
+                checked = draft.playStoreScheduleEnabled,
+                onCheckedChange = { onUpdate(draft.copy(playStoreScheduleEnabled = it)) }
+            )
+            TimeAdjustRow(
+                label = "Allowed From",
+                hour = draft.playStoreStartHour,
+                minute = draft.playStoreStartMinute,
+                onChange = { h, m ->
+                    onUpdate(draft.copy(playStoreStartHour = h, playStoreStartMinute = m))
+                }
+            )
+            TimeAdjustRow(
+                label = "Allowed Until",
+                hour = draft.playStoreEndHour,
+                minute = draft.playStoreEndMinute,
+                onChange = { h, m ->
+                    onUpdate(draft.copy(playStoreEndHour = h, playStoreEndMinute = m))
                 }
             )
         }

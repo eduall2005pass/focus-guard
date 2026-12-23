@@ -21,7 +21,9 @@ class DowntimeAlarmReceiver : BroadcastReceiver() {
             action == Intent.ACTION_TIMEZONE_CHANGED
         val isDowntimeAlarm = action == DowntimeScheduler.ACTION_DOWNTIME_START ||
             action == DowntimeScheduler.ACTION_DOWNTIME_END
-        if (!isTimeChange && !isDowntimeAlarm) {
+        val isPlayStoreAlarm = action == DowntimeScheduler.ACTION_PLAYSTORE_START ||
+            action == DowntimeScheduler.ACTION_PLAYSTORE_END
+        if (!isTimeChange && !isDowntimeAlarm && !isPlayStoreAlarm) {
             return
         }
 
@@ -58,7 +60,12 @@ class DowntimeAlarmReceiver : BroadcastReceiver() {
                 } catch (_: Exception) {
                     emptySet()
                 }
-                controller.enforceNightlyDowntimePolicy(customAllowed)
+                if (isDowntimeAlarm || isTimeChange) {
+                    controller.enforceNightlyDowntimePolicy(customAllowed)
+                }
+                if (isPlayStoreAlarm || isTimeChange || isDowntimeAlarm) {
+                    controller.enforcePlayStoreSchedulePolicy()
+                }
                 val isInteractive = powerManager != null && powerManager.isInteractive
                 val shouldShowSleepScreen = action == DowntimeScheduler.ACTION_DOWNTIME_START || isTimeChange
                 if (shouldShowSleepScreen &&

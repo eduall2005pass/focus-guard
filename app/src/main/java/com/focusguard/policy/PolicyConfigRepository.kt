@@ -95,6 +95,11 @@ class PolicyConfigRepository private constructor(context: Context) {
         obj.put("blockPrivateSpace", c.blockPrivateSpace)
         obj.put("blockSecureFolder", c.blockSecureFolder)
         obj.put("lockAccessibilityService", c.lockAccessibilityService)
+        obj.put("playStoreScheduleEnabled", c.playStoreScheduleEnabled)
+        obj.put("playStoreStartHour", c.playStoreStartHour)
+        obj.put("playStoreStartMinute", c.playStoreStartMinute)
+        obj.put("playStoreEndHour", c.playStoreEndHour)
+        obj.put("playStoreEndMinute", c.playStoreEndMinute)
         return obj
     }
 
@@ -156,7 +161,12 @@ class PolicyConfigRepository private constructor(context: Context) {
             blockVpnConfig = obj.optBoolean("blockVpnConfig", true),
             blockPrivateSpace = obj.optBoolean("blockPrivateSpace", true),
             blockSecureFolder = obj.optBoolean("blockSecureFolder", true),
-            lockAccessibilityService = obj.optBoolean("lockAccessibilityService", true)
+            lockAccessibilityService = obj.optBoolean("lockAccessibilityService", true),
+            playStoreScheduleEnabled = obj.optBoolean("playStoreScheduleEnabled", false),
+            playStoreStartHour = obj.optInt("playStoreStartHour", 21).coerceIn(0, 23),
+            playStoreStartMinute = obj.optInt("playStoreStartMinute", 0).coerceIn(0, 59),
+            playStoreEndHour = obj.optInt("playStoreEndHour", 22).coerceIn(0, 23),
+            playStoreEndMinute = obj.optInt("playStoreEndMinute", 0).coerceIn(0, 59)
         ).sanitized()
     }
 

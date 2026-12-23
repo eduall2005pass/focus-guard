@@ -14,9 +14,13 @@ object DowntimeScheduler {
     private const val TAG = "FocusGuard_DowntimeSched"
     private const val REQ_START = 5201
     private const val REQ_END = 5202
+    private const val REQ_PLAYSTORE_START = 5203
+    private const val REQ_PLAYSTORE_END = 5204
     private const val REQ_SHOW_OFFSET = 100
     const val ACTION_DOWNTIME_START = "com.focusguard.action.DOWNTIME_START"
     const val ACTION_DOWNTIME_END = "com.focusguard.action.DOWNTIME_END"
+    const val ACTION_PLAYSTORE_START = "com.focusguard.action.PLAYSTORE_START"
+    const val ACTION_PLAYSTORE_END = "com.focusguard.action.PLAYSTORE_END"
 
     fun scheduleNextTransitions(context: Context) {
         val appCtx = context.applicationContext
@@ -27,6 +31,13 @@ object DowntimeScheduler {
         } else {
             scheduleDailyAlarm(appCtx, cfg.downtimeStartHour, cfg.downtimeStartMinute, ACTION_DOWNTIME_START, REQ_START)
             scheduleDailyAlarm(appCtx, cfg.downtimeEndHour, cfg.downtimeEndMinute, ACTION_DOWNTIME_END, REQ_END)
+        }
+        if (!cfg.playStoreScheduleEnabled) {
+            cancelDailyAlarm(appCtx, ACTION_PLAYSTORE_START, REQ_PLAYSTORE_START)
+            cancelDailyAlarm(appCtx, ACTION_PLAYSTORE_END, REQ_PLAYSTORE_END)
+        } else {
+            scheduleDailyAlarm(appCtx, cfg.playStoreStartHour, cfg.playStoreStartMinute, ACTION_PLAYSTORE_START, REQ_PLAYSTORE_START)
+            scheduleDailyAlarm(appCtx, cfg.playStoreEndHour, cfg.playStoreEndMinute, ACTION_PLAYSTORE_END, REQ_PLAYSTORE_END)
         }
     }
 

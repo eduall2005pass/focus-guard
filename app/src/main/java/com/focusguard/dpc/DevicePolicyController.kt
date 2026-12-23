@@ -75,6 +75,8 @@ class DevicePolicyController(private val context: Context) {
         private const val TAG = "FocusGuard_DPC"
         const val KAHF_GUARD_DNS_HOST = "high.kahfguard.com"
         const val GALAXY_STORE_PACKAGE = "com.sec.android.app.samsungapps"
+        const val PLAY_STORE_PACKAGE = "com.android.vending"
+        val SCHEDULED_STORE_PACKAGES = setOf(PLAY_STORE_PACKAGE, GALAXY_STORE_PACKAGE)
         const val KNOX_SERVICE_PLUGIN_PACKAGE = "com.samsung.android.knox.ksp"
         const val PARENTAL_CARE_PACKAGE = "com.samsung.android.app.parentalcare"
         const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
@@ -543,6 +545,9 @@ class DevicePolicyController(private val context: Context) {
         repo: AllowlistRepository?
     ): Boolean {
         if (pkgName == PARENTAL_CARE_PACKAGE || pkgName == GEMINI_BARD_PACKAGE || pkgName == SECURE_FOLDER_PACKAGE) {
+            return false
+        }
+        if (SCHEDULED_STORE_PACKAGES.contains(pkgName) && policyCfg.playStoreScheduleEnabled) {
             return false
         }
         if (pkgName == context.packageName ||
@@ -1164,10 +1169,12 @@ class DevicePolicyController(private val context: Context) {
                 continue
             }
 
-            if (pkgName == GALAXY_STORE_PACKAGE) {
+            if (SCHEDULED_STORE_PACKAGES.contains(pkgName)) {
                 try {
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
-                    dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
+                    val shouldSuspend = config.playStoreScheduleEnabled && !config.isPlayStoreAllowedNow()
+                    val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), shouldSuspend)
+                    if (shouldSuspend && failed.isEmpty()) suspendedCount++
                 } catch (_: Exception) {
                 }
                 continue
@@ -1572,6 +1579,10 @@ class DevicePolicyController(private val context: Context) {
             }
             return
         }
+        if (SCHEDULED_STORE_PACKAGES.contains(packageName) && cachedConfig.playStoreScheduleEnabled) {
+            enforcePlayStoreSchedulePolicy()
+            return
+        }
 
         val repo = getRepositoryIfUnlocked()
         if (packageName == context.packageName ||
@@ -1693,6 +1704,9 @@ class DevicePolicyController(private val context: Context) {
         if (packageName == SECURE_FOLDER_PACKAGE) {
             return !policyCfg.blockSecureFolder
         }
+        if (SCHEDULED_STORE_PACKAGES.contains(packageName) && policyCfg.playStoreScheduleEnabled) {
+            return policyCfg.isPlayStoreAllowedNow()
+        }
         val repo = getRepositoryIfUnlocked()
         if (packageName == context.packageName ||
             CRITICAL_SYSTEM_PACKAGES.contains(packageName) ||
@@ -1735,6 +1749,41 @@ class DevicePolicyController(private val context: Context) {
         }
 
         return false
+    }
+
+    fun enforcePlayStoreSchedulePolicy(): Boolean {
+        if (!isDeviceOwner()) return false
+        val cfg = PolicyConfigRepository.getInstance(context).getConfig()
+        val coolingOffBlocked = try {
+            StudyCoolingOffManager.getInstance(context).isCoolingOffActive()
+        } catch (_: Exception) {
+            false
+        }
+        var allOk = true
+        for (storePkg in SCHEDULED_STORE_PACKAGES) {
+            val downtimeBlocked = try {
+                DowntimeManager.isDowntimeActive(context) && !cfg.downtimeAllowedPackages.contains(storePkg)
+            } catch (_: Exception) {
+                false
+            }
+            val shouldSuspend = downtimeBlocked || coolingOffBlocked ||
+                (cfg.playStoreScheduleEnabled && !cfg.isPlayStoreAllowedNow())
+            try {
+                // Never hide stores; only suspend them so Play Services & OS update agents remain active.
+                dpm.setApplicationHidden(adminComponent, storePkg, false)
+                val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(storePkg), shouldSuspend)
+                if (failed.isNotEmpty()) {
+                    allOk = false
+                    Log.w(TAG, "Store schedule suspend rejected for $storePkg: ${failed.joinToString()}")
+                } else {
+                    Log.i(TAG, "Store schedule enforced for $storePkg: suspended=$shouldSuspend")
+                }
+            } catch (e: Exception) {
+                allOk = false
+                Log.e(TAG, "Failed to enforce store schedule policy for $storePkg", e)
+            }
+        }
+        return allOk
     }
 
     fun suspendImmediatelyIfUnauthorized(packageName: String): Boolean {
