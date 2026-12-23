@@ -157,25 +157,22 @@ class AccessibilityWatchdogService : Service() {
         try {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context, intent: Intent?) {
-                    val action = intent?.action ?: return
-                    if (action == Intent.ACTION_PACKAGE_ADDED &&
-                        intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
-                    ) {
-                        return
-                    }
-                    val pkg = intent.data?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
-                    serviceScope.launch {
-                        try {
-                            val controller = DevicePolicyController(applicationContext)
-                            if (controller.isDeviceOwner()) {
-                                controller.suspendImmediatelyIfUnauthorized(pkg)
-                                delay(150L)
-                                controller.suspendImmediatelyIfUnauthorized(pkg)
-                                delay(450L)
-                                controller.suspendImmediatelyIfUnauthorized(pkg)
+                    val pkg = intent?.data?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
+                    if (pkg == applicationContext.packageName) return
+                    val controller = DevicePolicyController(applicationContext)
+                    if (!controller.isDeviceOwner()) return
+                    // 0ms synchronous fast-suspend before launching retry coroutine (including stub updates)
+                    val suspendedNow = controller.suspendImmediatelyIfUnauthorized(pkg)
+                    if (!suspendedNow && !controller.isPackageAllowed(pkg)) {
+                        serviceScope.launch {
+                            try {
+                                for (retryDelayMs in longArrayOf(150L, 450L, 1000L)) {
+                                    delay(retryDelayMs)
+                                    if (controller.suspendImmediatelyIfUnauthorized(pkg)) break
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Dynamic package suspension error for $pkg: ${e.message}")
                             }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Dynamic package suspension error for $pkg: ${e.message}")
                         }
                     }
                 }
@@ -183,6 +180,7 @@ class AccessibilityWatchdogService : Service() {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_PACKAGE_ADDED)
                 addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
                 addDataScheme("package")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

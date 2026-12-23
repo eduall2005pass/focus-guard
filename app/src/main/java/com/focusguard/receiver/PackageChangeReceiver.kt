@@ -12,6 +12,7 @@ import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -25,12 +26,8 @@ class PackageChangeReceiver : BroadcastReceiver() {
             Intent.ACTION_PACKAGE_REPLACED,
             Intent.ACTION_PACKAGE_CHANGED -> {
                 val packageName = intent.data?.schemeSpecificPart ?: return
-                if (action == Intent.ACTION_PACKAGE_ADDED &&
-                    intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
-                ) {
-                    Log.d(TAG, "Skipping duplicate ACTION_PACKAGE_ADDED (EXTRA_REPLACING=true) for $packageName")
-                    return
-                }
+                // Do not skip EXTRA_REPLACING=true: preinstalled stub updates (e.g. from Play Store)
+                // must still be suspended immediately without waiting for another broadcast.
                 if (packageName == context.packageName) return
 
                 Log.i(TAG, "Package change detected: $action for $packageName")
@@ -123,6 +120,12 @@ class PackageChangeReceiver : BroadcastReceiver() {
                 for (packageName in packages) {
                     try {
                         controller.evaluatePackage(packageName, customAllowed)
+                        if (!controller.isPackageAllowed(packageName)) {
+                            for (retryDelayMs in longArrayOf(150L, 500L, 1200L)) {
+                                delay(retryDelayMs)
+                                if (controller.suspendImmediatelyIfUnauthorized(packageName)) break
+                            }
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to evaluate package $packageName", e)
                     }

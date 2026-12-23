@@ -223,6 +223,7 @@ class DevicePolicyController(private val context: Context) {
             // Browsers
             "com.android.chrome",
             "com.sec.android.app.sbrowser",
+            "com.sec.android.app.sbrowser.beta",
             "com.sec.android.app.sbrowser.lite",
             "org.mozilla.firefox",
             "com.opera.browser",
@@ -1761,9 +1762,14 @@ class DevicePolicyController(private val context: Context) {
                 }
             }
 
-            dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
-            Log.i(TAG, "FAST SUSPEND: Package $packageName suspended instantly (restrictedSystem=$isRestrictedSystem).")
-            true
+            val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
+            if (failed.isEmpty()) {
+                Log.i(TAG, "FAST SUSPEND: Package $packageName suspended instantly (restrictedSystem=$isRestrictedSystem).")
+                true
+            } else {
+                Log.w(TAG, "FAST SUSPEND: OS rejected suspension for $packageName (failed=${failed.joinToString()}).")
+                false
+            }
         } catch (e: Exception) {
             Log.e(TAG, "FAST SUSPEND: Failed to suspend package $packageName", e)
             false
