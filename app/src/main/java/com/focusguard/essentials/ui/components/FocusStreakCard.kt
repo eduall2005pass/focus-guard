@@ -397,6 +397,7 @@ fun FocusStreakCard(
                                 )
                                 srRepo.save(updatedSr)
                                 com.focusguard.streakreport.notifications.ReminderScheduler.scheduleStopModeEnd(context, untilMs)
+                                com.focusguard.streakreport.dangerzone.DangerZoneVibrateService.syncWithState(context)
                                 Thread {
                                     com.focusguard.dpc.DevicePolicyController(context.applicationContext)
                                         .enforceEmergencyRestrictedPolicy(true)

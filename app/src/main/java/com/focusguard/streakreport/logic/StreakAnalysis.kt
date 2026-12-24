@@ -118,6 +118,7 @@ object StreakAnalysis {
     val LABELS = mapOf(
         "bestStreak" to "Near or past your best streak",
         "urgePressure" to "Many urges handled recently",
+        "thoughtGaze" to "Many thoughts or gaze slips today",
         "sleepShort" to "Under 6 hours of sleep", "stressHigh" to "High stress", "moodLow" to "Low mood",
         "alone" to "Being alone", "lonely" to "Feeling lonely", "bored" to "Boredom", "phone" to "Nighttime phone use",
         "exam" to "Exam pressure", "exercise" to "Exercise or walking", "productive" to "Productive activity",
@@ -286,7 +287,9 @@ object StreakAnalysis {
         date: String,
         days: Map<String, String>,
         log: List<LogEntry>,
-        highrisk: List<HighRiskEntry>
+        highrisk: List<HighRiskEntry>,
+        recentThoughts: Int = 0,
+        recentGazeSlips: Int = 0
     ): Pair<Double, List<Effect>> {
         val effects = mutableListOf<Effect>()
         var p = base
@@ -321,6 +324,13 @@ object StreakAnalysis {
             intense >= 2 || yTotal >= 3 -> add("urgePressure", 0.08, yTotal)
             yTotal >= 2 || twoDayTotal >= 4 -> add("urgePressure", 0.04, twoDayTotal)
         }
+        val tgTotal = recentThoughts + recentGazeSlips
+        val tgBoost = when {
+            tgTotal >= 6 || recentThoughts >= 4 || recentGazeSlips >= 4 -> 0.07
+            tgTotal >= 3 -> 0.04
+            else -> 0.0
+        }
+        if (tgBoost > 0.0) add("thoughtGaze", tgBoost, tgTotal)
         return p to effects
     }
 
@@ -597,7 +607,9 @@ object StreakAnalysis {
 
     fun forecast(targetDate: String, checkin: Checkin?, days: Map<String, String>, observations: List<Observation>,
         log: List<LogEntry> = emptyList(),
-        highrisk: List<HighRiskEntry> = emptyList()
+        highrisk: List<HighRiskEntry> = emptyList(),
+        recentThoughts: Int = 0,
+        recentGazeSlips: Int = 0
     ): ForecastResult {
         if (parseDate(targetDate) == null || checkin == null) return ForecastResult(false, targetDate, "missing-checkin")
         val train = observations.filter { it.date < targetDate }
@@ -605,7 +617,7 @@ object StreakAnalysis {
         val prior = allFalls.filter { it < targetDate }
         val (features, cycleDay) = featuresFor(checkin, targetDate, prior)
         val fitResult = fit(train, features, targetDate)
-        val (probability, boosts) = applyBoosts(fitResult.probability, targetDate, days, log, highrisk)
+        val (probability, boosts) = applyBoosts(fitResult.probability, targetDate, days, log, highrisk, recentThoughts, recentGazeSlips)
         val fallCount = train.count { it.fall }
         val cleanCount = train.size - fallCount
         val enough = train.size >= 21 && fallCount >= 3 && cleanCount >= 7

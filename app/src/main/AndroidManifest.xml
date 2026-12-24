@@ -15,6 +15,10 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -108,6 +112,32 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Device Owner accessibility tamper-protection and self-healing watchdog" />
         </service>
+
+        <!-- Danger Zone Vibration Guard Service -->
+        <service
+            android:name=".streakreport.dangerzone.DangerZoneVibrateService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- Thought & Gaze Guard Home Screen Widget -->
+        <receiver
+            android:name=".streakreport.widget.ThoughtGazeWidgetProvider"
+            android:label="@string/thought_gaze_widget_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/thought_gaze_widget_info" />
+        </receiver>
+
+        <!-- Widget button taps: explicit intents from this app only -->
+        <receiver
+            android:name=".streakreport.widget.ThoughtGazeActionReceiver"
+            android:exported="false" />
 
         <!-- Watchdog Alarm Receiver -->
         <receiver

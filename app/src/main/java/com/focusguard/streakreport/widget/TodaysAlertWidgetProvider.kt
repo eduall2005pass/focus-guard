@@ -24,13 +24,16 @@ class TodaysAlertWidgetProvider : LiveStreakWidgetProvider() {
             val nowTime = LocalTime.now()
 
             val analysis = StreakAnalysis.analyze(data, todayStr)
+            val tg = ThoughtGazeTrackerStore.countsForDate(context, todayStr)
             val forecast = StreakAnalysis.forecast(
                 today.plusDays(1).toString(),
                 data.checkins[todayStr],
                 data.days,
                 analysis.observations,
                 data.log,
-                data.highrisk
+                data.highrisk,
+                tg.thoughts,
+                tg.gazeSlips
             )
             val alerts = StreakAnalysis.buildTodayAlerts(data, analysis, forecast, today, nowTime.hour)
             val runs = StreakAnalysis.runs(data.days, today)

@@ -10,6 +10,7 @@ import com.focusguard.accessibility.AccessibilityServiceWatcher
 import com.focusguard.accessibility.AccessibilityWatchdogService
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.streakreport.dangerzone.DangerZoneVibrateService
 import com.focusguard.essentials.data.backup.DailyBackupScheduler
 import com.focusguard.policy.DowntimeManager
 import com.focusguard.policy.DowntimeScheduler
@@ -122,6 +123,14 @@ class BootReceiver : BroadcastReceiver() {
                         if (controller.checkAndRemediateSafeMode()) {
                             Log.w(TAG, "Safe Mode intercepted! Device reboot triggered back to normal mode.")
                             return@withTimeoutOrNull
+                        }
+
+                        if (isUserUnlocked(appCtx)) {
+                            try {
+                                DangerZoneVibrateService.syncWithState(appCtx)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "DangerZone sync skipped on boot: ${e.message}")
+                            }
                         }
 
                         val customAllowed = if (isUserUnlocked(appCtx)) {

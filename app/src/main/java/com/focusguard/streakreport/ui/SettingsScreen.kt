@@ -20,6 +20,26 @@ import com.focusguard.streakreport.logic.StringsBn.t
 import com.focusguard.streakreport.model.AppData
 import com.focusguard.streakreport.model.Constants
 import com.focusguard.streakreport.model.PlanRule
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.focusguard.streakreport.dangerzone.DangerZonePrefs
+import com.focusguard.streakreport.dangerzone.DangerZoneVibrateService
+import kotlinx.coroutines.delay
 import com.focusguard.streakreport.ui.theme.*
 
 @Composable
@@ -77,6 +97,182 @@ fun SettingsScreen(
                 rowBtn(Icons.Outlined.Download, t(lang, "Export backup", "ব্যাকআপ নামান"), t(lang, "Save days and notes to a file", "দিন ও নোট ফাইলে রাখুন"), onExportBackup)
                 HorizontalDivider(color = SrLine)
                 rowBtn(Icons.Outlined.Upload, t(lang, "Import backup", "ব্যাকআপ ফিরিয়ে আনুন"), t(lang, "Restore from a file", "ফাইল থেকে ফেরত আনুন"), onImportBackup)
+            }
+        }
+
+        item {
+            val ctx = LocalContext.current
+            var dzCfg by remember { mutableStateOf(DangerZonePrefs.load(ctx)) }
+            var dzStatus by remember { mutableStateOf("") }
+            var dzLoading by remember { mutableStateOf(false) }
+            var cancelCapture by remember { mutableStateOf<(() -> Unit)?>(null) }
+            var stopActive by remember { mutableStateOf(DangerZoneVibrateService.isStopModeOrResetActiveSafe(ctx)) }
+
+            // Stop Mode and the 10-minute reset both start and expire on their own.
+            LaunchedEffect(data.recovery.stopModeUntil) {
+                while (true) {
+                    stopActive = DangerZoneVibrateService.isStopModeOrResetActiveSafe(ctx)
+                    delay(2_000L)
+                }
+            }
+            DisposableEffect(Unit) { onDispose { cancelCapture?.invoke() } }
+
+            fun lockedNow(): Boolean {
+                stopActive = DangerZoneVibrateService.isStopModeOrResetActiveSafe(ctx)
+                return stopActive
+            }
+
+            @SuppressLint("MissingPermission")
+            fun captureFreshLocation() {
+                val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: run {
+                    dzStatus = t(lang, "Location service unavailable.", "Location সার্ভিস পাওয়া যায়নি।")
+                    return
+                }
+                cancelCapture?.invoke()
+                val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                    .filter { it in lm.allProviders && lm.isProviderEnabled(it) }
+                if (providers.isEmpty()) {
+                    dzStatus = t(lang, "Turn on location and try again.", "Location চালু করে আবার চেষ্টা করুন।")
+                    return
+                }
+                dzLoading = true
+                dzStatus = t(lang, "Getting fresh GPS fix...", "নতুন GPS লোকেশন নেওয়া হচ্ছে...")
+
+                val maxAcc = DangerZonePrefs.MAX_SAVE_ACCURACY_M
+                val handler = Handler(Looper.getMainLooper())
+                var bestAcc = Float.MAX_VALUE
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        if (!location.hasAccuracy()) return
+                        bestAcc = minOf(bestAcc, location.accuracy)
+                        if (location.accuracy > maxAcc) return
+                        cancelCapture?.invoke()
+                        if (lockedNow()) return
+                        DangerZonePrefs.saveLocation(ctx, location.latitude, location.longitude, location.accuracy)
+                        dzCfg = DangerZonePrefs.load(ctx)
+                        dzStatus = t(lang, "Saved fresh fix (±${location.accuracy.toInt()}m)", "নতুন লোকেশন সেভ হয়েছে (±${location.accuracy.toInt()}m)")
+                        DangerZoneVibrateService.syncWithState(ctx)
+                    }
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                }
+                val timeout = Runnable {
+                    cancelCapture?.invoke()
+                    val got = if (bestAcc == Float.MAX_VALUE) "-" else "±${bestAcc.toInt()}m"
+                    dzStatus = t(lang, "Not saved: GPS too weak ($got, need ±${maxAcc.toInt()}m). Try near a window.", "সেভ হয়নি: GPS দুর্বল ($got, দরকার ±${maxAcc.toInt()}m)। জানালার কাছে চেষ্টা করুন।")
+                }
+                cancelCapture = {
+                    handler.removeCallbacks(timeout)
+                    lm.removeUpdates(listener)
+                    dzLoading = false
+                    cancelCapture = null
+                }
+                try {
+                    providers.forEach { lm.requestLocationUpdates(it, 1_000L, 0f, listener, Looper.getMainLooper()) }
+                    handler.postDelayed(timeout, 30_000L)
+                } catch (_: Exception) {
+                    cancelCapture?.invoke()
+                    dzStatus = t(lang, "Could not request location.", "লোকেশন চাওয়া যায়নি।")
+                }
+            }
+
+            val permLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { grants ->
+                if (grants[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+                    captureFreshLocation()
+                } else {
+                    dzStatus = t(lang, "Location permission required.", "Location permission প্রয়োজন।")
+                }
+            }
+
+            SrCardBox {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t(lang, "Danger Zone Guard (Room / Bed)", "ডেঞ্জার জোন গার্ড (রুম / বিছানা)"), fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
+                        Text(
+                            if (stopActive) t(lang, "Locked while Stop Mode is active", "Stop Mode চালু থাকায় লক আছে")
+                            else t(lang, "Vibrates only when Stop Mode ON + Screen unlocked + inside radius", "Stop Mode চালু + Screen unlocked + দূরত্বের ভেতরে হলেই vibrate করবে"),
+                            color = if (stopActive) SrRed else SrMute,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = dzCfg.enabled,
+                        enabled = !stopActive,
+                        onCheckedChange = { on ->
+                            if (!lockedNow()) {
+                                DangerZonePrefs.setEnabled(ctx, on)
+                                dzCfg = DangerZonePrefs.load(ctx)
+                                DangerZoneVibrateService.syncWithState(ctx)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = SrGreen)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(t(lang, "Safe distance radius", "সুরক্ষা দূরত্ব"), color = SrMute, fontSize = 11.5.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DangerZonePrefs.RADIUS_OPTIONS.forEach { m ->
+                        val active = dzCfg.radiusMeters == m
+                        Text(
+                            text = "${m}m",
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) SrGreen else SrMute,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) SrGreen.copy(alpha = 0.16f) else SrTile)
+                                .border(1.dp, if (active) SrGreen else SrLine, RoundedCornerShape(9.dp))
+                                .clickable(enabled = !stopActive) {
+                                    if (!lockedNow()) {
+                                        DangerZonePrefs.setRadiusMeters(ctx, m)
+                                        dzCfg = DangerZonePrefs.load(ctx)
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SrButton(
+                        if (dzLoading) t(lang, "Locating...", "খুঁজছে...") else t(lang, "Save My Room Location", "আমার রুম লোকেশন সেভ করুন"),
+                        modifier = Modifier.weight(1f),
+                        primary = true
+                    ) {
+                        if (dzLoading || lockedNow()) return@SrButton
+                        val granted = ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (granted) captureFreshLocation()
+                        else permLauncher.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }
+                    if (dzCfg.hasLocation && !stopActive) {
+                        SrButton(t(lang, "Clear", "মুছুন")) {
+                            if (!lockedNow()) {
+                                DangerZonePrefs.clearLocation(ctx)
+                                dzCfg = DangerZonePrefs.load(ctx)
+                                dzStatus = ""
+                                DangerZoneVibrateService.syncWithState(ctx)
+                            }
+                        }
+                    }
+                }
+
+                val infoText = when {
+                    dzStatus.isNotEmpty() -> dzStatus
+                    dzCfg.hasLocation -> t(lang, "Saved (±${dzCfg.accuracyMeters.toInt()}m, radius ${dzCfg.radiusMeters}m)", "সেভ করা আছে (±${dzCfg.accuracyMeters.toInt()}m, ব্যাসার্ধ ${dzCfg.radiusMeters}m)")
+                    else -> t(lang, "No location saved yet.", "এখনো লোকেশন সেভ করা হয়নি।")
+                }
+                Text(infoText, color = SrMute, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
 

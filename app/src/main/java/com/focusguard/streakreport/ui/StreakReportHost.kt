@@ -116,9 +116,13 @@ fun StreakReportHost(
     }
 
     fun updateData(transform: (AppData) -> AppData) {
+        val prevStop = data.recovery.stopModeUntil
         val next = transform(data)
         data = next
         repo.save(next)
+        if (next.recovery.stopModeUntil != prevStop || next.recovery.stopModeUntil > System.currentTimeMillis()) {
+            com.focusguard.streakreport.dangerzone.DangerZoneVibrateService.syncWithState(context)
+        }
     }
 
     val dpc = remember(context) { DevicePolicyController(context.applicationContext) }
@@ -180,13 +184,16 @@ fun StreakReportHost(
 
     val todayStr = today.toString()
     val analysis = remember(data, todayStr) { StreakAnalysis.analyze(data, todayStr) }
-    val forecast = remember(data, analysis, todayStr) {
+    var nowTime by remember { mutableStateOf(LocalTime.now()) }
+    val tgCounts = remember(todayStr, nowTime) {
+        com.focusguard.streakreport.widget.ThoughtGazeTrackerStore.countsForDate(context, todayStr)
+    }
+    val forecast = remember(data, analysis, todayStr, tgCounts) {
         val target = today.plusDays(1).toString()
-        StreakAnalysis.forecast(target, data.checkins[todayStr], data.days, analysis.observations, data.log, data.highrisk)
+        StreakAnalysis.forecast(target, data.checkins[todayStr], data.days, analysis.observations, data.log, data.highrisk, tgCounts.thoughts, tgCounts.gazeSlips)
     }
 
     // Same rule DailyEssentialsMainHost uses to open StreakReport for the 10:40 PM check-in.
-    var nowTime by remember { mutableStateOf(LocalTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
@@ -359,11 +366,13 @@ fun StreakReportHost(
                         val resetUntil = System.currentTimeMillis() + 10 * 60_000L
                         srUiPrefs.edit().putLong("urge_reset_until", resetUntil).apply()
                         ReminderScheduler.scheduleStopModeEnd(context, resetUntil)
+                        com.focusguard.streakreport.dangerzone.DangerZoneVibrateService.syncWithState(context)
                         hostScope.launch(Dispatchers.IO) { dpc.enforceEmergencyRestrictedPolicy(true) }
                         dpc.lockDeviceNow()
                     },
                     onEndResetTimer = {
                         srUiPrefs.edit().putLong("urge_reset_until", 0L).apply()
+                        com.focusguard.streakreport.dangerzone.DangerZoneVibrateService.syncWithState(context)
                         hostScope.launch(Dispatchers.IO) {
                             if (!repo.isStopModeOrResetActive()) {
                                 dpc.enforceEmergencyRestrictedPolicy(false)
