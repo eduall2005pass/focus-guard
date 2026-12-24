@@ -182,7 +182,7 @@ fun StreakReportHost(
     val analysis = remember(data, todayStr) { StreakAnalysis.analyze(data, todayStr) }
     val forecast = remember(data, analysis, todayStr) {
         val target = today.plusDays(1).toString()
-        StreakAnalysis.forecast(target, data.checkins[todayStr], data.days, analysis.observations)
+        StreakAnalysis.forecast(target, data.checkins[todayStr], data.days, analysis.observations, data.log, data.highrisk)
     }
 
     // Same rule DailyEssentialsMainHost uses to open StreakReport for the 10:40 PM check-in.

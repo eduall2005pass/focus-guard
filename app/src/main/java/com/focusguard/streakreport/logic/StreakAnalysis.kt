@@ -116,6 +116,8 @@ object StreakAnalysis {
     )
 
     val LABELS = mapOf(
+        "bestStreak" to "Near or past your best streak",
+        "urgePressure" to "Many urges handled recently",
         "sleepShort" to "Under 6 hours of sleep", "stressHigh" to "High stress", "moodLow" to "Low mood",
         "alone" to "Being alone", "lonely" to "Feeling lonely", "bored" to "Boredom", "phone" to "Nighttime phone use",
         "exam" to "Exam pressure", "exercise" to "Exercise or walking", "productive" to "Productive activity",
@@ -265,14 +267,74 @@ object StreakAnalysis {
         return FitResult(max(0.02, min(0.75, odds / (1.0 + odds))), base, effects.sortedByDescending { it.relativeRisk })
     }
 
-    private fun walkForward(observations: List<Observation>): ReliabilityResult {
+    private fun maxPriorCleanStreak(days: Map<String, String>, beforeDate: String): Int {
+        var best = 0
+        var run = 0
+        var prev: String? = null
+        for ((iso, status) in validDays(days, beforeDate).filter { it.first < beforeDate }) {
+            if (prev != null && iso != shiftDay(prev, 1)) run = 0
+            run = if (status == "c") run + 1 else 0
+            best = max(best, run)
+            prev = iso
+        }
+        return best
+    }
+
+    /** Best-streak zone and recent handled-urge pressure, added on top of the fitted probability. */
+    private fun applyBoosts(
+        base: Double,
+        date: String,
+        days: Map<String, String>,
+        log: List<LogEntry>,
+        highrisk: List<HighRiskEntry>
+    ): Pair<Double, List<Effect>> {
+        val effects = mutableListOf<Effect>()
+        var p = base
+        fun add(key: String, boost: Double, count: Int) {
+            val next = min(0.95, p + boost)
+            effects.add(Effect(key, next / p, count.toDouble(), 0.0))
+            p = next
+        }
+
+        val lastFall = validDays(days, date).filter { it.second == "x" && it.first < date }.lastOrNull()?.first
+        val cycleDay = lastFall?.let { dayDiff(it, date) }
+        val best = maxPriorCleanStreak(days, date)
+        if (cycleDay != null && best >= 3) {
+            val boost = when {
+                cycleDay >= best -> 0.12
+                cycleDay == best - 1 -> 0.07
+                best >= 5 && cycleDay == best - 2 -> 0.04
+                else -> 0.0
+            }
+            if (boost > 0) add("bestStreak", boost, best)
+        }
+
+        val yesterday = shiftDay(date, -1)
+        val lastTwo = setOf(yesterday, shiftDay(date, -2))
+        val urges = log.filter { it.type == "urge" && it.date in lastTwo }
+        val handled = highrisk.filter { it.outcome == "handled" && it.date in lastTwo }
+        val yTotal = urges.count { it.date == yesterday } + handled.count { it.date == yesterday }
+        val intense = urges.count { it.date == yesterday && (it.intensity ?: 0) >= 4 } +
+            handled.count { it.date == yesterday && (it.urge ?: 0) >= 4 }
+        val twoDayTotal = urges.size + handled.size
+        when {
+            intense >= 2 || yTotal >= 3 -> add("urgePressure", 0.08, yTotal)
+            yTotal >= 2 || twoDayTotal >= 4 -> add("urgePressure", 0.04, twoDayTotal)
+        }
+        return p to effects
+    }
+
+    private fun walkForward(
+        observations: List<Observation>,
+        adjust: (String, Double) -> Double = { _, p -> p }
+    ): ReliabilityResult {
         var model = 0.0; var baseline = 0.0; var count = 0; var falls = 0
         val start = max(8, observations.size - 90)
         for (i in start until observations.size) {
             val sample = observations[i]
             val res = fit(observations.subList(0, i), sample.features, sample.date)
             val actual = if (sample.fall) 1.0 else 0.0
-            model += (res.probability - actual).pow(2)
+            model += (adjust(sample.date, res.probability) - actual).pow(2)
             baseline += (res.baseline - actual).pow(2)
             count++
             if (sample.fall) falls++
@@ -533,27 +595,33 @@ object StreakAnalysis {
         )
     }
 
-    fun forecast(targetDate: String, checkin: Checkin?, days: Map<String, String>, observations: List<Observation>): ForecastResult {
+    fun forecast(targetDate: String, checkin: Checkin?, days: Map<String, String>, observations: List<Observation>,
+        log: List<LogEntry> = emptyList(),
+        highrisk: List<HighRiskEntry> = emptyList()
+    ): ForecastResult {
         if (parseDate(targetDate) == null || checkin == null) return ForecastResult(false, targetDate, "missing-checkin")
         val train = observations.filter { it.date < targetDate }
         val allFalls = validDays(days, targetDate).filter { it.second == "x" }.map { it.first }
         val prior = allFalls.filter { it < targetDate }
         val (features, cycleDay) = featuresFor(checkin, targetDate, prior)
         val fitResult = fit(train, features, targetDate)
+        val (probability, boosts) = applyBoosts(fitResult.probability, targetDate, days, log, highrisk)
         val fallCount = train.count { it.fall }
         val cleanCount = train.size - fallCount
         val enough = train.size >= 21 && fallCount >= 3 && cleanCount >= 7
         val level = when {
             !enough -> "insufficient"
-            fitResult.probability >= 0.35 -> "high"
-            fitResult.probability >= 0.18 -> "moderate"
+            // At or past the best streak is always shown as high risk
+            boosts.any { it.key == "bestStreak" && cycleDay != null && cycleDay >= it.exposed } -> "high"
+            probability >= 0.35 -> "high"
+            probability >= 0.18 -> "moderate"
             else -> "low"
         }
         return ForecastResult(
             enough, targetDate, if (enough) "" else "insufficient-sample",
-            fitResult.probability, fitResult.baseline, fitResult.effects,
+            probability, fitResult.baseline, boosts + fitResult.effects,
             train.size, fallCount, cleanCount, cycleDay, level,
-            walkForward(observations), features
+            walkForward(observations) { date, p -> applyBoosts(p, date, days, log, highrisk).first }, features
         )
     }
 

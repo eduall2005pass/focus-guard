@@ -28,7 +28,9 @@ class TodaysAlertWidgetProvider : LiveStreakWidgetProvider() {
                 today.plusDays(1).toString(),
                 data.checkins[todayStr],
                 data.days,
-                analysis.observations
+                analysis.observations,
+                data.log,
+                data.highrisk
             )
             val alerts = StreakAnalysis.buildTodayAlerts(data, analysis, forecast, today, nowTime.hour)
             val runs = StreakAnalysis.runs(data.days, today)
