@@ -13,4 +13,6 @@
     <string name="telegram_study_widget_title">Telegram Study</string>
     <string name="telegram_study_widget_subtitle">Open guarded Telegram</string>
     <string name="telegram_study_widget_desc">Quick launch for Telegram Study</string>
+    <string name="thought_gaze_widget_name">Thought &amp; Gaze Guard</string>
+    <string name="thought_gaze_widget_desc">One-tap daily counter with undo for bad thoughts, gaze slips, and resisted moments.</string>
 </resources>

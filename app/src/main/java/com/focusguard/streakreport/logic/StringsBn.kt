@@ -4,6 +4,7 @@ object StringsBn {
     fun t(lang: String, en: String, bn: String): String = if (lang == "bn") bn else en
 
     private val BNT = mapOf(
+        "Many thoughts or gaze slips today" to "আজ অনেক বাজে চিন্তা বা নজর-স্লিপ",
         "Urge help" to "সাহায্য",
         "Current streak" to "চলমান স্ট্রিক",
         "days" to "দিন",
