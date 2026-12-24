@@ -16,7 +16,6 @@ html.focus-guard-study-mode #column-left #search-container,
 html.focus-guard-study-mode #column-left .sidebar-tools-button,
 html.focus-guard-study-mode #column-left #new-menu,
 html.focus-guard-study-mode .folders-sidebar__menu-button,
-html.focus-guard-study-mode #column-right,
 html.focus-guard-study-mode .stories-list,
 html.focus-guard-study-mode .stories-viewer,
 html.focus-guard-study-mode .global-search,
@@ -27,7 +26,6 @@ html.focus-guard-study-mode .chat-input-container,
 html.focus-guard-study-mode .chat-input-wrapper,
 html.focus-guard-study-mode .btn-call,
 html.focus-guard-study-mode .btn-videocall,
-html.focus-guard-study-mode [data-testid='chat-input'],
-html.focus-guard-study-mode [data-testid='right-column'] {
+html.focus-guard-study-mode [data-testid='chat-input'] {
   display: none !important;
 }
