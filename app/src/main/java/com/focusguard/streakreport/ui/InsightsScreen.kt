@@ -155,6 +155,11 @@ fun InsightsScreen(
             }
         }
 
+        // 1b. Candlestick trend: relapsed days red, handled-only days green
+        item {
+            RelapsedDaysCandlestickCard(data = data, lang = lang, locale = locale)
+        }
+
         // 2. Recovery Analytics
         item {
             fun f1(v: Double?): String = v?.let { "%.1f/5".format(it) } ?: "–"
@@ -634,6 +639,259 @@ fun InsightsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text("$m", color = if (on) SrGreen else SrMute, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+private enum class CandleFilter { ALL, RELAPSED, HANDLED }
+
+private data class CandleEvent(val minutesOfDay: Int?, val timeLabel: String, val isFail: Boolean, val intensity: Int?)
+
+private data class RelapseDayCandle(
+    val date: LocalDate,
+    val isoDate: String,
+    val isRelapsed: Boolean,
+    val streakDay: Int?,
+    val resistCount: Int,
+    val failCount: Int,
+    val events: List<CandleEvent>,
+    val lowMin: Int?,
+    val highMin: Int?,
+    val openMin: Int?,
+    val closeMin: Int?
+)
+
+private fun parseMinutesOfDay(timeRaw: String, fallbackHour: Int? = null): Int? {
+    val match = Regex("""^(\d{1,2}):(\d{2})""").find(timeRaw.trim())
+    if (match != null) {
+        val h = match.groupValues[1].toIntOrNull() ?: return null
+        val m = match.groupValues[2].toIntOrNull() ?: return null
+        if (h in 0..23 && m in 0..59) return h * 60 + m
+    }
+    // A mistyped time such as "06:4p" still gives the hour
+    val hour = Regex("""^(\d{1,2}):""").find(timeRaw.trim())?.groupValues?.get(1)?.toIntOrNull() ?: fallbackHour
+    return hour?.takeIf { it in 0..23 }?.let { it * 60 }
+}
+
+private fun formatMinutesLabel(min: Int): String =
+    "%02d:%02d".format((min / 60).coerceIn(0, 23), (min % 60).coerceIn(0, 59))
+
+private fun buildRelapseDayCandles(data: AppData): Pair<List<RelapseDayCandle>, Int> {
+    val streakDays = mutableMapOf<String, Int>()
+    var run = 0
+    var best = 0
+    data.days.toSortedMap().forEach { (iso, status) ->
+        if (status == "c") {
+            run++
+            streakDays[iso] = run
+            best = maxOf(best, run)
+        } else {
+            streakDays[iso] = run + 1
+            run = 0
+        }
+    }
+    val relapsedIsoDates = linkedSetOf<String>()
+    data.days.forEach { (iso, status) -> if (status == "x") relapsedIsoDates.add(iso) }
+    data.log.forEach { relapsedIsoDates.add(it.date) }
+    data.highrisk.forEach { relapsedIsoDates.add(it.date) }
+
+    val logsByDate = data.log.groupBy { it.date }
+    val hrByDate = data.highrisk.groupBy { it.date }
+
+    val result = relapsedIsoDates.mapNotNull { iso ->
+        val date = try { LocalDate.parse(iso) } catch (_: Exception) { return@mapNotNull null }
+        val events = mutableListOf<CandleEvent>()
+        var resist = 0
+        var fail = 0
+
+        fun addEvent(min: Int?, isFail: Boolean, intensity: Int?) {
+            if (isFail) fail++ else resist++
+            events.add(CandleEvent(min, min?.let { formatMinutesLabel(it) } ?: "—", isFail, intensity))
+        }
+        logsByDate[iso].orEmpty().forEach { addEvent(parseMinutesOfDay(it.time), it.type == "fall", it.intensity) }
+        hrByDate[iso].orEmpty().forEach { addEvent(parseMinutesOfDay(it.time, it.hour), it.outcome == "happened", it.urge) }
+        val relapsed = fail > 0 || data.days[iso] == "x"
+        if (!relapsed && resist == 0) return@mapNotNull null
+
+        val sorted = events.sortedWith(compareBy<CandleEvent> { it.minutesOfDay ?: 1441 }.thenBy { if (it.isFail) 1 else 0 })
+        val timed = sorted.mapNotNull { it.minutesOfDay }
+        val low = timed.minOrNull()
+        val high = timed.maxOrNull()
+        val open = if (relapsed) sorted.firstOrNull { !it.isFail && it.minutesOfDay != null }?.minutesOfDay ?: low else low
+        val close = if (relapsed) sorted.lastOrNull { it.isFail && it.minutesOfDay != null }?.minutesOfDay ?: high else high
+
+        RelapseDayCandle(date, iso, relapsed, streakDays[iso], resist, if (relapsed) maxOf(fail, 1) else 0, sorted, low, high, open, close)
+    }.sortedBy { it.date }
+    return result to best
+}
+
+@Composable
+private fun RelapsedDaysCandlestickCard(data: AppData, lang: String, locale: Locale) {
+    val (allCandles, best) = remember(data.days, data.log, data.highrisk) { buildRelapseDayCandles(data) }
+    var filter by remember { mutableStateOf(CandleFilter.ALL) }
+    val candles = remember(allCandles, filter) {
+        allCandles.filter { filter == CandleFilter.ALL || it.isRelapsed == (filter == CandleFilter.RELAPSED) }
+    }
+    var selectedIso by remember(candles) { mutableStateOf(candles.lastOrNull()?.isoDate) }
+    val selected = candles.firstOrNull { it.isoDate == selectedIso } ?: candles.lastOrNull()
+    val dateFmt = remember(locale) { DateTimeFormatter.ofPattern("d MMM", locale) }
+
+    SrCardBox {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(t(lang, "Candlestick trend", "ক্যান্ডেলস্টিক ট্রেন্ড"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            if (best > 0) SrPill("${t(lang, "Best", "সেরা")}: ${best}d", SrGreen)
+        }
+        Text(
+            t(lang, "Green = handled-only day · Red = relapsed day · Time axis 00:00–24:00",
+                "সবুজ = শুধু সামলানো দিন · লাল = রিল্যাপ্স দিন · সময় 00:00–24:00"),
+            color = SrMute, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
+        )
+
+        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                Triple(CandleFilter.ALL, t(lang, "All", "সব"), SrText),
+                Triple(CandleFilter.RELAPSED, t(lang, "Relapsed", "রিল্যাপ্স"), SrRed),
+                Triple(CandleFilter.HANDLED, t(lang, "Handled", "সামলানো"), SrGreen)
+            ).forEach { (f, label, accent) ->
+                Box(Modifier.clickable { filter = f }.padding(vertical = 6.dp)) {
+                    SrPill(label, if (filter == f) accent else SrMute)
+                }
+            }
+        }
+
+        if (candles.isEmpty()) {
+            Text(t(lang, "No matching days recorded yet.", "এখনো কোনো মিল থাকা দিন নেই।"), color = SrMute, fontSize = 12.5.sp)
+        } else {
+            val chartHeight = 164.dp
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                // Y-axis labels, aligned with the canvas
+                Column(
+                    modifier = Modifier.padding(top = 4.dp, end = 6.dp).height(chartHeight - 18.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf("24:00", "18:00", "12:00", "06:00", "00:00").forEach { Text(it, color = SrMute, fontSize = 10.sp) }
+                }
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    candles.forEach { candle ->
+                        val isSelected = candle.isoDate == selected?.isoDate
+                        val candleColor = if (candle.isRelapsed) SrRed else SrGreen
+                        Column(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) SrTile else Color.Transparent)
+                                .border(
+                                    width = if (isSelected) 1.dp else 0.dp,
+                                    color = if (isSelected) candleColor.copy(alpha = 0.5f) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { selectedIso = candle.isoDate }
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Canvas(modifier = Modifier.width(36.dp).height(chartHeight - 18.dp)) {
+                                val w = size.width
+                                val h = size.height
+                                val cx = w / 2f
+                                listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                    drawLine(SrLine.copy(alpha = 0.55f), Offset(0f, h * frac), Offset(w, h * frac), strokeWidth = 1f)
+                                }
+                                fun minToY(min: Int): Float = h - (min.coerceIn(0, 1440) / 1440f) * h
+
+                                val low = candle.lowMin
+                                val high = candle.highMin
+                                if (low != null && high != null) {
+                                    drawLine(candleColor.copy(alpha = 0.75f), Offset(cx, minToY(high)), Offset(cx, minToY(low)), strokeWidth = 3f)
+                                    val o = candle.openMin ?: low
+                                    val c = candle.closeMin ?: high
+                                    val bodyTop = minOf(minToY(o), minToY(c))
+                                    val bodyH = maxOf(10f, maxOf(minToY(o), minToY(c)) - bodyTop)
+                                    drawRoundRect(
+                                        color = candleColor.copy(alpha = 0.85f),
+                                        topLeft = Offset(cx - 8f, bodyTop),
+                                        size = Size(16f, bodyH),
+                                        cornerRadius = CornerRadius(4f, 4f)
+                                    )
+                                    candle.events.forEach { ev ->
+                                        val m = ev.minutesOfDay ?: return@forEach
+                                        drawCircle(
+                                            color = if (ev.isFail) SrRed else SrGreen,
+                                            radius = if (ev.isFail) 5.5f else 4.5f,
+                                            center = Offset(cx, minToY(m))
+                                        )
+                                    }
+                                } else {
+                                    drawRoundRect(
+                                        color = candleColor.copy(alpha = 0.45f),
+                                        topLeft = Offset(cx - 7f, h - 14f),
+                                        size = Size(14f, 12f),
+                                        cornerRadius = CornerRadius(3f, 3f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                candle.date.format(dateFmt),
+                                color = if (isSelected) SrText else SrMute,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("● ${t(lang, "Resist", "সামলেছি")}", color = SrGreen, fontSize = 11.5.sp)
+                Text("● ${t(lang, "Fail", "রিল্যাপ্স")}", color = SrRed, fontSize = 11.5.sp)
+                Text("│ ${t(lang, "Time window", "সময়ের বিস্তার")}", color = SrMute, fontSize = 11.5.sp)
+            }
+
+            if (selected != null) {
+                HorizontalDivider(color = SrLine, modifier = Modifier.padding(vertical = 10.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SrTile).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(selected.date.format(DateTimeFormatter.ofPattern("d MMM yyyy", locale)), fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = SrText)
+                        Text("${selected.resistCount} ${t(lang, "resist", "সামলানো")} · ${selected.failCount} ${t(lang, "fail", "রিল্যাপ্স")}", fontSize = 12.sp, color = SrMute)
+                    }
+                    val windowLabel = if (selected.lowMin != null && selected.highMin != null) {
+                        "${formatMinutesLabel(selected.lowMin)} → ${formatMinutesLabel(selected.highMin)}"
+                    } else {
+                        t(lang, "No exact timestamps logged", "নির্দিষ্ট সময় লগ করা হয়নি")
+                    }
+                    Text("${t(lang, "Window:", "সময়ের পরিসর:")} $windowLabel", color = SrMute, fontSize = 12.sp)
+                    selected.streakDay?.let { d ->
+                        val risky = best >= 3 && d >= best - 1
+                        val suffix = if (risky) " · ${t(lang, "Best-streak risk zone", "সেরা স্ট্রিক ঝুঁকি জোন")}" else ""
+                        Text("${t(lang, "Streak day", "স্ট্রিক দিন")}: $d$suffix", color = if (risky) SrRed else SrMute, fontSize = 11.5.sp)
+                    }
+                    if (selected.events.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            selected.events.forEach { ev ->
+                                val chipColor = if (ev.isFail) SrRed else SrGreen
+                                Text(
+                                    "${ev.timeLabel} ${if (ev.isFail) t(lang, "Fail", "ফেইল") else t(lang, "Resist", "সামলানো")}${ev.intensity?.let { " (I$it)" } ?: ""}",
+                                    color = chipColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(chipColor.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
