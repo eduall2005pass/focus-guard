@@ -84,7 +84,7 @@ object TelegramWebKGuard {
   var lastToastAt = 0;
 
   var GUARD_CSS = [
-    /* 1. Hide BOTH Global Search (#column-left) AND In-Group/Chat/Channel Search */
+    /* 1. Hide Global Search (#column-left) only; search inside an opened chat stays usable */
     '#column-left .sidebar-header .input-search,',
     '#column-left .main-search-sidebar-header .input-search,',
     '#column-left .input-search,',
@@ -98,15 +98,7 @@ object TelegramWebKGuard {
     '#column-left .search-super-tab-channels,',
     '#column-left .search-super-tab-apps,',
     '#column-left .search-super-tab-posts,',
-    '#folders-container .input-search,',
-    '#column-center .chat-search,',
-    '#column-center .chat-search-top,',
-    '#column-center .topbar-search-container,',
-    '#column-center .btn-search-toggle,',
-    '#column-center .chat-utils .tgico-search,',
-    '#column-center .input-search,',
-    '#column-right .input-search,',
-    '#column-right .search-container {',
+    '#folders-container .input-search {',
     '  display: none !important;',
     '  visibility: hidden !important;',
     '  pointer-events: none !important;',
@@ -246,9 +238,6 @@ object TelegramWebKGuard {
   function isGlobalSearchElement(el) {
     if (!el || !el.closest) return false;
     if (isAuthElement(el)) return false;
-    if (el.closest('#column-center .chat-search, #column-center .chat-search-top, #column-center .topbar-search-container, #column-center .btn-search-toggle, #column-center .input-search, #column-right .input-search, #column-right .search-container')) {
-      return true;
-    }
     if (el.closest('#column-left #search-container')) return true;
     var leftCol = el.closest('#column-left');
     if (!leftCol) return false;
@@ -544,7 +533,7 @@ object TelegramWebKGuard {
     ensureStyle();
 
     /* Blur and clear any global search input inside #column-left */
-    var leftInputs = document.querySelectorAll('#column-left .input-search-input, #column-left .input-search input, #column-left #search-container input, #column-center .chat-search input, #column-center .topbar-search-container input, #column-right .input-search input');
+    var leftInputs = document.querySelectorAll('#column-left .input-search-input, #column-left .input-search input, #column-left #search-container input');
     for (var i = 0; i < leftInputs.length; i++) {
       var inp = leftInputs[i];
       if (inp.value) {
