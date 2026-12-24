@@ -139,8 +139,9 @@ class MediaStoreBackupStorage(private val context: Context) {
 
         fun isValidStreakReportJson(raw: String): Boolean = runCatching {
             val root = JSONObject(raw)
-            root.has("days") && root.optJSONObject("days") != null &&
-                root.has("cfg") && root.optJSONObject("cfg") != null
+            // The exporter writes settings flat ("plans", "acts", "letter") with no "cfg" object.
+            root.optJSONObject("days") != null &&
+                (root.optJSONArray("log") != null || root.optJSONObject("cfg") != null)
         }.getOrDefault(false)
     }
 }
