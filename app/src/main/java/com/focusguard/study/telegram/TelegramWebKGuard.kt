@@ -529,8 +529,28 @@ object TelegramWebKGuard {
     }
   }
 
+  /* The bundled study-mode stylesheet hides the whole details panel, which shows as a blank
+     screen. Strip those selectors at runtime so a cached copy of the stylesheet cannot bring it back. */
+  function unhideDetailsPanel() {
+    var sheets = document.styleSheets || [];
+    for (var s = 0; s < sheets.length; s++) {
+      var rules = null;
+      try { rules = sheets[s].cssRules; } catch (e) {}
+      if (!rules) continue;
+      for (var r = 0; r < rules.length; r++) {
+        var sel = rules[r].selectorText;
+        if (!sel || sel.indexOf('focus-guard-study-mode #column-right') === -1) continue;
+        var kept = sel.split(',').filter(function (part) {
+          return part.indexOf('#column-right') === -1 && part.indexOf('right-column') === -1;
+        });
+        if (kept.length) rules[r].selectorText = kept.join(',');
+      }
+    }
+  }
+
   function enforce() {
     ensureStyle();
+    unhideDetailsPanel();
 
     /* Blur and clear any global search input inside #column-left */
     var leftInputs = document.querySelectorAll('#column-left .input-search-input, #column-left .input-search input, #column-left #search-container input');
