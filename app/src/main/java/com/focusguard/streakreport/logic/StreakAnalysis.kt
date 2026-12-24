@@ -611,6 +611,8 @@ object StreakAnalysis {
         val enough = train.size >= 21 && fallCount >= 3 && cleanCount >= 7
         val level = when {
             !enough -> "insufficient"
+            // At or past the best streak is always shown as high risk
+            boosts.any { it.key == "bestStreak" && cycleDay != null && cycleDay >= it.exposed } -> "high"
             probability >= 0.35 -> "high"
             probability >= 0.18 -> "moderate"
             else -> "low"
