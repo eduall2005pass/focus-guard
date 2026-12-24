@@ -66,6 +66,12 @@ class DailyLocalBackupTest {
     }
 
     @Test
+    fun acceptsTheShapeStreakRepositoryExports() {
+        val exported = """{"days":{},"log":[],"checkins":{},"predictions":{},"highrisk":[],"recovery":{},"rests":[],"returns":[],"plans":[]}"""
+        assertTrue(MediaStoreBackupStorage.isValidStreakReportJson(exported))
+    }
+
+    @Test
     fun blocksRestoreOnlyWhenLocalDataIsNewerAndNotForced() {
         assertTrue(LocalAutoBackupManager.shouldBlockRestore(200L, 100L, false))
         assertFalse(LocalAutoBackupManager.shouldBlockRestore(100L, 100L, false))
