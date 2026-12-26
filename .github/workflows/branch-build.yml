@@ -42,16 +42,7 @@ jobs:
           echo "FG_KEYSTORE_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Build debug APK
-        shell: bash
-        run: |
-          set +e
-          ./gradlew assembleDebug --no-daemon > build.log 2>&1
-          rc=$?
-          if [ $rc -ne 0 ]; then
-            msg=$(grep -E "^e: |FAILED|Test.*Error|Exception:|What went wrong|^    " -A1 build.log | head -n 80 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-            echo "::error title=gradle::$msg"
-          fi
-          exit $rc
+        run: ./gradlew assembleDebug --no-daemon
 
       - name: Verify APK signing certificate
         run: |
@@ -90,16 +81,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests
-        shell: bash
-        run: |
-          set +e
-          ./gradlew testDebugUnitTest --no-daemon > build.log 2>&1
-          rc=$?
-          if [ $rc -ne 0 ]; then
-            msg=$(grep -E "^e: |FAILED|Test.*Error|Exception:|What went wrong|^    " -A1 build.log | head -n 80 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-            echo "::error title=gradle::$msg"
-          fi
-          exit $rc
+        run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Upload test reports on failure
         if: failure()
