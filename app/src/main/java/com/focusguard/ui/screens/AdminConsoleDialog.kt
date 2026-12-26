@@ -620,6 +620,53 @@ private fun AppsAndInstallsTab(
             }
         }
 
+        if (draft.blockedOverrides.isNotEmpty()) {
+            item(key = "saved_blocked_apps") {
+                AdminCard(title = "Saved Blocked Apps (${draft.blockedOverrides.size})") {
+                    Text(
+                        text = "Apps listed here are uninstalled automatically if installed again. " +
+                            "Remove an entry, then save, to stop that.",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                    draft.blockedOverrides.sorted().forEach { pkg ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = scannedApps.firstOrNull { it.packageName == pkg }?.label ?: pkg,
+                                color = TextPrimary,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Remove",
+                                color = GuardGreenText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable { onUpdate(draft.copy(blockedOverrides = draft.blockedOverrides - pkg)) }
+                                    .padding(8.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Clear all",
+                        color = GuardGreenText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { onUpdate(draft.copy(blockedOverrides = emptySet())) }
+                            .padding(vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
         item(key = "app_search_bar") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
