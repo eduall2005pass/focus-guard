@@ -22,6 +22,7 @@ import android.widget.Toast
 import com.focusguard.accessibility.AccessibilityWatchdogService
 import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
+import com.focusguard.accessibility.SpinBrowserGuard
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.data.repository.ApprovedAppRegistry
 import com.focusguard.data.repository.BaselineInventoryManager
@@ -330,6 +331,18 @@ class DevicePolicyController(private val context: Context) {
             "com.greentech.quran",
             "com.quran.labs.androidquran"
         )
+    }
+
+    fun ensureSpinBrowserUninstallBlocked() {
+        if (!isDeviceOwner()) return
+        try {
+            if (!dpm.isUninstallBlocked(adminComponent, SpinBrowserGuard.SPIN_BROWSER_PACKAGE)) {
+                dpm.setUninstallBlocked(adminComponent, SpinBrowserGuard.SPIN_BROWSER_PACKAGE, true)
+                Log.i(TAG, "Blocked uninstall for SPIN Safe Browser.")
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not block uninstall for SPIN Safe Browser: ${e.message}")
+        }
     }
 
     fun isDeviceOwner(): Boolean {
@@ -944,6 +957,14 @@ class DevicePolicyController(private val context: Context) {
             errors.add("Failed to lock uninstall for Focus Guard: ${e.message}")
         }
 
+        // Prevent uninstalling SPIN Safe Browser (default study browser) when installed
+        try {
+            dpm.setUninstallBlocked(adminComponent, SpinBrowserGuard.SPIN_BROWSER_PACKAGE, true)
+            protectedCount++
+        } catch (e: Exception) {
+            Log.d(TAG, "SPIN Safe Browser uninstall lock skipped: ${e.message}")
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 dpm.setUserControlDisabledPackages(adminComponent, listOf(context.packageName))
@@ -1163,7 +1184,7 @@ class DevicePolicyController(private val context: Context) {
                 try {
                     dpm.setApplicationHidden(adminComponent, pkgName, false)
                     dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), false)
-                    dpm.setUninstallBlocked(adminComponent, pkgName, pkgName == context.packageName)
+                    dpm.setUninstallBlocked(adminComponent, pkgName, pkgName == context.packageName || pkgName == SpinBrowserGuard.SPIN_BROWSER_PACKAGE)
                     if (pkgName == context.packageName) protectedCount++
                 } catch (_: Exception) {
                 }
@@ -1246,7 +1267,7 @@ class DevicePolicyController(private val context: Context) {
                     }
                     val limitExceeded = appUsageLimitManager.isPackageLimitExceeded(pkgName)
                     dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), limitExceeded)
-                    dpm.setUninstallBlocked(adminComponent, pkgName, false)
+                    dpm.setUninstallBlocked(adminComponent, pkgName, pkgName == SpinBrowserGuard.SPIN_BROWSER_PACKAGE)
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not unhide allowed app $pkgName: ${e.message}")
                 }
