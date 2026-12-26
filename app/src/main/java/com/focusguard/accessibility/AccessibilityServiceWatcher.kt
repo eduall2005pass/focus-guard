@@ -177,8 +177,18 @@ class AccessibilityServiceWatcher(
                     Settings.Secure.ACCESSIBILITY_ENABLED,
                     1
                 )
-                Log.i("FocusGuard_Watcher", "Auto-restored Focus Guard Accessibility Service.")
-                RestoreOutcome.RESTORED_FROM_DISABLED
+                val isUserUnlocked = try {
+                    context.getSystemService(android.os.UserManager::class.java)?.isUserUnlocked ?: true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!isUserUnlocked) {
+                    Log.i("FocusGuard_Watcher", "Auto-restored Focus Guard Accessibility Service during Direct Boot (no tamper strike).")
+                    RestoreOutcome.REBOUND_ONLY
+                } else {
+                    Log.i("FocusGuard_Watcher", "Auto-restored Focus Guard Accessibility Service.")
+                    RestoreOutcome.RESTORED_FROM_DISABLED
+                }
             } catch (e: Exception) {
                 Log.w("FocusGuard_Watcher", "Error ensuring accessibility: ${e.message}")
                 RestoreOutcome.NONE

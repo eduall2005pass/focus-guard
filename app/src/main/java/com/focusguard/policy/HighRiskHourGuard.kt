@@ -43,10 +43,19 @@ object HighRiskHourGuard {
         if (!prefsMigrated) {
             synchronized(this) {
                 if (!prefsMigrated) {
-                    try {
-                        dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
-                    } catch (_: Exception) {}
-                    prefsMigrated = true
+                    val unlocked = try {
+                        appCtx.getSystemService(android.os.UserManager::class.java)?.isUserUnlocked ?: true
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (unlocked) {
+                        try {
+                            dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
+                            prefsMigrated = true
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Deferred SharedPreferences migration for $PREFS_NAME: ${e.message}")
+                        }
+                    }
                 }
             }
         }

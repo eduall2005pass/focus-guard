@@ -103,10 +103,12 @@ fun SettingsScreen(
 
         item {
             val ctx = LocalContext.current
-            LaunchedEffect(Unit) { HighRiskHourGuard.ensureLoaded(ctx) }
-            val highRiskEnabled = HighRiskHourGuard.isEnabled()
-            val lockedHours = remember(highRiskEnabled) {
-                HighRiskHourGuard.getLockedHours().sorted()
+            var highRiskEnabled by remember { mutableStateOf(HighRiskHourGuard.isEnabled()) }
+            var lockedHours by remember { mutableStateOf(HighRiskHourGuard.getLockedHours().sorted()) }
+            LaunchedEffect(Unit) {
+                HighRiskHourGuard.ensureLoaded(ctx)
+                highRiskEnabled = HighRiskHourGuard.isEnabled()
+                lockedHours = HighRiskHourGuard.getLockedHours().sorted()
             }
             SrCardBox(modifier = Modifier) {
                 Row(

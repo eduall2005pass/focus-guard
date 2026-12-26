@@ -83,11 +83,18 @@ class DevicePolicyController(private val context: Context) {
             if (parentalPrefsMigrated) return
             synchronized(parentalPrefsMigrationLock) {
                 if (parentalPrefsMigrated) return
+                val unlocked = try {
+                    appCtx.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!unlocked) return
                 try {
                     dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_PARENTAL_CONTROL)
-                } catch (_: Exception) {
+                    parentalPrefsMigrated = true
+                } catch (e: Exception) {
+                    Log.w(TAG, "Deferred SharedPreferences migration for $PREFS_PARENTAL_CONTROL: ${e.message}")
                 }
-                parentalPrefsMigrated = true
             }
         }
         const val KAHF_GUARD_DNS_HOST = "high.kahfguard.com"
@@ -419,7 +426,8 @@ class DevicePolicyController(private val context: Context) {
     private fun isPackageCurrentlySuspended(pkg: String, defaultOnError: Boolean = false): Boolean {
         return try {
             dpm.isPackageSuspended(adminComponent, pkg)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "isPackageSuspended check failed for $pkg (fallback=$defaultOnError): ${e.message}")
             defaultOnError
         }
     }

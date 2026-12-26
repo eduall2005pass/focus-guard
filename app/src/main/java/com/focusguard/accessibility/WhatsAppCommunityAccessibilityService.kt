@@ -2119,8 +2119,13 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(limitCheckRunnable)
         try {
-            limitCheckExecutor.shutdownNow()
-        } catch (_: Exception) {}
+            limitCheckExecutor.shutdown()
+            if (!limitCheckExecutor.awaitTermination(200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                limitCheckExecutor.shutdownNow()
+            }
+        } catch (_: Exception) {
+            try { limitCheckExecutor.shutdownNow() } catch (_: Exception) {}
+        }
         appUsageLimitManager?.onAppBackgrounded()
         AccessibilityServiceWatcher.startGlobal(applicationContext)
         try {

@@ -40,11 +40,18 @@ class AppUsageLimitManager(private val context: Context) {
             if (prefsMigrated) return
             synchronized(stateLock) {
                 if (prefsMigrated) return
+                val unlocked = try {
+                    appCtx.getSystemService(android.os.UserManager::class.java)?.isUserUnlocked ?: true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!unlocked) return
                 try {
                     dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
-                } catch (_: Exception) {
+                    prefsMigrated = true
+                } catch (e: Exception) {
+                    Log.w(TAG, "Deferred SharedPreferences migration for $PREFS_NAME: ${e.message}")
                 }
-                prefsMigrated = true
             }
         }
 
