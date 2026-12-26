@@ -1,7 +1,7 @@
-package com.focusguard.filter
+package com.focusguard.study
 
-import com.focusguard.filter.CoolingOffEvent
-import com.focusguard.filter.CoolingOffManager
+import com.focusguard.study.filter.CoolingOffEvent
+import com.focusguard.study.filter.StudyCoolingOffManager
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -14,7 +14,7 @@ class CoolingOffVerificationTest {
 
     @Test
     fun testInitialState() {
-        val manager = CoolingOffManager(customStorageDir = tempFolder.root)
+        val manager = StudyCoolingOffManager(customStorageDir = tempFolder.root)
         assertFalse(manager.isCoolingOffActive())
         assertEquals(0L, manager.getRemainingMillis())
         assertEquals(0, manager.getRecentAttemptsCount())
@@ -22,7 +22,7 @@ class CoolingOffVerificationTest {
 
     @Test
     fun testWarningsBelowThreshold() {
-        val manager = CoolingOffManager(customStorageDir = tempFolder.root)
+        val manager = StudyCoolingOffManager(customStorageDir = tempFolder.root)
 
         for (i in 1..9) {
             val event = manager.recordViolation("test_violation_$i")
@@ -37,7 +37,7 @@ class CoolingOffVerificationTest {
 
     @Test
     fun testTriggerAtTenthAttempt() {
-        val manager = CoolingOffManager(customStorageDir = tempFolder.root)
+        val manager = StudyCoolingOffManager(customStorageDir = tempFolder.root)
 
         for (i in 1..9) {
             manager.recordViolation("violation_$i")
@@ -55,7 +55,7 @@ class CoolingOffVerificationTest {
 
     @Test
     fun testRepeatTriggerEscalationToOneHour() {
-        val manager = CoolingOffManager(customStorageDir = tempFolder.root)
+        val manager = StudyCoolingOffManager(customStorageDir = tempFolder.root)
 
         // 1st trigger -> 30 mins
         for (i in 1..10) {
@@ -82,7 +82,7 @@ class CoolingOffVerificationTest {
     @Test
     fun testPersistenceAcrossInstances() {
         val dir = tempFolder.root
-        val manager1 = CoolingOffManager(customStorageDir = dir)
+        val manager1 = StudyCoolingOffManager(customStorageDir = dir)
 
         for (i in 1..10) {
             manager1.recordViolation("v_$i")
@@ -90,7 +90,7 @@ class CoolingOffVerificationTest {
         assertTrue(manager1.isCoolingOffActive())
 
         // Second instance reading the same directory (simulating app restart / reboot)
-        val manager2 = CoolingOffManager(customStorageDir = dir)
+        val manager2 = StudyCoolingOffManager(customStorageDir = dir)
         assertTrue("Active lockout must survive restart", manager2.isCoolingOffActive())
         assertTrue(manager2.getRemainingMillis() > 25 * 60 * 1000L)
 
@@ -99,7 +99,7 @@ class CoolingOffVerificationTest {
         assertFalse(manager2.isCoolingOffActive())
 
         // Third instance after unlock
-        val manager3 = CoolingOffManager(customStorageDir = dir)
+        val manager3 = StudyCoolingOffManager(customStorageDir = dir)
         assertFalse(manager3.isCoolingOffActive())
     }
 }

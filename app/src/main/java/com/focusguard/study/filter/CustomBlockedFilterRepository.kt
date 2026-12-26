@@ -1,4 +1,4 @@
-package com.focusguard.filter
+package com.focusguard.study.filter
 
 import android.content.Context
 import android.os.UserManager
@@ -14,9 +14,9 @@ sealed class AddFilterResult {
 }
 
 /**
- * Manages blocked keywords added by the administrator.
+ * Manages blocked keywords and domains added by the administrator.
  * Persists state in device-protected custom_blocked_filters.json with CE-to-DE migration,
- * and automatically synchronizes custom filters with FocusInputFilter.
+ * and automatically synchronizes custom filters with FocusInputFilter and StudyNavigationGuard.
  */
 class CustomBlockedFilterRepository(
     private val context: Context? = null,
@@ -28,6 +28,7 @@ class CustomBlockedFilterRepository(
     }
 
     private val customKeywords = mutableSetOf<String>()
+    private val customDomains = mutableSetOf<String>()
 
     companion object {
         private const val TAG = "FocusGuard_CustomFilter"
@@ -122,8 +123,70 @@ class CustomBlockedFilterRepository(
     }
 
     @Synchronized
+    fun addDomain(rawDomainOrUrl: String): AddFilterResult {
+        val trimmed = rawDomainOrUrl.trim()
+        if (trimmed.isEmpty()) {
+            return AddFilterResult.Error("Domain cannot be empty")
+        }
+
+        // Clean domain: strip scheme, path, query parameters, fragment, userinfo@, port, trailing dots
+        var cleanDomain = trimmed.lowercase()
+        cleanDomain = cleanDomain.removePrefix("https://").removePrefix("http://")
+        cleanDomain = cleanDomain.split("/")[0].split("?")[0].split("#")[0]
+        if (cleanDomain.contains("@")) {
+            cleanDomain = cleanDomain.substringAfterLast("@")
+        }
+        cleanDomain = cleanDomain.split(":")[0].trim().trimEnd('.')
+
+        if (cleanDomain.isEmpty()) {
+            return AddFilterResult.Error("Please enter a valid domain")
+        }
+
+        // 1. Check predefined blocked hosts
+        if (StudyNavigationGuard.STUDY_BLOCKED_HOSTS.contains(cleanDomain) ||
+            StudyNavigationGuard.CATEGORICAL_BLOCKED_HOSTS.contains(cleanDomain)
+        ) {
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
+        }
+
+        // 2. Check predefined wildcards
+        val matchesWildcard = StudyNavigationGuard.STUDY_BLOCKED_WILDCARDS.any { pattern ->
+            val base = pattern.removePrefix("*.")
+            cleanDomain == base || cleanDomain.endsWith(".$base")
+        }
+        if (matchesWildcard) {
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
+        }
+
+        // 3. Check custom domains
+        if (customDomains.contains(cleanDomain)) {
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
+        }
+
+        // 4. Add to custom list & persist
+        customDomains.add(cleanDomain)
+        if (!saveFilters()) {
+            customDomains.remove(cleanDomain)
+            syncToEngine()
+            return AddFilterResult.Error("Could not save permanently; domain was not added")
+        }
+        StudyNavigationGuard.addCustomDomain(cleanDomain)
+        Log.i(TAG, "Added new custom blocked domain: $cleanDomain. Total custom: ${customDomains.size}")
+
+        return AddFilterResult.Success(
+            "Domain added to blocklist",
+            getTotalDomainCount()
+        )
+    }
+
+    @Synchronized
     fun getTotalKeywordCount(): Int {
         return FocusInputFilter.BLOCKED_INPUT_WORDS.size + customKeywords.size
+    }
+
+    @Synchronized
+    fun getTotalDomainCount(): Int {
+        return StudyNavigationGuard.STUDY_BLOCKED_HOSTS.size + customDomains.size
     }
 
     @Synchronized
@@ -132,8 +195,18 @@ class CustomBlockedFilterRepository(
     }
 
     @Synchronized
+    fun getCustomDomainCount(): Int {
+        return customDomains.size
+    }
+
+    @Synchronized
     fun getCustomKeywords(): Set<String> {
         return customKeywords.toSet()
+    }
+
+    @Synchronized
+    fun getCustomDomains(): Set<String> {
+        return customDomains.toSet()
     }
 
     @Synchronized
@@ -145,8 +218,18 @@ class CustomBlockedFilterRepository(
         return true
     }
 
+    @Synchronized
+    fun removeDomain(domain: String): Boolean {
+        val norm = domain.trim().lowercase()
+        if (!customDomains.remove(norm)) return false
+        saveFilters()
+        syncToEngine()
+        return true
+    }
+
     private fun syncToEngine() {
         FocusInputFilter.setCustomKeywords(customKeywords)
+        StudyNavigationGuard.setCustomBlockedHosts(customDomains)
     }
 
     private fun loadFilters() {
@@ -169,6 +252,15 @@ class CustomBlockedFilterRepository(
                 }
             }
 
+            customDomains.clear()
+            val dmArray = json.optJSONArray("domains")
+            if (dmArray != null) {
+                for (i in 0 until dmArray.length()) {
+                    val dm = dmArray.optString(i, "").trim().lowercase()
+                    if (dm.isNotEmpty()) customDomains.add(dm)
+                }
+            }
+
             if (hadInvalid) {
                 saveFilters()
             }
@@ -187,6 +279,12 @@ class CustomBlockedFilterRepository(
                 kwArray.put(kw)
             }
             json.put("keywords", kwArray)
+
+            val dmArray = JSONArray()
+            for (dm in customDomains) {
+                dmArray.put(dm)
+            }
+            json.put("domains", dmArray)
 
             val tempFile = File(storageFile.parentFile ?: File("."), "custom_blocked_filters.json.tmp")
             tempFile.writeText(json.toString(2))

@@ -30,7 +30,7 @@ import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.receiver.FocusGuardDeviceAdminReceiver
-import com.focusguard.filter.CoolingOffManager
+import com.focusguard.study.filter.StudyCoolingOffManager
 
 class DevicePolicyController(private val context: Context) {
 
@@ -1094,11 +1094,19 @@ class DevicePolicyController(private val context: Context) {
         disableGoogleDiscoverFeed()
         disableGoogleSearchWidgetComponents()
 
-        // 6.6. Drop the web-login handler preference registered by versions up to 5.1.2
+        // 6.6. Register RestrictedAuthWebViewActivity as Persistent Preferred Web Handler
         try {
-            dpm.clearPackagePersistentPreferredActivities(adminComponent, context.packageName)
+            val filter = IntentFilter(Intent.ACTION_VIEW).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addDataScheme("http")
+                addDataScheme("https")
+            }
+            val targetActivity = ComponentName(context, "com.focusguard.study.ui.RestrictedAuthWebViewActivity")
+            dpm.addPersistentPreferredActivity(adminComponent, filter, targetActivity)
+            Log.i(TAG, "Registered RestrictedAuthWebViewActivity as persistent preferred web handler for auth/logins.")
         } catch (e: Exception) {
-            Log.w(TAG, "Notice clearing persistent preferred activity: ${e.message}")
+            Log.w(TAG, "Notice setting persistent preferred activity: ${e.message}")
         }
 
         // 7. Enforce Application Allowlist / Blocklist on all installed packages
@@ -1269,7 +1277,7 @@ class DevicePolicyController(private val context: Context) {
             if (DowntimeManager.isDowntimeActive()) {
                 enforceNightlyDowntimePolicy(customAllowed)
             } else if (
-                CoolingOffManager(context).isCoolingOffActive() ||
+                StudyCoolingOffManager(context).isCoolingOffActive() ||
                 com.focusguard.streakreport.data.StreakRepository(context).isStopModeOrResetActive()
             ) {
                 enforceEmergencyRestrictedPolicy(true, customAllowed)
@@ -1314,7 +1322,7 @@ class DevicePolicyController(private val context: Context) {
             val toUnsuspend = mutableListOf<String>()
             val appUsageLimitManager = AppUsageLimitManager(context)
             val isCoolingOff = try {
-                CoolingOffManager(context).isCoolingOffActive()
+                StudyCoolingOffManager(context).isCoolingOffActive()
             } catch (_: Exception) {
                 false
             }
@@ -1612,7 +1620,7 @@ class DevicePolicyController(private val context: Context) {
                 false
             }
             val coolingOffBlocked = try {
-                CoolingOffManager.getInstance(context).isCoolingOffActive() && !EMERGENCY_ALLOWED_PACKAGES.contains(packageName)
+                StudyCoolingOffManager.getInstance(context).isCoolingOffActive() && !EMERGENCY_ALLOWED_PACKAGES.contains(packageName)
             } catch (_: Exception) {
                 false
             }
@@ -1744,7 +1752,7 @@ class DevicePolicyController(private val context: Context) {
 
     private fun shouldBlockScheduledStore(storePkg: String, cfg: PolicyConfig): Boolean {
         val coolingOffBlocked = try {
-            CoolingOffManager.getInstance(context).isCoolingOffActive()
+            StudyCoolingOffManager.getInstance(context).isCoolingOffActive()
         } catch (_: Exception) {
             false
         }

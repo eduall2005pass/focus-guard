@@ -500,6 +500,10 @@ class PolicyVerificationTest {
         assertEquals("com.google.android.googlequicksearchbox", com.focusguard.dpc.DevicePolicyController.GOOGLE_APP_PACKAGE)
         assertEquals("com.google.android.apps.bard", com.focusguard.dpc.DevicePolicyController.GEMINI_BARD_PACKAGE)
 
+        // 2. General web search & search suggestions are blocked by navigation guard
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("google.com"))
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("www.google.com"))
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("suggestqueries.google.com"))
 
         // 3. Gemini terms are allowed, while Lens, CTS, and Search Widget activities are blocked
         val allowedFeatureNames = listOf("GeminiGatewayActivity", "BardEntryPointActivity", "RobinEntryPointActivity", "MainAssistantDeeplinkAnimated", "BreenActivity")
@@ -529,6 +533,11 @@ class PolicyVerificationTest {
 
     @Test
     fun verifyGoogleLensAndVisualSearchBlockedWhileGeminiAllowed() {
+        // 1. Navigation Guard must block Google Lens & Google Images hosts
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("lens.google.com"))
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("www.lens.google.com"))
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("lens.google"))
+        assertTrue(com.focusguard.study.filter.StudyNavigationGuard.isHostBlocked("images.google.com"))
 
         // 2. Accessibility Service classifier must block Google Lens, Circle to Search & Visual Search activities
         val blockedLensFeatures = listOf(

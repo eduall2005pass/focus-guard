@@ -235,6 +235,65 @@
                 android:resource="@xml/streak_trend_widget_info" />
         </receiver>
 
+        <!-- Study Resources Home Screen Widget Receiver -->
+        <receiver
+            android:name=".study.widget.StudyResourcesWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/study_resources_widget_info" />
+        </receiver>
+
+        <!-- Restricted In-App WebView Handler for Web Logins & OAuth -->
+        <activity
+            android:name=".study.ui.RestrictedAuthWebViewActivity"
+            android:exported="true"
+            android:label="Focus Guard Web Login"
+            android:theme="@style/Theme.FocusGuard"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask">
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity>
+
+        <!-- Offline reader: opens local .html files tapped in a file manager (network blocked) -->
+        <activity
+            android:name=".study.ui.LocalHtmlReaderActivity"
+            android:exported="true"
+            android:label="Focus Guard HTML Reader"
+            android:theme="@style/Theme.FocusGuard">
+            <!-- File managers usually send content:// with a MIME type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/xhtml+xml" />
+            </intent-filter>
+            <!-- Some file managers send no MIME type, only the file name -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.html" />
+                <data android:pathPattern=".*\\.htm" />
+                <data android:pathPattern=".*\\..*\\.html" />
+                <data android:pathPattern=".*\\..*\\.htm" />
+            </intent-filter>
+        </activity>
+
         <!-- Device Owner Provisioning Mode Activity -->
         <activity
             android:name=".receiver.GetProvisioningModeActivity"
