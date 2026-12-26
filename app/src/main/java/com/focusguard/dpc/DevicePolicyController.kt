@@ -31,6 +31,7 @@ import com.focusguard.policy.DowntimeManager
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
+import com.focusguard.policy.TamperPenaltyManager
 import com.focusguard.receiver.FocusGuardDeviceAdminReceiver
 import com.focusguard.study.filter.StudyCoolingOffManager
 
@@ -347,14 +348,29 @@ class DevicePolicyController(private val context: Context) {
      * immediately suspend SPIN Safe Browser, Telegram, and Nagram so they cannot be
      * used unfiltered. When Accessibility is active again, restore only eligible apps.
      */
+    fun ensureAccessibilityServicePermitted() {
+        if (!isDeviceOwner()) return
+        try {
+            dpm.setPermittedAccessibilityServices(adminComponent, listOf(context.packageName))
+        } catch (e: Exception) {
+            Log.d(TAG, "setPermittedAccessibilityServices skipped: ${e.message}")
+        }
+    }
+
     fun syncAccessibilityDependentApps(accessibilityActive: Boolean) {
         if (!isDeviceOwner()) return
         try {
-            if (!accessibilityActive) {
+            val penaltyActive = try {
+                TamperPenaltyManager.getInstance(context).isPenaltyActive()
+            } catch (_: Exception) {
+                false
+            }
+            if (!accessibilityActive || penaltyActive) {
                 val installed = ACCESSIBILITY_DEPENDENT_PACKAGES.filter { isPackageInstalled(it) }
                 if (installed.isNotEmpty()) {
                     dpm.setPackagesSuspended(adminComponent, installed.toTypedArray(), true)
-                    Log.w(TAG, "Accessibility inactive — suspended fail-safe apps: $installed")
+                    val why = if (!accessibilityActive) "Accessibility inactive" else "Tamper penalty active"
+                    Log.w(TAG, "$why — suspended fail-safe apps: $installed")
                 }
                 return
             }
@@ -1023,6 +1039,9 @@ class DevicePolicyController(private val context: Context) {
         } catch (e: Exception) {
             Log.d(TAG, "SPIN Safe Browser uninstall lock skipped: ${e.message}")
         }
+
+        // Restrict permitted accessibility services strictly to Focus Guard
+        ensureAccessibilityServicePermitted()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {

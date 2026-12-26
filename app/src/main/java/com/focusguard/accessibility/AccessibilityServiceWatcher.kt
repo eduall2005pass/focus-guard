@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.policy.PolicyConfigRepository
+import com.focusguard.policy.TamperPenaltyManager
 
 /**
  * Continuous Secure Settings Observer:
@@ -75,8 +76,9 @@ class AccessibilityServiceWatcher(
         if (selfChange) return
         val wasRestored = ensureEnabled()
         if (wasRestored) {
-            // Instant fail-safe: suspend SPIN, Telegram & Nagram immediately while re-binding
+            // Instant fail-safe: record escalating tamper penalty & suspend SPIN, Telegram & Nagram
             try {
+                TamperPenaltyManager.getInstance(context).recordTamperAttempt("Accessibility disabled/unbound")
                 DevicePolicyController(context).syncAccessibilityDependentApps(false)
             } catch (_: Exception) {}
             handler.removeCallbacks(retry150Runnable)

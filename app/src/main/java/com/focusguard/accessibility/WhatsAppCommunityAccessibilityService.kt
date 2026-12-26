@@ -19,6 +19,7 @@ import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.PolicyConfigRepository
+import com.focusguard.policy.TamperPenaltyManager
 import com.focusguard.ui.SleepTimeActivity
 import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.filter.CoolingOffEvent
@@ -276,7 +277,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         private const val TAG = "FocusGuard_WAGuard"
         private const val DEBOUNCE_MILLIS = 1000L
         private const val DOWNTIME_LAUNCH_DEBOUNCE_MILLIS = 300L
-        private const val SETTINGS_TAMPER_DEBOUNCE_MILLIS = 800L
+        private const val SETTINGS_TAMPER_DEBOUNCE_MILLIS = 120L
 
         private val UPDATES_TAB_VIEW_IDS = listOf(
             "com.whatsapp:id/tab_updates",
@@ -1692,12 +1693,46 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun triggerSettingsTamperBlock(message: String) {
+    private fun tryClickCancelOnTamperDialog(rootNode: AccessibilityNodeInfo?) {
+        if (rootNode == null) return
+        for (label in listOf("Cancel", "বাতিল")) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(label)
+            } catch (_: Exception) {
+                null
+            }
+            if (nodes.isNullOrEmpty()) continue
+            for (node in nodes) {
+                try {
+                    if (!node.isVisibleToUser) continue
+                    val t = node.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
+                    if (t != label.lowercase(Locale.ROOT)) continue
+                    if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return
+                    }
+                    val parent = node.parent
+                    if (parent != null && parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun triggerSettingsTamperBlock(message: String, rootNode: AccessibilityNodeInfo? = null, recordPenalty: Boolean = false) {
+        tryClickCancelOnTamperDialog(rootNode)
         val now = System.currentTimeMillis()
         if (now - lastSettingsTamperActionTime < SETTINGS_TAMPER_DEBOUNCE_MILLIS) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
             return
         }
         lastSettingsTamperActionTime = now
+        if (recordPenalty) {
+            try {
+                TamperPenaltyManager.getInstance(applicationContext).recordTamperAttempt("Turn off Accessibility dialog")
+                DevicePolicyController(applicationContext).syncAccessibilityDependentApps(false)
+            } catch (_: Exception) {}
+        }
         AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
         performGlobalAction(GLOBAL_ACTION_HOME)
         mainHandler.post {
@@ -1904,8 +1939,18 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         )
 
         if (isToggleClickOnFocusGuard || (!isSettingsSearchScreen && (isFocusGuardDetailOrToggleScreen || isFocusGuardTamperScreen || isFocusGuardAppInfoTamper))) {
-            triggerSettingsTamperBlock(
+            val penaltyMs = if (isFocusGuardTamperScreen) {
+                TamperPenaltyManager.getInstance(applicationContext).getRemainingMillis()
+            } else 0L
+            val msg = if (penaltyMs > 0L) {
+                "Action not allowed. SPIN, Telegram & Nagram locked for ${TamperPenaltyManager.formatRemaining(penaltyMs)}."
+            } else {
                 "Action not allowed. Focus Guard accessibility protection is locked by your device administrator."
+            }
+            triggerSettingsTamperBlock(
+                message = msg,
+                rootNode = root,
+                recordPenalty = isFocusGuardTamperScreen
             )
             return
         }
