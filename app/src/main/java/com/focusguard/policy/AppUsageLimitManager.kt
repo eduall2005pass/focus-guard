@@ -21,10 +21,7 @@ class AppUsageLimitManager(private val context: Context) {
     private val prefs: SharedPreferences = run {
         val appCtx = context.applicationContext
         val dpCtx = appCtx.createDeviceProtectedStorageContext()
-        try {
-            dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
-        } catch (_: Exception) {
-        }
+        ensurePrefsMigrated(appCtx, dpCtx)
         dpCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
@@ -35,6 +32,21 @@ class AppUsageLimitManager(private val context: Context) {
         private const val KEY_PREFIX_USAGE = "usage_millis_"
 
         private val stateLock = Any()
+
+        @Volatile
+        private var prefsMigrated = false
+
+        private fun ensurePrefsMigrated(appCtx: Context, dpCtx: Context) {
+            if (prefsMigrated) return
+            synchronized(stateLock) {
+                if (prefsMigrated) return
+                try {
+                    dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
+                } catch (_: Exception) {
+                }
+                prefsMigrated = true
+            }
+        }
 
         @Volatile
         private var currentForegroundPackage: String? = null

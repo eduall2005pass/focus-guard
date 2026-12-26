@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.R
 import com.focusguard.policy.DowntimeManager
+import com.focusguard.policy.HighRiskHourGuard
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
 import kotlinx.coroutines.delay
@@ -281,9 +282,34 @@ private fun SleepTimeScreen(
         SimpleDateFormat("h:mm a", Locale.US).format(Date(nowMillis))
     }
 
-    val (remainingLabel, progressFraction) = remember(nowMillis, policyConfig) {
-        computeSleepProgress(nowMillis, policyConfig)
+    val nowCal = remember(nowMillis) { Calendar.getInstance().apply { timeInMillis = nowMillis } }
+    val isNightlyActive = remember(nowMillis, policyConfig) {
+        DowntimeManager.isNightlyDowntimeActive(nowCal)
     }
+    val isHighRiskOnly = remember(nowMillis, policyConfig) {
+        !isNightlyActive && DowntimeManager.isHighRiskHourActive(context, nowCal)
+    }
+    val activeHighRiskBlock = remember(nowMillis, isHighRiskOnly) {
+        if (isHighRiskOnly) computeActiveHighRiskBlock(nowCal) else null
+    }
+    val (remainingLabel, progressFraction) = remember(nowMillis, policyConfig, isHighRiskOnly) {
+        if (isHighRiskOnly) {
+            computeHighRiskProgress(nowMillis)
+        } else {
+            computeSleepProgress(nowMillis, policyConfig)
+        }
+    }
+    val scheduleBadgeText = if (isHighRiskOnly && activeHighRiskBlock != null) {
+        "${formatHourMinute12(activeHighRiskBlock.first, 0)} – ${formatHourMinute12(activeHighRiskBlock.second % 24, 0)}"
+    } else {
+        "${formatHourMinute12(policyConfig.downtimeStartHour, policyConfig.downtimeStartMinute)} – ${formatHourMinute12(policyConfig.downtimeEndHour, policyConfig.downtimeEndMinute)}"
+    }
+    val pausedUntilText = if (isHighRiskOnly && activeHighRiskBlock != null) {
+        formatHourMinute12(activeHighRiskBlock.second % 24, 0)
+    } else {
+        formatHourMinute12(policyConfig.downtimeEndHour, policyConfig.downtimeEndMinute)
+    }
+    val modeTitle = if (isHighRiskOnly) "High-Risk Hour Protection Active" else "Sleep Time" 
 
     val nightApps = remember(policyConfig.downtimeAllowedPackages, context) {
         buildNightAppShortcuts(context, policyConfig.downtimeAllowedPackages)
@@ -355,7 +381,7 @@ private fun SleepTimeScreen(
                                 .background(Color(0xFFFCD34D))
                         )
                         Text(
-                            text = "${formatHourMinute12(policyConfig.downtimeStartHour, policyConfig.downtimeStartMinute)} – ${formatHourMinute12(policyConfig.downtimeEndHour, policyConfig.downtimeEndMinute)}",
+                            text = scheduleBadgeText,
                             color = Color(0xFFE0E7FF),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -374,7 +400,7 @@ private fun SleepTimeScreen(
                         )
                     ) {
                         Text(
-                            text = "$blockedAppName paused until ${formatHourMinute12(policyConfig.downtimeEndHour, policyConfig.downtimeEndMinute)}",
+                            text = "$blockedAppName paused until $pausedUntilText",
                             color = Color(0xFFFEF3C7),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -399,7 +425,7 @@ private fun SleepTimeScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Sleep Time",
+                    text = modeTitle,
                     color = Color(0xFFE2E8F0),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Medium
@@ -541,6 +567,49 @@ private fun launchNightApp(context: Context, app: NightAppShortcut) {
         Toast.makeText(context, "${app.label} is not available", Toast.LENGTH_SHORT).show()
     } catch (_: Exception) {
     }
+}
+
+private fun computeActiveHighRiskBlock(cal: Calendar): Pair<Int, Int> {
+    val lockedHours = HighRiskHourGuard.getLockedHours()
+    val currentHour = cal.get(Calendar.HOUR_OF_DAY)
+    if (currentHour !in lockedHours) return currentHour to ((currentHour + 1) % 24)
+    var start = currentHour
+    var guard = 0
+    while (guard < 24 && ((start + 23) % 24) in lockedHours) {
+        start = (start + 23) % 24
+        guard++
+    }
+    var end = (currentHour + 1) % 24
+    guard = 0
+    while (guard < 24 && end in lockedHours) {
+        end = (end + 1) % 24
+        guard++
+    }
+    return start to end
+}
+
+private fun computeHighRiskProgress(nowMillis: Long): Pair<String, Float> {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val (startHour, endHour) = computeActiveHighRiskBlock(cal)
+    val nowMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    val startMins = startHour * 60
+    val endMins = endHour * 60
+    val totalMins = (if (startMins < endMins) endMins - startMins else (1440 - startMins) + endMins).coerceAtLeast(1)
+    val elapsed = if (startMins < endMins) {
+        (nowMins - startMins).coerceIn(0, totalMins)
+    } else {
+        (if (nowMins >= startMins) nowMins - startMins else (1440 - startMins) + nowMins).coerceIn(0, totalMins)
+    }
+    val remainingMins = (totalMins - elapsed).coerceAtLeast(0)
+    val rh = remainingMins / 60
+    val rm = remainingMins % 60
+    val label = when {
+        remainingMins == 0 -> "Unlocking now"
+        rh > 0 -> "${rh}h ${rm}m left"
+        else -> "${rm}m left"
+    }
+    val fraction = (elapsed.toFloat() / totalMins.toFloat()).coerceIn(0.0f, 1.0f)
+    return label to fraction
 }
 
 private fun computeSleepProgress(nowMillis: Long, config: PolicyConfig): Pair<String, Float> {

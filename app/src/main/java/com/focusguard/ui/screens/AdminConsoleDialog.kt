@@ -55,6 +55,7 @@ import com.focusguard.data.repository.ApprovedAppRegistry
 import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.DowntimeScheduler
+import com.focusguard.policy.HighRiskHourGuard
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.AddFilterResult
@@ -115,6 +116,14 @@ fun AdminConsoleDialog(
     val websiteRegistry = remember(context) { StudyWebsiteRegistry(context) }
 
     var draft by remember { mutableStateOf(policyRepo.getConfig()) }
+    var highRiskLockEnabled by remember {
+        HighRiskHourGuard.ensureLoaded(context)
+        mutableStateOf(HighRiskHourGuard.isEnabled())
+    }
+    val highRiskLockedHours = remember(highRiskLockEnabled) {
+        HighRiskHourGuard.ensureLoaded(context)
+        HighRiskHourGuard.getLockedHours().sorted()
+    }
     var selectedTab by remember { mutableStateOf(AdminTab.APPS) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -143,6 +152,7 @@ fun AdminConsoleDialog(
         if (isSaving) return
         isSaving = true
         val currentDraft = draft
+        val currentHighRiskLock = highRiskLockEnabled
         val labelByPkg = scannedApps.associate { it.packageName to it.label }
         scope.launch {
             try {
@@ -157,6 +167,7 @@ fun AdminConsoleDialog(
                     for (pkg in currentDraft.blockedOverrides) {
                         allowlistRepo.removeCustomAllowedPackage(pkg)
                     }
+                    HighRiskHourGuard.setEnabled(context, currentHighRiskLock)
                     DowntimeScheduler.scheduleNextTransitions(context)
                     dpcController.enforcePlayStoreSchedulePolicy()
                     if (dpcController.isDeviceOwner()) {
@@ -396,6 +407,9 @@ fun AdminConsoleDialog(
                             AdminTab.DOWNTIME -> DowntimeTab(
                                 draft = draft,
                                 scannedApps = scannedApps,
+                                highRiskLockEnabled = highRiskLockEnabled,
+                                highRiskLockedHours = highRiskLockedHours,
+                                onToggleHighRiskLock = { highRiskLockEnabled = it },
                                 onUpdate = { draft = it },
                                 onOpenPicker = { showDowntimeAppPicker = true }
                             )
@@ -1041,6 +1055,9 @@ private fun AppTimersTab(
 private fun DowntimeTab(
     draft: PolicyConfig,
     scannedApps: List<ScannedApp>,
+    highRiskLockEnabled: Boolean,
+    highRiskLockedHours: List<Int>,
+    onToggleHighRiskLock: (Boolean) -> Unit,
     onUpdate: (PolicyConfig) -> Unit,
     onOpenPicker: () -> Unit
 ) {
@@ -1054,6 +1071,31 @@ private fun DowntimeTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        AdminCard(title = "High-Risk Hour Lock") {
+            AdminSwitchRow(
+                title = "Enable High-Risk Hour Lock",
+                subtitle = "Auto-suspend apps like Downtime during peak risk hours from Streak Report (Admin PIN protected).",
+                checked = highRiskLockEnabled,
+                onCheckedChange = onToggleHighRiskLock
+            )
+            if (highRiskLockEnabled && highRiskLockedHours.isNotEmpty()) {
+                Text(
+                    text = "Locked hours: " + highRiskLockedHours.joinToString(", ") {
+                        HighRiskHourGuard.formatHourRange12h(it)
+                    },
+                    color = GuardAmberText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            } else if (highRiskLockEnabled) {
+                Text(
+                    text = "No peak risk hours logged yet. Streak Report will populate them automatically.",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
         AdminCard(title = "Nightly Downtime Schedule") {
             AdminSwitchRow(
                 title = "Enable Scheduled Downtime",

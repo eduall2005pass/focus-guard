@@ -79,6 +79,27 @@ object DowntimeManager {
         }
     }
 
+    fun isHighRiskHourActive(calendar: Calendar = Calendar.getInstance()): Boolean {
+        return HighRiskHourGuard.isHighRiskHourActiveCached(calendar)
+    }
+
+    fun isHighRiskHourActive(context: Context, calendar: Calendar = Calendar.getInstance()): Boolean {
+        ensureConfigLoaded(context)
+        return HighRiskHourGuard.isHighRiskHourActiveCached(calendar)
+    }
+
+    /**
+     * Returns true when a daytime High-Risk Hour lock is active outside the scheduled Nightly Downtime window.
+     */
+    fun isHighRiskOnlyActive(calendar: Calendar = Calendar.getInstance()): Boolean {
+        return !isNightlyDowntimeActive(calendar) && HighRiskHourGuard.isHighRiskHourActiveCached(calendar)
+    }
+
+    fun isHighRiskOnlyActive(context: Context, calendar: Calendar = Calendar.getInstance()): Boolean {
+        ensureConfigLoaded(context)
+        return isHighRiskOnlyActive(calendar)
+    }
+
     fun isDowntimeActive(calendar: Calendar = Calendar.getInstance()): Boolean {
         return isNightlyDowntimeActive(calendar) || HighRiskHourGuard.isHighRiskHourActiveCached(calendar)
     }

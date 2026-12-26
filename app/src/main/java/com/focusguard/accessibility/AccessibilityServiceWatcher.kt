@@ -71,33 +71,54 @@ class AccessibilityServiceWatcher(
         } catch (_: Exception) {}
     }
 
+    private enum class RestoreOutcome {
+        NONE,
+        REBOUND_ONLY,
+        RESTORED_FROM_DISABLED
+    }
+
     override fun onChange(selfChange: Boolean) {
         super.onChange(selfChange)
         if (selfChange) return
-        val wasRestored = ensureEnabled()
-        if (wasRestored) {
-            // Instant fail-safe: record escalating tamper penalty & suspend SPIN, Telegram & Nagram
-            try {
-                TamperPenaltyManager.getInstance(context).recordTamperAttempt("Accessibility disabled/unbound")
-                DevicePolicyController(context).syncAccessibilityDependentApps(false)
-            } catch (_: Exception) {}
-            handler.removeCallbacks(retry150Runnable)
-            handler.removeCallbacks(retry500Runnable)
-            handler.removeCallbacks(showDialogRunnable)
-            handler.postDelayed(retry150Runnable, 150L)
-            handler.postDelayed(retry500Runnable, 500L)
-            handler.post(showDialogRunnable)
+        val outcome = ensureEnabledDetailed()
+        when (outcome) {
+            RestoreOutcome.RESTORED_FROM_DISABLED -> {
+                // Only count as tamper when the service was actually turned off in Settings
+                // (!hasOurService || !masterEnabled), not on transient OS rebinds.
+                try {
+                    TamperPenaltyManager.getInstance(context).recordTamperAttempt("Accessibility disabled in Settings")
+                    DevicePolicyController(context).syncAccessibilityDependentApps(false)
+                } catch (_: Exception) {}
+                handler.removeCallbacks(retry150Runnable)
+                handler.removeCallbacks(retry500Runnable)
+                handler.removeCallbacks(showDialogRunnable)
+                handler.postDelayed(retry150Runnable, 150L)
+                handler.postDelayed(retry500Runnable, 500L)
+                handler.post(showDialogRunnable)
+            }
+            RestoreOutcome.REBOUND_ONLY -> {
+                // Momentary OS/update/boot rebind: restore binding without issuing a tamper strike
+                handler.removeCallbacks(retry150Runnable)
+                handler.removeCallbacks(retry500Runnable)
+                handler.postDelayed(retry150Runnable, 150L)
+                handler.postDelayed(retry500Runnable, 500L)
+            }
+            RestoreOutcome.NONE -> Unit
         }
     }
 
     fun ensureEnabled(): Boolean {
+        return ensureEnabledDetailed() != RestoreOutcome.NONE
+    }
+
+    private fun ensureEnabledDetailed(): RestoreOutcome {
         synchronized(ensureLock) {
             val lockAccessibility = try {
                 PolicyConfigRepository.getInstance(context).getConfig().lockAccessibilityService
             } catch (_: Exception) {
                 PolicyConfigRepository.cachedConfig.lockAccessibilityService
             }
-            if (!lockAccessibility) return false
+            if (!lockAccessibility) return RestoreOutcome.NONE
 
             return try {
                 val enabledServices = Settings.Secure.getString(
@@ -114,7 +135,7 @@ class AccessibilityServiceWatcher(
                 ) == 1
 
                 if (hasOurService && masterEnabled && isServiceBound()) {
-                    return false
+                    return RestoreOutcome.NONE
                 }
 
                 if (hasOurService && masterEnabled) {
@@ -137,8 +158,8 @@ class AccessibilityServiceWatcher(
                         Settings.Secure.ACCESSIBILITY_ENABLED,
                         1
                     )
-                    Log.i("FocusGuard_Watcher", "Re-bound Focus Guard Accessibility Service after detecting unbound state.")
-                    return true
+                    Log.i("FocusGuard_Watcher", "Re-bound Focus Guard Accessibility Service after detecting unbound state (no tamper strike).")
+                    return RestoreOutcome.REBOUND_ONLY
                 }
 
                 val updated = if (hasOurService) {
@@ -157,10 +178,10 @@ class AccessibilityServiceWatcher(
                     1
                 )
                 Log.i("FocusGuard_Watcher", "Auto-restored Focus Guard Accessibility Service.")
-                true
+                RestoreOutcome.RESTORED_FROM_DISABLED
             } catch (e: Exception) {
                 Log.w("FocusGuard_Watcher", "Error ensuring accessibility: ${e.message}")
-                false
+                RestoreOutcome.NONE
             }
         }
     }

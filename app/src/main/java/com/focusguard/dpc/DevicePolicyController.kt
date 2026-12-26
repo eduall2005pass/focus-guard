@@ -366,11 +366,13 @@ class DevicePolicyController(private val context: Context) {
                 false
             }
             if (!accessibilityActive || penaltyActive) {
-                val installed = ACCESSIBILITY_DEPENDENT_PACKAGES.filter { isPackageInstalled(it) }
-                if (installed.isNotEmpty()) {
-                    dpm.setPackagesSuspended(adminComponent, installed.toTypedArray(), true)
+                val toSuspend = ACCESSIBILITY_DEPENDENT_PACKAGES.filter { pkg ->
+                    isPackageInstalled(pkg) && !isPackageCurrentlySuspended(pkg)
+                }
+                if (toSuspend.isNotEmpty()) {
+                    dpm.setPackagesSuspended(adminComponent, toSuspend.toTypedArray(), true)
                     val why = if (!accessibilityActive) "Accessibility inactive" else "Tamper penalty active"
-                    Log.w(TAG, "$why — suspended fail-safe apps: $installed")
+                    Log.w(TAG, "$why — suspended fail-safe apps: $toSuspend")
                 }
                 return
             }
@@ -389,6 +391,7 @@ class DevicePolicyController(private val context: Context) {
                 if (usageManager.isPackageLimitExceeded(pkg)) continue
                 if (coolingOffActive) continue
                 if (downtimeActive && !DowntimeManager.isPackageAllowedDuringDowntime(context, pkg)) continue
+                if (!isPackageCurrentlySuspended(pkg, defaultOnError = true)) continue
                 toUnsuspend.add(pkg)
             }
             if (toUnsuspend.isNotEmpty()) {
@@ -396,6 +399,14 @@ class DevicePolicyController(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "syncAccessibilityDependentApps error: ${e.message}")
+        }
+    }
+
+    private fun isPackageCurrentlySuspended(pkg: String, defaultOnError: Boolean = false): Boolean {
+        return try {
+            dpm.isPackageSuspended(adminComponent, pkg)
+        } catch (_: Exception) {
+            defaultOnError
         }
     }
 

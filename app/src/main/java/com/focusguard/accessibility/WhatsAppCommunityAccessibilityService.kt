@@ -29,6 +29,8 @@ import com.focusguard.study.filter.StudyCoolingOffManager
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.MainActivity
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -42,6 +44,10 @@ import java.util.concurrent.atomic.AtomicInteger
 class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val limitCheckExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "FG-LimitCheck").apply { isDaemon = true }
+    }
+    private val limitCheckInFlight = AtomicBoolean(false)
     private var lastBlockTimestamp = 0L
     private var lastUpdatesBackTimestamp = 0L
     private var lastExplicitDetectionTime = 0L
@@ -71,87 +77,114 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
     private val limitCheckRunnable = object : Runnable {
         override fun run() {
-            try {
-                val manager = appUsageLimitManager
-                if (manager != null) {
-                    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    if (powerManager != null && !powerManager.isInteractive) {
-                        manager.onAppBackgrounded()
-                    } else {
-                        val activeWindowPkg = try {
-                            rootInActiveWindow?.packageName?.toString()
-                        } catch (_: Exception) {
-                            null
-                        }
-                        val nonTransientActivePkg = activeWindowPkg?.takeIf {
-                            it.isNotBlank() && !isTransientSystemOrImePackage(it)
-                        }
-                        val trackedPkg = nonTransientActivePkg?.let { resolveUsagePackage(it) }
-                        if (trackedPkg != null) {
-                            manager.ensureTrackingForeground(trackedPkg)
-                        }
-                        manager.flushOngoingUsage()
-
-                        val visiblePackages = collectVisibleNonTransientPackages(nonTransientActivePkg)
-                        val controller = devicePolicyController
-                            ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
-
-                        var enforced = false
-                        for (pkg in visiblePackages) {
-                            val resolvedPkg = resolveUsagePackage(pkg)
-                            if (manager.isPackageLimitExceeded(resolvedPkg)) {
-                                val appName = AppUsageLimitManager.getDisplayName(applicationContext, resolvedPkg)
-                                Log.w(TAG, "Limit reached during active session for $pkg -> $resolvedPkg ($appName). OS-suspending.")
-                                controller.suspendPackageForDailyLimit(resolvedPkg)
-                                performGlobalAction(GLOBAL_ACTION_HOME)
-                                val now = System.currentTimeMillis()
-                                if (now - lastLimitToastTime > DEBOUNCE_MILLIS * 2) {
-                                    lastLimitToastTime = now
-                                    mainHandler.post {
-                                        Toast.makeText(
-                                            applicationContext,
-                                            "Focus Guard: Today's time limit for '$appName' has been reached.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                }
-                                enforced = true
-                                break
-                            }
-                        }
-
-                        if (!enforced) {
-                            for (pkg in visiblePackages) {
-                                if (pkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
-                                    pkg != DevicePolicyController.GALAXY_STORE_PACKAGE &&
-                                    pkg != DevicePolicyController.GEMINI_BARD_PACKAGE &&
-                                    controller.isDeviceOwner() &&
-                                    !controller.isPackageAllowed(pkg)
-                                ) {
-                                    Log.w(TAG, "Unauthorized visible pane detected: $pkg. Closing with Home and suspending.")
-                                    performGlobalAction(GLOBAL_ACTION_HOME)
-                                    controller.suspendImmediatelyIfUnauthorized(pkg)
-                                    showActionNotAllowedToast(pkg)
-                                    enforced = true
-                                    break
-                                }
-                            }
-                        }
-
-                        if (!enforced && DowntimeManager.isDowntimeActive()) {
-                            for (pkg in visiblePackages) {
-                                if (shouldBlockForDowntime(pkg)) {
-                                    enforceDowntimeBlock(pkg)
-                                    break
-                                }
-                            }
+            if (limitCheckInFlight.compareAndSet(false, true)) {
+                try {
+                    limitCheckExecutor.execute {
+                        try {
+                            runLimitCheckTick()
+                        } catch (e: Exception) {
+                            Log.d(TAG, "Limit check ticker notice: ${e.message}")
+                        } finally {
+                            limitCheckInFlight.set(false)
                         }
                     }
+                } catch (_: Exception) {
+                    limitCheckInFlight.set(false)
                 }
-            } catch (e: Exception) {
-                Log.d(TAG, "Limit check ticker notice: ${e.message}")
             }
             mainHandler.postDelayed(this, 10000L)
+        }
+    }
+
+    private fun runLimitCheckTick() {
+        val manager = appUsageLimitManager ?: return
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (powerManager != null && !powerManager.isInteractive) {
+            manager.onAppBackgrounded()
+            return
+        }
+
+        val activeWindowPkg = try {
+            rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        val nonTransientActivePkg = activeWindowPkg?.takeIf {
+            it.isNotBlank() && !isTransientSystemOrImePackage(it)
+        }
+        val trackedPkg = nonTransientActivePkg?.let { resolveUsagePackage(it) }
+        if (trackedPkg != null) {
+            manager.ensureTrackingForeground(trackedPkg)
+        }
+        manager.flushOngoingUsage()
+
+        val visiblePackages = collectVisibleNonTransientPackages(nonTransientActivePkg)
+        val controller = devicePolicyController
+            ?: DevicePolicyController(applicationContext).also { devicePolicyController = it }
+
+        var enforced = false
+        for (pkg in visiblePackages) {
+            val resolvedPkg = resolveUsagePackage(pkg)
+            if (manager.isPackageLimitExceeded(resolvedPkg)) {
+                val appName = AppUsageLimitManager.getDisplayName(applicationContext, resolvedPkg)
+                Log.w(TAG, "Limit reached during active session for $pkg -> $resolvedPkg ($appName). OS-suspending.")
+                controller.suspendPackageForDailyLimit(resolvedPkg)
+                mainHandler.post {
+                    try {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    } catch (_: Exception) {}
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastLimitToastTime > DEBOUNCE_MILLIS * 2) {
+                    lastLimitToastTime = now
+                    mainHandler.post {
+                        Toast.makeText(
+                            applicationContext,
+                            "Focus Guard: Today's time limit for '$appName' has been reached.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                enforced = true
+                break
+            }
+        }
+
+        if (!enforced) {
+            val isOwner = try {
+                controller.isDeviceOwner()
+            } catch (_: Exception) {
+                false
+            }
+            if (isOwner) {
+                for (pkg in visiblePackages) {
+                    if (pkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
+                        pkg != DevicePolicyController.GALAXY_STORE_PACKAGE &&
+                        pkg != DevicePolicyController.GEMINI_BARD_PACKAGE &&
+                        !controller.isPackageAllowed(pkg)
+                    ) {
+                        Log.w(TAG, "Unauthorized visible pane detected: $pkg. Closing with Home and suspending.")
+                        mainHandler.post {
+                            try {
+                                performGlobalAction(GLOBAL_ACTION_HOME)
+                            } catch (_: Exception) {}
+                        }
+                        controller.suspendImmediatelyIfUnauthorized(pkg)
+                        showActionNotAllowedToast(pkg)
+                        enforced = true
+                        break
+                    }
+                }
+            }
+        }
+
+        if (!enforced && DowntimeManager.isDowntimeActive()) {
+            for (pkg in visiblePackages) {
+                if (shouldBlockForDowntime(pkg)) {
+                    enforceDowntimeBlock(pkg)
+                    break
+                }
+            }
         }
     }
 
@@ -696,10 +729,14 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 Log.w(TAG, "Lockout/Downtime active — blocking Google App / Gemini access.")
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 mainHandler.post {
+                    val geminiLockMsg = when {
+                        DowntimeManager.isNightlyDowntimeActive() -> "Focus Guard: Gemini is locked during Nightly Downtime."
+                        isDowntime -> "Focus Guard: Gemini is locked during High-Risk Hour Protection."
+                        else -> "Focus Guard: Gemini is locked during Cooling-Off."
+                    }
                     Toast.makeText(
                         applicationContext,
-                        if (isDowntime) "Focus Guard: Gemini is locked during Nightly Downtime."
-                        else "Focus Guard: Gemini is locked during Cooling-Off.",
+                        geminiLockMsg,
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -2042,6 +2079,9 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(limitCheckRunnable)
+        try {
+            limitCheckExecutor.shutdownNow()
+        } catch (_: Exception) {}
         appUsageLimitManager?.onAppBackgrounded()
         AccessibilityServiceWatcher.startGlobal(applicationContext)
         try {

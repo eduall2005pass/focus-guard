@@ -257,7 +257,8 @@ class StudyWebsiteRegistry(
     @Synchronized
     fun addWebsite(title: String, rawUrl: String, note: String? = null): Result<ApprovedWebsite> {
         if (context != null && DowntimeManager.isDowntimeActive(context)) {
-            return Result.failure(IllegalStateException("Study Sites cannot be added during Nightly Downtime."))
+            val reason = if (DowntimeManager.isHighRiskOnlyActive(context)) "High-Risk Hour Protection" else "Nightly Downtime"
+            return Result.failure(IllegalStateException("Study Sites cannot be added during $reason."))
         }
         if (lockoutManager.isLocked()) {
             val remaining = StudySiteLockoutManager.formatRemainingTime(lockoutManager.getRemainingMillis())
@@ -342,7 +343,8 @@ class StudyWebsiteRegistry(
     @Synchronized
     fun updateWebsite(id: String, newTitle: String, newRawUrl: String): Result<ApprovedWebsite> {
         if (context != null && DowntimeManager.isDowntimeActive(context)) {
-            return Result.failure(IllegalStateException("Study Sites cannot be modified during Nightly Downtime."))
+            val reason = if (DowntimeManager.isHighRiskOnlyActive(context)) "High-Risk Hour Protection" else "Nightly Downtime"
+            return Result.failure(IllegalStateException("Study Sites cannot be modified during $reason."))
         }
         if (lockoutManager.isLocked()) {
             val remaining = StudySiteLockoutManager.formatRemainingTime(lockoutManager.getRemainingMillis())

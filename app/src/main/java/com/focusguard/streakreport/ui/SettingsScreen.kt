@@ -104,7 +104,7 @@ fun SettingsScreen(
         item {
             val ctx = LocalContext.current
             LaunchedEffect(Unit) { HighRiskHourGuard.ensureLoaded(ctx) }
-            var highRiskEnabled by remember { mutableStateOf(HighRiskHourGuard.isEnabled()) }
+            val highRiskEnabled = HighRiskHourGuard.isEnabled()
             val lockedHours = remember(highRiskEnabled) {
                 HighRiskHourGuard.getLockedHours().sorted()
             }
@@ -124,19 +124,23 @@ fun SettingsScreen(
                         Text(
                             text = t(
                                 lang,
-                                "Auto-suspend apps just like Downtime during peak risk hours",
-                                "সবচেয়ে ঝুঁকিপূর্ণ সময়ে ডাউনটাইমের মতো অ্যাপ অটো-সাসপেন্ড রাখবে"
+                                "Managed in Admin Console → Downtime (Admin PIN required)",
+                                "Admin Console → Downtime থেকে পরিবর্তন করুন (Admin PIN প্রয়োজন)"
                             ),
                             color = SrMute,
                             fontSize = 12.5.sp
                         )
                     }
-                    Switch(
-                        checked = highRiskEnabled,
-                        onCheckedChange = { enabled ->
-                            highRiskEnabled = enabled
-                            HighRiskHourGuard.setEnabled(ctx, enabled)
-                        }
+                    Text(
+                        text = if (highRiskEnabled) t(lang, "ON", "চালু") else t(lang, "OFF", "বন্ধ"),
+                        color = if (highRiskEnabled) SrGreen else SrMute,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (highRiskEnabled) SrGreen.copy(alpha = 0.14f) else SrTile)
+                            .border(1.dp, if (highRiskEnabled) SrGreen.copy(alpha = 0.5f) else SrLine, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
                 if (highRiskEnabled && lockedHours.isNotEmpty()) {

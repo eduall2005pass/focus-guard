@@ -285,7 +285,8 @@ class MainActivity : ComponentActivity() {
             activeFullscreenWebsite = null
             Toast.makeText(
                 this,
-                "Study Sites are locked during Nightly Downtime.",
+                if (DowntimeManager.isHighRiskOnlyActive(this)) "Study Sites are locked during High-Risk Hour Protection."
+                else "Study Sites are locked during Nightly Downtime.",
                 Toast.LENGTH_LONG
             ).show()
             return

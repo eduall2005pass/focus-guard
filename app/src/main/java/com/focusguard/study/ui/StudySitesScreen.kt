@@ -196,7 +196,7 @@ fun StudySitesScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Nightly Downtime active — Study Sites and adding new sites are locked.",
+                        text = if (DowntimeManager.isHighRiskOnlyActive(context)) "High-Risk Hour Protection Active — Study Sites and adding new sites are locked." else "Nightly Downtime active — Study Sites and adding new sites are locked.",
                         color = Color(0xFFEDE7F6),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -379,7 +379,7 @@ fun StudySitesScreen(
                         if (isDowntimeActive) {
                             Toast.makeText(
                                 context,
-                                "Study Sites are locked during Nightly Downtime.",
+                                if (DowntimeManager.isHighRiskOnlyActive(context)) "Study Sites are locked during High-Risk Hour Protection." else "Study Sites are locked during Nightly Downtime.",
                                 Toast.LENGTH_LONG
                             ).show()
                         } else if (isLockedForSiteBurst) {
