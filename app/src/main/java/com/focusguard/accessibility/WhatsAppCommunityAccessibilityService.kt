@@ -1592,6 +1592,36 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             combinedText.contains("ডিভাইস যত্ন") ||
             combinedText.contains("সাধারণ ব্যবস্থাপনা")
 
+        // Samsung/Android Settings Search shows recent searches and suggestions (e.g., "Private DNS",
+        // "Developer options", "Focus Guard") which otherwise trigger keyword-based tamper blocks.
+        val isRestrictedActivityClass =
+            eventClassName.contains("DeviceAdminAdd", ignoreCase = true) ||
+                eventClassName.contains("DeviceAdminSettings", ignoreCase = true) ||
+                eventClassName.contains("DevelopmentSettings", ignoreCase = true) ||
+                eventClassName.contains("VpnSettings", ignoreCase = true) ||
+                eventClassName.contains("PrivateDns", ignoreCase = true) ||
+                eventClassName.contains("MasterClear", ignoreCase = true) ||
+                eventClassName.contains("ResetDashboard", ignoreCase = true) ||
+                eventClassName.contains("UserSettings", ignoreCase = true) ||
+                eventClassName.contains("DateTimeSettings", ignoreCase = true) ||
+                eventClassName.contains("SupervisionDashboardActivity", ignoreCase = true) ||
+                eventClassName.contains("ParentalControl", ignoreCase = true)
+
+        val isSettingsSearchScreen = !isRestrictedActivityClass && (
+            pkg.contains("settings.intelligence", ignoreCase = true) ||
+                eventClassName.contains("SearchActivity", ignoreCase = true) ||
+                eventClassName.contains("SearchSettings", ignoreCase = true) ||
+                eventClassName.contains("SettingsSearch", ignoreCase = true) ||
+                combinedText.contains("recent searches") ||
+                combinedText.contains("clear search history") ||
+                combinedText.contains("search settings") ||
+                combinedText.contains("সাম্প্রতিক অনুসন্ধান") ||
+                combinedText.contains("অনুসন্ধানের ইতিহাস") ||
+                combinedText.contains("সেটিংস খুঁজুন")
+        )
+
+        val skipKeywordScan = isSettingsHomepage || isSettingsSearchScreen
+
         // 1. Intercept attempts to access Parental Controls when blocked by policy (independent of lockAccessibilityService)
         val isParentalControlBlocked = try {
             controller.isParentalControlAccessBlocked()
@@ -1611,7 +1641,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 isSupervisionActivity
 
             val isDashboardScreen = isSupervisionActivity ||
-                (isParentalControlScreen && !isSettingsHomepage)
+                (isParentalControlScreen && !skipKeywordScan)
 
             if (isDashboardScreen) {
                 performGlobalAction(GLOBAL_ACTION_HOME)
@@ -1725,7 +1755,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 combinedText.contains("নিষ্ক্রিয়")
         )
 
-        if (isFocusGuardDetailOrToggleScreen || isToggleClickOnFocusGuard || isFocusGuardTamperScreen || isFocusGuardAppInfoTamper) {
+        if (isToggleClickOnFocusGuard || (!isSettingsSearchScreen && (isFocusGuardDetailOrToggleScreen || isFocusGuardTamperScreen || isFocusGuardAppInfoTamper))) {
             triggerSettingsTamperBlock(
                 "Action not allowed. Focus Guard accessibility protection is locked by your device administrator."
             )
@@ -1736,7 +1766,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         val isDeviceAdminScreen =
             eventClassName.contains("DeviceAdminAdd", ignoreCase = true) ||
                 eventClassName.contains("DeviceAdminSettings", ignoreCase = true) ||
-                (!isSettingsHomepage && (
+                (!skipKeywordScan && (
                     combinedText.contains("device admin app") ||
                         combinedText.contains("device administrators") ||
                         combinedText.contains("deactivate this device admin") ||
@@ -1746,7 +1776,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         val isDeveloperOptionsScreen =
             eventClassName.contains("DevelopmentSettings", ignoreCase = true) ||
-                (!isSettingsHomepage && (
+                (!skipKeywordScan && (
                     combinedText.contains("usb debugging") ||
                         combinedText.contains("oem unlocking") ||
                         combinedText.contains("wireless debugging") ||
@@ -1762,7 +1792,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         val isVpnOrPrivateDnsScreen =
             eventClassName.contains("VpnSettings", ignoreCase = true) ||
                 eventClassName.contains("PrivateDns", ignoreCase = true) ||
-                (!isSettingsHomepage && (
+                (!skipKeywordScan && (
                     combinedText.contains("private dns") ||
                         combinedText.contains("প্রাইভেট ডিএনএস") ||
                         combinedText.contains("add vpn") ||
@@ -1780,7 +1810,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             eventClassName.contains("MasterClear", ignoreCase = true) ||
                 eventClassName.contains("ResetDashboard", ignoreCase = true) ||
                 eventClassName.contains("UserSettings", ignoreCase = true) ||
-                (!isSettingsHomepage && (
+                (!skipKeywordScan && (
                     combinedText.contains("factory data reset") ||
                         combinedText.contains("factory reset") ||
                         combinedText.contains("erase all data") ||
@@ -1796,7 +1826,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         val isDateTimeScreen =
             eventClassName.contains("DateTimeSettings", ignoreCase = true) ||
-                (!isSettingsHomepage && (
+                (!skipKeywordScan && (
                     combinedText.contains("automatic date and time") ||
                         combinedText.contains("set time automatically") ||
                         combinedText.contains("set date") ||
