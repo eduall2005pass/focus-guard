@@ -30,10 +30,20 @@ data class PolicyConfig(
     val playStoreStartHour: Int = 21,
     val playStoreStartMinute: Int = 0,
     val playStoreEndHour: Int = 22,
-    val playStoreEndMinute: Int = 0
+    val playStoreEndMinute: Int = 0,
+    val playStoreIntervalDays: Int = 1,
+    val playStoreAnchorEpochDay: Long = 0L
 ) {
     fun isPlayStoreAllowedNow(calendar: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {
         if (!playStoreScheduleEnabled) return true
+        val interval = if (playStoreIntervalDays in ALLOWED_PLAY_STORE_INTERVAL_DAYS) playStoreIntervalDays else 1
+        if (interval > 1 && playStoreAnchorEpochDay > 0L) {
+            val todayDay = localEpochDay(calendar)
+            val daysSinceAnchor = todayDay - playStoreAnchorEpochDay
+            if (daysSinceAnchor < 0L || daysSinceAnchor % interval != 0L) {
+                return false
+            }
+        }
         val nowMins = calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 + calendar.get(java.util.Calendar.MINUTE)
         val startMins = playStoreStartHour * 60 + playStoreStartMinute
         val endMins = playStoreEndHour * 60 + playStoreEndMinute
@@ -79,11 +89,20 @@ data class PolicyConfig(
             playStoreStartHour = playStoreStartHour.coerceIn(0, 23),
             playStoreStartMinute = playStoreStartMinute.coerceIn(0, 59),
             playStoreEndHour = playStoreEndHour.coerceIn(0, 23),
-            playStoreEndMinute = playStoreEndMinute.coerceIn(0, 59)
+            playStoreEndMinute = playStoreEndMinute.coerceIn(0, 59),
+            playStoreIntervalDays = if (playStoreIntervalDays in ALLOWED_PLAY_STORE_INTERVAL_DAYS) playStoreIntervalDays else 1,
+            playStoreAnchorEpochDay = playStoreAnchorEpochDay.coerceAtLeast(0L)
         )
     }
 
     companion object {
+        val ALLOWED_PLAY_STORE_INTERVAL_DAYS = listOf(1, 3, 7, 14, 30)
+
+        fun localEpochDay(calendar: java.util.Calendar = java.util.Calendar.getInstance()): Long {
+            val offsetMs = calendar.get(java.util.Calendar.ZONE_OFFSET) + calendar.get(java.util.Calendar.DST_OFFSET)
+            return (calendar.timeInMillis + offsetMs) / 86_400_000L
+        }
+
         private val HOSTNAME_LABEL_REGEX = Regex("^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
 
         fun isValidPrivateDnsHost(host: String): Boolean {

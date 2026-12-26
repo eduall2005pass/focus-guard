@@ -1083,6 +1083,58 @@ private fun DowntimeTab(
                     onUpdate(draft.copy(playStoreEndHour = h, playStoreEndMinute = m))
                 }
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Visible Every (Days)",
+                color = TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PolicyConfig.ALLOWED_PLAY_STORE_INTERVAL_DAYS.forEach { days ->
+                    val selected = draft.playStoreIntervalDays == days
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) GuardGreenContainer else DarkSurfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) GuardGreenText.copy(alpha = 0.7f) else DarkBorder,
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable {
+                                onUpdate(
+                                    draft.copy(
+                                        playStoreIntervalDays = days,
+                                        playStoreAnchorEpochDay = PolicyConfig.localEpochDay()
+                                    )
+                                )
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${days}d",
+                            color = if (selected) GuardGreenText else TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+            Text(
+                text = if (draft.playStoreIntervalDays <= 1) {
+                    "Visible every day during the window above."
+                } else {
+                    "Visible every ${draft.playStoreIntervalDays} days during the window above."
+                },
+                color = TextMuted,
+                fontSize = 11.sp
+            )
         }
 
         AdminCard(title = "Allowed Apps During Downtime") {

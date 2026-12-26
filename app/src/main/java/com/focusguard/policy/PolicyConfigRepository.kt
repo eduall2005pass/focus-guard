@@ -100,6 +100,8 @@ class PolicyConfigRepository private constructor(context: Context) {
         obj.put("playStoreStartMinute", c.playStoreStartMinute)
         obj.put("playStoreEndHour", c.playStoreEndHour)
         obj.put("playStoreEndMinute", c.playStoreEndMinute)
+        obj.put("playStoreIntervalDays", c.playStoreIntervalDays)
+        obj.put("playStoreAnchorEpochDay", c.playStoreAnchorEpochDay)
         return obj
     }
 
@@ -166,7 +168,9 @@ class PolicyConfigRepository private constructor(context: Context) {
             playStoreStartHour = obj.optInt("playStoreStartHour", 21).coerceIn(0, 23),
             playStoreStartMinute = obj.optInt("playStoreStartMinute", 0).coerceIn(0, 59),
             playStoreEndHour = obj.optInt("playStoreEndHour", 22).coerceIn(0, 23),
-            playStoreEndMinute = obj.optInt("playStoreEndMinute", 0).coerceIn(0, 59)
+            playStoreEndMinute = obj.optInt("playStoreEndMinute", 0).coerceIn(0, 59),
+            playStoreIntervalDays = obj.optInt("playStoreIntervalDays", 1),
+            playStoreAnchorEpochDay = obj.optLong("playStoreAnchorEpochDay", 0L).coerceAtLeast(0L)
         ).sanitized()
     }
 
