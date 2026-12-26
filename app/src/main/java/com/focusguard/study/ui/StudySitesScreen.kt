@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.filter.CoolingOffEvent
 import com.focusguard.study.filter.FocusInputFilter
 import com.focusguard.study.filter.StudyCoolingOffManager
@@ -78,6 +79,7 @@ fun StudySitesScreen(
     var isSiteLockoutActive by remember { mutableStateOf(siteLockoutManager.isLocked()) }
     var siteLockoutRemainingMillis by remember { mutableLongStateOf(siteLockoutManager.getRemainingMillis()) }
     var siteLockoutReason by remember { mutableStateOf(siteLockoutManager.getLockoutReason()) }
+    var isDowntimeActive by remember { mutableStateOf(DowntimeManager.isDowntimeActive(context)) }
 
     LaunchedEffect(coolingOffManager, siteLockoutManager) {
         while (true) {
@@ -90,7 +92,10 @@ fun StudySitesScreen(
             siteLockoutRemainingMillis = if (siteLocked) siteLockoutManager.getRemainingMillis() else 0L
             siteLockoutReason = if (siteLocked) siteLockoutManager.getLockoutReason() else ""
 
-            if (active || siteLocked) {
+            val downtimeNow = DowntimeManager.isDowntimeActive(context)
+            isDowntimeActive = downtimeNow
+
+            if (active || siteLocked || downtimeNow) {
                 if (showAddDialog) showAddDialog = false
                 if (editingSite != null) {
                     editingSite = null
@@ -147,11 +152,11 @@ fun StudySitesScreen(
 
             Button(
                 onClick = {
-                    if (!isCoolingOffActive && !isSiteLockoutActive) {
+                    if (!isCoolingOffActive && !isSiteLockoutActive && !isDowntimeActive) {
                         showAddDialog = true
                     }
                 },
-                enabled = !isCoolingOffActive && !isSiteLockoutActive,
+                enabled = !isCoolingOffActive && !isSiteLockoutActive && !isDowntimeActive,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GuardGreenContainer,
                     contentColor = GuardGreenText,
@@ -164,6 +169,39 @@ fun StudySitesScreen(
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Add Site", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Nightly Downtime Active Banner
+        if (isDowntimeActive) {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1F1633)),
+                border = CardDefaults.outlinedCardBorder().copy(
+                    brush = androidx.compose.ui.graphics.SolidColor(Color(0xFF7E57C2).copy(alpha = 0.7f))
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = Color(0xFFB39DDB),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Nightly Downtime active — Study Sites and adding new sites are locked.",
+                        color = Color(0xFFEDE7F6),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
 
@@ -338,7 +376,13 @@ fun StudySitesScreen(
                     },
                     isGtcAvailableDuringCoolingOff = !isLockedForSiteBurst && isCoolingOffActive && isGtc,
                     onClick = {
-                        if (isLockedForSiteBurst) {
+                        if (isDowntimeActive) {
+                            Toast.makeText(
+                                context,
+                                "Study Sites are locked during Nightly Downtime.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else if (isLockedForSiteBurst) {
                             Toast.makeText(
                                 context,
                                 "Study Sites locked ($lockoutFormatted remaining) — Only deleting sites is allowed.",
@@ -351,7 +395,7 @@ fun StudySitesScreen(
                         }
                     },
                     onLongClick = {
-                        if (!isCoolingOffActive && !isSiteLockoutActive) {
+                        if (!isCoolingOffActive && !isSiteLockoutActive && !isDowntimeActive) {
                             editingSite = site
                         }
                     },

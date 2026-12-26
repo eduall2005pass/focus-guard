@@ -2,6 +2,7 @@ package com.focusguard.study.repository
 
 import android.content.Context
 import android.util.Log
+import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.filter.FocusInputFilter
 import com.focusguard.study.filter.SiteLockoutEvent
 import com.focusguard.study.filter.StudyNavigationGuard
@@ -255,6 +256,9 @@ class StudyWebsiteRegistry(
      */
     @Synchronized
     fun addWebsite(title: String, rawUrl: String, note: String? = null): Result<ApprovedWebsite> {
+        if (context != null && DowntimeManager.isDowntimeActive(context)) {
+            return Result.failure(IllegalStateException("Study Sites cannot be added during Nightly Downtime."))
+        }
         if (lockoutManager.isLocked()) {
             val remaining = StudySiteLockoutManager.formatRemainingTime(lockoutManager.getRemainingMillis())
             return Result.failure(IllegalStateException("Study Sites locked ($remaining remaining). Only deleting sites is allowed."))
@@ -337,6 +341,9 @@ class StudyWebsiteRegistry(
 
     @Synchronized
     fun updateWebsite(id: String, newTitle: String, newRawUrl: String): Result<ApprovedWebsite> {
+        if (context != null && DowntimeManager.isDowntimeActive(context)) {
+            return Result.failure(IllegalStateException("Study Sites cannot be modified during Nightly Downtime."))
+        }
         if (lockoutManager.isLocked()) {
             val remaining = StudySiteLockoutManager.formatRemainingTime(lockoutManager.getRemainingMillis())
             return Result.failure(IllegalStateException("Study Sites locked ($remaining remaining). Only deleting sites is allowed."))

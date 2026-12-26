@@ -45,6 +45,7 @@ import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
+import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.study.ui.FullscreenStudyBrowser
@@ -233,7 +234,7 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Safe-mode check failed; keeping the main screen available", error)
         }
         try {
-            if (StudySiteLockoutManager.getInstance(this).isLocked()) {
+            if (DowntimeManager.isDowntimeActive(this) || StudySiteLockoutManager.getInstance(this).isLocked()) {
                 activeFullscreenWebsite = null
             }
         } catch (_: Exception) {}
@@ -280,6 +281,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openStudyWebsiteIfAllowed(website: ApprovedWebsite) {
+        if (DowntimeManager.isDowntimeActive(this)) {
+            activeFullscreenWebsite = null
+            Toast.makeText(
+                this,
+                "Study Sites are locked during Nightly Downtime.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         val siteLockout = StudySiteLockoutManager.getInstance(this)
         if (siteLockout.isLocked()) {
             val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockout.getRemainingMillis())

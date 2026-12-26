@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import com.focusguard.policy.DowntimeManager
 import com.focusguard.study.filter.StudyNavigationGuard
 import java.util.Locale
 
@@ -41,6 +42,7 @@ object SpinBrowserGuard {
      * Returns `true` if launched successfully, `false` if SPIN is unavailable.
      */
     fun openInSpinBrowser(context: Context, url: String): Boolean {
+        if (DowntimeManager.isDowntimeActive(context)) return false
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
         return try {
