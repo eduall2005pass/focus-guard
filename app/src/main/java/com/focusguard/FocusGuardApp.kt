@@ -8,7 +8,7 @@ import com.focusguard.essentials.data.backup.DailyBackupScheduler
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfigRepository
-import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.filter.CustomBlockedFilterRepository
 
 class FocusGuardApp : Application() {
     override fun onCreate() {

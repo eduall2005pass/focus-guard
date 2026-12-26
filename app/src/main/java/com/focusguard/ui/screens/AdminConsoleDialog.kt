@@ -57,11 +57,9 @@ import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
-import com.focusguard.study.filter.AddFilterResult
-import com.focusguard.study.filter.CustomBlockedFilterRepository
-import com.focusguard.study.filter.StudyCoolingOffManager
-import com.focusguard.study.model.ApprovedWebsite
-import com.focusguard.study.repository.StudyWebsiteRegistry
+import com.focusguard.filter.AddFilterResult
+import com.focusguard.filter.CustomBlockedFilterRepository
+import com.focusguard.filter.CoolingOffManager
 import com.focusguard.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -73,7 +71,6 @@ private enum class AdminTab(val title: String) {
     APPS("Apps & Installs"),
     TIMERS("App Timers"),
     DOWNTIME("Downtime"),
-    WEBSITES("Websites"),
     SAFETY("Safety & System")
 }
 
@@ -112,7 +109,6 @@ fun AdminConsoleDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val policyRepo = remember(context) { PolicyConfigRepository.getInstance(context) }
-    val websiteRegistry = remember(context) { StudyWebsiteRegistry(context) }
 
     var draft by remember { mutableStateOf(policyRepo.getConfig()) }
     var selectedTab by remember { mutableStateOf(AdminTab.APPS) }
@@ -398,9 +394,6 @@ fun AdminConsoleDialog(
                                 scannedApps = scannedApps,
                                 onUpdate = { draft = it },
                                 onOpenPicker = { showDowntimeAppPicker = true }
-                            )
-                            AdminTab.WEBSITES -> WebsitesTab(
-                                websiteRegistry = websiteRegistry
                             )
                             AdminTab.SAFETY -> SafetyAndSystemTab(
                                 draft = draft,
@@ -1157,200 +1150,6 @@ private fun TimeAdjustRow(
 }
 
 @Composable
-private fun WebsitesTab(websiteRegistry: StudyWebsiteRegistry) {
-    val context = LocalContext.current
-    var siteTitle by remember { mutableStateOf("") }
-    var siteUrl by remember { mutableStateOf("") }
-    var websites by remember { mutableStateOf(websiteRegistry.loadWebsites()) }
-    var editingSite by remember { mutableStateOf<ApprovedWebsite?>(null) }
-    var editTitle by remember { mutableStateOf("") }
-    var editUrl by remember { mutableStateOf("") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        AdminCard(title = "Add Approved Study Website") {
-            OutlinedTextField(
-                value = siteTitle,
-                onValueChange = { siteTitle = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Site Title") },
-                placeholder = { Text("e.g. Khan Academy") }
-            )
-            OutlinedTextField(
-                value = siteUrl,
-                onValueChange = { siteUrl = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Website URL") },
-                placeholder = { Text("https://www.khanacademy.org") }
-            )
-            Button(
-                onClick = {
-                    val t = siteTitle.trim()
-                    val u = siteUrl.trim()
-                    if (t.isNotEmpty() && u.isNotEmpty()) {
-                        val res = websiteRegistry.addWebsite(t, u)
-                        if (res.isSuccess) {
-                            websites = websiteRegistry.loadWebsites()
-                            siteTitle = ""
-                            siteUrl = ""
-                            Toast.makeText(context, "Website added.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(
-                                context,
-                                res.exceptionOrNull()?.message ?: "Could not add site",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
-            ) {
-                Text(
-                    text = "Add Website",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        AdminCard(title = "Approved Study Portals (${websites.size})") {
-            websites.forEach { site ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(DarkSurfaceElevated)
-                        .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = site.title,
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = site.domain,
-                            color = TextMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                editingSite = site
-                                editTitle = site.title
-                                editUrl = site.url
-                            },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit",
-                                tint = GuardGreenText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                websiteRegistry.removeWebsite(site.id)
-                                websites = websiteRegistry.loadWebsites()
-                                Toast.makeText(context, "Website removed.", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete",
-                                tint = GuardRedText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    editingSite?.let { target ->
-        FocusGuardTheme {
-            AlertDialog(
-                onDismissRequest = { editingSite = null },
-                containerColor = DarkSurface,
-                title = {
-                    Text(
-                        text = "Edit Study Website",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = editTitle,
-                            onValueChange = { editTitle = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("Site Title") }
-                        )
-                        OutlinedTextField(
-                            value = editUrl,
-                            onValueChange = { editUrl = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("Website URL") }
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val res = websiteRegistry.updateWebsite(target.id, editTitle, editUrl)
-                            if (res.isSuccess) {
-                                websites = websiteRegistry.loadWebsites()
-                                editingSite = null
-                                Toast.makeText(context, "Website updated.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    res.exceptionOrNull()?.message ?: "Could not update site",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
-                    ) {
-                        Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { editingSite = null }) {
-                        Text("Cancel", color = TextMuted)
-                    }
-                }
-            )
-        }
-    }
-}
-
-@Composable
 private fun SafetyAndSystemTab(
     draft: PolicyConfig,
     isParentalBlocked: Boolean,
@@ -1364,7 +1163,7 @@ private fun SafetyAndSystemTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val coolingOffManager = remember(context) { StudyCoolingOffManager.getInstance(context) }
+    val coolingOffManager = remember(context) { CoolingOffManager.getInstance(context) }
     var isCoolingOffActive by remember { mutableStateOf(coolingOffManager.isCoolingOffActive()) }
     var isClearingCoolingOff by remember { mutableStateOf(false) }
 
@@ -1758,18 +1557,16 @@ private fun AdminBlockedFiltersCard() {
 
     var revealList by remember { mutableStateOf(false) }
     var keywords by remember { mutableStateOf(filterRepo.getCustomKeywords().sorted()) }
-    var domains by remember { mutableStateOf(filterRepo.getCustomDomains().sorted()) }
     var newKeyword by remember { mutableStateOf("") }
-    var newDomain by remember { mutableStateOf("") }
 
-    AdminCard(title = "Blocked Keywords & Domains (Admin)") {
+    AdminCard(title = "Blocked Keywords (Admin)") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "${keywords.size} custom keywords · ${domains.size} custom domains",
+                text = "${keywords.size} custom keywords",
                 color = TextMuted,
                 fontSize = 11.5.sp
             )
@@ -1803,42 +1600,6 @@ private fun AdminBlockedFiltersCard() {
                     if (res is AddFilterResult.Success) {
                         newKeyword = ""
                         keywords = filterRepo.getCustomKeywords().sorted()
-                    }
-                    val msg = when (res) {
-                        is AddFilterResult.Success -> res.message
-                        is AddFilterResult.AlreadyExists -> res.message
-                        is AddFilterResult.Error -> res.message
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GuardGreen)
-            ) {
-                Text(
-                    text = "Add",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            OutlinedTextField(
-                value = newDomain,
-                onValueChange = { newDomain = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text("Add blocked domain...", fontSize = 12.sp) }
-            )
-            Button(
-                onClick = {
-                    val res = filterRepo.addDomain(newDomain)
-                    if (res is AddFilterResult.Success) {
-                        newDomain = ""
-                        domains = filterRepo.getCustomDomains().sorted()
                     }
                     val msg = when (res) {
                         is AddFilterResult.Success -> res.message
@@ -1899,49 +1660,9 @@ private fun AdminBlockedFiltersCard() {
                 }
             }
 
-            if (domains.isNotEmpty()) {
+            if (keywords.isEmpty()) {
                 Text(
-                    text = "Custom Blocked Domains:",
-                    color = TextSecondary,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                domains.forEach { dom ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DarkSurfaceElevated)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = dom,
-                            color = TextPrimary,
-                            fontSize = 12.sp
-                        )
-                        IconButton(
-                            onClick = {
-                                filterRepo.removeDomain(dom)
-                                domains = filterRepo.getCustomDomains().sorted()
-                            },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove",
-                                tint = GuardRedText,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (keywords.isEmpty() && domains.isEmpty()) {
-                Text(
-                    text = "No custom keywords or domains added yet.",
+                    text = "No custom keywords added yet.",
                     color = TextMuted,
                     fontSize = 11.5.sp
                 )

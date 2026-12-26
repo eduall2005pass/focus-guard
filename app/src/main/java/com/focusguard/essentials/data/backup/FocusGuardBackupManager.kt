@@ -10,11 +10,7 @@ import android.util.Base64
 import com.focusguard.essentials.data.database.DailyEssentialsDatabaseHelper
 import com.focusguard.policy.PolicyConfig
 import com.focusguard.policy.PolicyConfigRepository
-import com.focusguard.study.filter.CustomBlockedFilterRepository
-import com.focusguard.study.filter.FocusInputFilter
-import com.focusguard.study.filter.StudyNavigationGuard
-import com.focusguard.study.model.ApprovedWebsite
-import com.focusguard.study.repository.StudyWebsiteRegistry
+import com.focusguard.filter.CustomBlockedFilterRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -28,9 +24,7 @@ data class BackupSummary(
     val timestampMillis: Long,
     val totalDatabaseRows: Int,
     val tableRowCounts: Map<String, Int>,
-    val studyWebsitesCount: Int,
     val customKeywordsCount: Int,
-    val customDomainsCount: Int,
     val policyIncluded: Boolean,
     val streakIncluded: Boolean
 )
@@ -46,7 +40,6 @@ object FocusGuardBackupManager {
 
     private const val MAX_BACKUP_BYTES = 10 * 1024 * 1024 // 10 MB hard cap to prevent OOM
     private const val MAX_TABLE_ROWS = 50_000
-    private const val MAX_WEBSITES = 200
     private const val MAX_CUSTOM_FILTERS = 1_000
     private const val MAX_POLICY_LIST_ENTRIES = 500
     private const val MAX_STREAK_RESET_DATES = 10_000
@@ -62,10 +55,6 @@ object FocusGuardBackupManager {
     private const val KEY_STREAK_ORIGIN_DATE = "streak_origin_date"
 
     private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
-    private val IPV4_OR_NUMERIC_HOST_REGEX = Regex(
-        "^(?:0x[0-9a-f]+|0[0-7]+|\\d+)(?:\\.(?:0x[0-9a-f]+|0[0-7]+|\\d+)){0,3}$",
-        RegexOption.IGNORE_CASE
-    )
 
     // Ordered parent-before-child for foreign-key-safe inserts
     private val ORDERED_TABLES = listOf(
@@ -168,32 +157,12 @@ object FocusGuardBackupManager {
             val policyJsonRaw = PolicyConfigRepository.getInstance(appCtx).exportJson()
             root.put("policyConfig", JSONObject(policyJsonRaw))
 
-            // 3. Export StudyWebsiteRegistry
-            val websites = StudyWebsiteRegistry(appCtx).loadWebsites()
-            val websitesArray = JSONArray()
-            for (site in websites) {
-                val obj = JSONObject()
-                obj.put("id", site.id)
-                obj.put("title", site.title)
-                obj.put("url", site.url)
-                obj.put("domain", site.domain)
-                obj.put("iconName", site.iconName)
-                obj.put("isPredefined", site.isPredefined)
-                obj.put("addedTimestamp", site.addedTimestamp)
-                if (site.note != null) {
-                    obj.put("note", site.note)
-                }
-                websitesArray.put(obj)
-            }
-            root.put("studyWebsites", websitesArray)
 
             // 4. Export CustomBlockedFilterRepository
             val filterRepo = CustomBlockedFilterRepository(appCtx)
             val customKeywords = filterRepo.getCustomKeywords()
-            val customDomains = filterRepo.getCustomDomains()
             val filtersObj = JSONObject()
             filtersObj.put("keywords", JSONArray(customKeywords.sorted()))
-            filtersObj.put("domains", JSONArray(customDomains.sorted()))
             root.put("customBlockedFilters", filtersObj)
 
             // 5. Export focus_guard_streak_prefs & StreakReport data
@@ -209,9 +178,7 @@ object FocusGuardBackupManager {
                     timestampMillis = now,
                     totalDatabaseRows = totalRows,
                     tableRowCounts = tableCounts,
-                    studyWebsitesCount = websites.size,
                     customKeywordsCount = customKeywords.size,
-                    customDomainsCount = customDomains.size,
                     policyIncluded = true,
                     streakIncluded = streakObj.length() > 0
                 )
@@ -337,20 +304,8 @@ object FocusGuardBackupManager {
                 policyRestored = PolicyConfigRepository.getInstance(appCtx).importJson(sanitizedPolicy.toString())
             }
 
-            // 3. Restore StudyWebsiteRegistry with full URL/domain/blocklist/explicit-content sanitization
-            var restoredWebsitesCount = 0
-            val websitesArray = root.optJSONArray("studyWebsites")
-            if (websitesArray != null) {
-                val restoredSites = sanitizeStudyWebsites(websitesArray)
-                if (restoredSites.isNotEmpty()) {
-                    StudyWebsiteRegistry(appCtx).saveWebsites(restoredSites)
-                    restoredWebsitesCount = restoredSites.size
-                }
-            }
-
             // 4. Restore CustomBlockedFilterRepository (only reconcile arrays explicitly present)
             var restoredKeywordsCount = 0
-            var restoredDomainsCount = 0
             val filtersObj = root.optJSONObject("customBlockedFilters")
             if (filtersObj != null) {
                 val filterRepo = CustomBlockedFilterRepository(appCtx)
@@ -375,28 +330,7 @@ object FocusGuardBackupManager {
                     }
                 }
 
-                val dmArray = filtersObj.optJSONArray("domains")
-                if (dmArray != null) {
-                    val targetDomains = LinkedHashSet<String>()
-                    val dmLimit = minOf(dmArray.length(), MAX_CUSTOM_FILTERS)
-                    for (i in 0 until dmLimit) {
-                        val cleaned = cleanCustomDomain(dmArray.optString(i, ""))
-                        if (cleaned != null) {
-                            targetDomains.add(cleaned)
-                        }
-                    }
-                    for (existingDm in filterRepo.getCustomDomains()) {
-                        if (existingDm !in targetDomains) {
-                            filterRepo.removeDomain(existingDm)
-                        }
-                    }
-                    for (dm in targetDomains) {
-                        filterRepo.addDomain(dm)
-                    }
-                }
-
                 restoredKeywordsCount = filterRepo.getCustomKeywordCount()
-                restoredDomainsCount = filterRepo.getCustomDomainCount()
             }
 
             // 5. Restore focus_guard_streak_prefs & StreakReport data
@@ -421,9 +355,7 @@ object FocusGuardBackupManager {
                     timestampMillis = root.optLong("exportedAtMillis", System.currentTimeMillis()),
                     totalDatabaseRows = totalRows,
                     tableRowCounts = tableCounts,
-                    studyWebsitesCount = restoredWebsitesCount,
                     customKeywordsCount = restoredKeywordsCount,
-                    customDomainsCount = restoredDomainsCount,
                     policyIncluded = policyRestored,
                     streakIncluded = streakRestored
                 )
@@ -433,90 +365,8 @@ object FocusGuardBackupManager {
         }
     }
 
-    private fun isRawIpAddress(host: String): Boolean {
-        val h = host.trim()
-        if (h.startsWith("[") || h.contains(":")) return true
-        return IPV4_OR_NUMERIC_HOST_REGEX.matches(h)
-    }
-
     private fun isValidPackageName(pkg: String): Boolean {
         return pkg.length in 3..255 && PACKAGE_NAME_REGEX.matches(pkg)
-    }
-
-    private fun cleanCustomDomain(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.length > 512) return null
-        var clean = trimmed.lowercase(Locale.US)
-        clean = clean.removePrefix("https://").removePrefix("http://")
-        clean = clean.split("/")[0].split("?")[0].split("#")[0]
-        if (clean.contains("@")) {
-            clean = clean.substringAfterLast("@")
-        }
-        clean = clean.split(":")[0].trim().trimEnd('.')
-        if (clean.isEmpty() || clean.length > 253 || !clean.contains(".") || clean.any { it.isWhitespace() || it.isISOControl() }) {
-            return null
-        }
-        return clean
-    }
-
-    private fun sanitizeStudyWebsites(websitesArray: JSONArray): List<ApprovedWebsite> {
-        val restoredSites = mutableListOf<ApprovedWebsite>()
-        val seenIds = HashSet<String>()
-        val seenDomains = HashSet<String>()
-        val limit = minOf(websitesArray.length(), MAX_WEBSITES)
-
-        for (i in 0 until limit) {
-            val obj = websitesArray.optJSONObject(i) ?: continue
-            val id = obj.optString("id", "").trim().take(128)
-            val title = obj.optString("title", "").trim().take(200)
-            val rawUrl = obj.optString("url", "").trim().take(MAX_TEXT_FIELD_LENGTH)
-            if (id.isEmpty() || title.isEmpty() || rawUrl.isEmpty()) continue
-
-            val scheme = rawUrl.substringBefore("://", "").lowercase(Locale.US)
-            if (scheme != "http" && scheme != "https") continue
-
-            val (parsedHost, _) = StudyNavigationGuard.parseUriHostAndPath(rawUrl)
-            val normalizedHost = parsedHost?.lowercase(Locale.US)?.trim()?.trimEnd('.') ?: ""
-            if (normalizedHost.isEmpty() || !normalizedHost.contains(".") || isRawIpAddress(normalizedHost)) {
-                continue
-            }
-
-            val note = obj.optString("note", "").trim().take(500).takeIf { it.isNotBlank() }
-
-            if (FocusInputFilter.explicitHit(rawUrl) != null ||
-                FocusInputFilter.explicitHit(title) != null ||
-                (note != null && FocusInputFilter.explicitHit(note) != null)
-            ) {
-                continue
-            }
-
-            if (StudyNavigationGuard.isHostBlocked(normalizedHost) ||
-                StudyNavigationGuard.isCategoricallyForbidden(normalizedHost) ||
-                StudyNavigationGuard.isYoutubeHost(normalizedHost)
-            ) {
-                continue
-            }
-
-            if (!seenIds.add(id) || !seenDomains.add(normalizedHost)) continue
-
-            val iconName = obj.optString("iconName", "globe").trim().take(64).ifEmpty { "globe" }
-            val isPredefined = obj.optBoolean("isPredefined", false)
-            val addedTimestamp = obj.optLong("addedTimestamp", System.currentTimeMillis()).coerceAtLeast(0L)
-
-            restoredSites.add(
-                ApprovedWebsite(
-                    id = id,
-                    title = title,
-                    url = rawUrl,
-                    domain = normalizedHost,
-                    iconName = iconName,
-                    isPredefined = isPredefined,
-                    addedTimestamp = addedTimestamp,
-                    note = note
-                )
-            )
-        }
-        return restoredSites
     }
 
     private fun sanitizePolicyConfigJson(raw: JSONObject): JSONObject {

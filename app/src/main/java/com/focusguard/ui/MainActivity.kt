@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,20 +36,12 @@ import androidx.lifecycle.lifecycleScope
 import com.focusguard.R
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.DailyEssentialsMainHost
-import com.focusguard.study.filter.StudyCoolingOffManager
-import com.focusguard.study.filter.StudySiteLockoutManager
+import com.focusguard.filter.CoolingOffManager
 import com.focusguard.data.model.AppItem
 import com.focusguard.data.model.DeviceOwnerStatus
 import com.focusguard.data.model.PolicyEnforcementResult
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
-import com.focusguard.study.model.ApprovedWebsite
-import com.focusguard.study.repository.StudyWebsiteRegistry
-import com.focusguard.study.ui.FullscreenStudyBrowser
-import com.focusguard.study.ui.StudyPortalScreen
-import com.focusguard.study.ui.StudySitesScreen
-import com.focusguard.study.ui.formatCoolingOffTime
-import com.focusguard.study.ui.isGtcWebsite
 import com.focusguard.ui.screens.AdminProvisioningScreen
 import com.focusguard.ui.screens.AllowedAppsScreen
 import com.focusguard.ui.screens.StatusScreen
@@ -59,7 +50,6 @@ import com.focusguard.data.security.SecurityPinManager
 import com.focusguard.ui.components.SetSecurityPinDialog
 import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.ui.components.SecurityThreeDotMenu
-import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,9 +75,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var currentScreenMode by mutableStateOf(AppScreenMode.DAILY_ESSENTIALS)
-    private var initialSecurityTabIndex by mutableIntStateOf(0)
     private var essentialsStartTab by mutableStateOf(EssentialsNavigationTab.HOME)
-    private var activeFullscreenWebsite by mutableStateOf<ApprovedWebsite?>(null)
     private var currentStatus by mutableStateOf(DeviceOwnerStatus())
     private var isEnforcing by mutableStateOf(false)
     private var lastResult by mutableStateOf<PolicyEnforcementResult?>(null)
@@ -107,11 +95,6 @@ class MainActivity : ComponentActivity() {
         controller = DevicePolicyController(this)
         repository = AllowlistRepository(this)
         dailyEssentialsRepo = DailyEssentialsRepository(this)
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                com.focusguard.study.repository.StudyWebsiteRegistry(this@MainActivity).loadWebsites()
-            } catch (_: Exception) {}
-        }
         handleScreenModeIntent(intent)
 
         try {
@@ -145,7 +128,6 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val pinManager = remember { SecurityPinManager(this@MainActivity) }
-            val studyWebsiteRegistry = remember { StudyWebsiteRegistry(this@MainActivity) }
             var isPinSet by remember { mutableStateOf(pinManager.isPinSet()) }
 
             if (!isPinSet) {
@@ -165,12 +147,6 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-            } else if (activeFullscreenWebsite != null) {
-                FullscreenStudyBrowser(
-                    website = activeFullscreenWebsite!!,
-                    approvedHosts = studyWebsiteRegistry.getAllowedHosts(),
-                    onClose = { activeFullscreenWebsite = null }
-                )
             } else {
                 when (currentScreenMode) {
                     AppScreenMode.DAILY_ESSENTIALS -> {
@@ -181,14 +157,6 @@ class MainActivity : ComponentActivity() {
                                 essentialsStartTab = EssentialsNavigationTab.HOME
                             },
                             onOpenFocusGuardStatus = {
-                                initialSecurityTabIndex = 0
-                                currentScreenMode = AppScreenMode.DEVICE_SECURITY
-                            },
-                            onOpenStudyWebsite = { website ->
-                                openStudyWebsiteIfAllowed(website)
-                            },
-                            onOpenStudySitesTab = {
-                                initialSecurityTabIndex = 1
                                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
                             },
                             pinManager = pinManager
@@ -201,7 +169,6 @@ class MainActivity : ComponentActivity() {
                             }
 
                             MainContent(
-                                initialTabIndex = initialSecurityTabIndex,
                                 pinManager = pinManager,
                                 onBackToEssentials = {
                                     currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
@@ -209,9 +176,6 @@ class MainActivity : ComponentActivity() {
                                 onOpenStreakReport = {
                                     essentialsStartTab = EssentialsNavigationTab.STREAK_REPORT
                                     currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
-                                },
-                                onOpenWebsite = { website ->
-                                    openStudyWebsiteIfAllowed(website)
                                 }
                             )
                         }
@@ -232,16 +196,7 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Safe-mode check failed; keeping the main screen available", error)
         }
         try {
-            if (StudySiteLockoutManager.getInstance(this).isLocked()) {
-                activeFullscreenWebsite = null
-            }
-        } catch (_: Exception) {}
-        try {
-            if (StudyCoolingOffManager.getInstance(this).isCoolingOffActive()) {
-                val openSite = activeFullscreenWebsite
-                if (openSite != null && !isGtcWebsite(openSite)) {
-                    activeFullscreenWebsite = null
-                }
+            if (CoolingOffManager.getInstance(this).isCoolingOffActive()) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     try {
                         val allowedPackages = try {
@@ -278,53 +233,10 @@ class MainActivity : ComponentActivity() {
         handleScreenModeIntent(intent)
     }
 
-    private fun openStudyWebsiteIfAllowed(website: ApprovedWebsite) {
-        val siteLockout = StudySiteLockoutManager.getInstance(this)
-        if (siteLockout.isLocked()) {
-            val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockout.getRemainingMillis())
-            Toast.makeText(
-                this,
-                "Study Sites locked ($remaining remaining) — Only deleting sites is allowed.",
-                Toast.LENGTH_LONG
-            ).show()
-            initialSecurityTabIndex = 1
-            currentScreenMode = AppScreenMode.DEVICE_SECURITY
-            return
-        }
-        val coolingOff = StudyCoolingOffManager.getInstance(this)
-        if (coolingOff.isCoolingOffActive() && !isGtcWebsite(website)) {
-            val remaining = formatCoolingOffTime(coolingOff.getRemainingMillis())
-            Toast.makeText(
-                this,
-                "Cooling-off active ($remaining remaining) — Only Guess The Case (GTC) is available",
-                Toast.LENGTH_LONG
-            ).show()
-            initialSecurityTabIndex = 1
-            currentScreenMode = AppScreenMode.DEVICE_SECURITY
-            return
-        }
-        activeFullscreenWebsite = website
-    }
-
     private fun handleScreenModeIntent(intent: android.content.Intent?) {
-        activeFullscreenWebsite = null
         when (intent?.getStringExtra("screen_mode")) {
             "security" -> {
-                initialSecurityTabIndex = intent.getIntExtra("tab_index", 0)
                 currentScreenMode = AppScreenMode.DEVICE_SECURITY
-            }
-            "study_sites", "study_resources" -> {
-                initialSecurityTabIndex = 1
-                currentScreenMode = AppScreenMode.DEVICE_SECURITY
-            }
-            "telegram_study" -> {
-                initialSecurityTabIndex = 1
-                currentScreenMode = AppScreenMode.DEVICE_SECURITY
-                val tgSite = StudyWebsiteRegistry(this).loadWebsites()
-                    .firstOrNull { it.domain.contains("telegram", ignoreCase = true) }
-                if (tgSite != null) {
-                    openStudyWebsiteIfAllowed(tgSite)
-                }
             }
             "essentials" -> {
                 currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
@@ -340,11 +252,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         SecurityPinManager.lockSession()
         com.focusguard.streakreport.widget.StreakWidgets.refreshAllAsync(this)
-        // Keep active study site (e.g. Telegram Study) alive when switching apps;
-        // otherwise return to Daily Essentials Home as before.
-        if (activeFullscreenWebsite == null) {
-            currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
-        }
+        currentScreenMode = AppScreenMode.DAILY_ESSENTIALS
     }
 
     private fun refreshStatusSafely() {
@@ -463,28 +371,13 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun MainContent(
-        initialTabIndex: Int = 0,
         pinManager: SecurityPinManager,
         onBackToEssentials: () -> Unit,
-        onOpenStreakReport: () -> Unit,
-        onOpenWebsite: (ApprovedWebsite) -> Unit
+        onOpenStreakReport: () -> Unit
     ) {
-        var selectedTabIndex by remember(initialTabIndex) { mutableStateOf(initialTabIndex.coerceIn(0, 1)) }
-        var showTelegramInStudySites by remember { mutableStateOf(false) }
-        var isWebViewMode by remember { mutableStateOf(false) }
-        val studyWebsiteRegistry = remember { StudyWebsiteRegistry(this@MainActivity) }
-
-        LaunchedEffect(selectedTabIndex) {
-            if (selectedTabIndex != 1) {
-                showTelegramInStudySites = false
-                isWebViewMode = false
-            }
-        }
-
         Scaffold(
             topBar = {
-                if (!isWebViewMode) {
-                    TopAppBar(
+                TopAppBar(
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -534,7 +427,6 @@ class MainActivity : ComponentActivity() {
                         titleContentColor = TextPrimary
                     )
                 )
-                }
             },
             bottomBar = {
                 CompactNavBar(containerColor = DarkSurface) {
@@ -563,28 +455,14 @@ class MainActivity : ComponentActivity() {
                         Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null)
                     }
                     CompactNavItem(
-                        selected = selectedTabIndex == 0,
-                        onClick = { selectedTabIndex = 0 },
+                        selected = true,
+                        onClick = {},
                         label = "Status",
                         selectedColor = GuardGreenText,
                         unselectedColor = TextMuted,
                         indicatorColor = GuardGreenContainer
                     ) {
                         Icon(Icons.Default.Shield, contentDescription = null)
-                    }
-                    CompactNavItem(
-                        selected = selectedTabIndex == 1,
-                        onClick = {
-                            selectedTabIndex = 1
-                            showTelegramInStudySites = false
-                            isWebViewMode = false
-                        },
-                        label = "Study Sites",
-                        selectedColor = GuardGreenText,
-                        unselectedColor = TextMuted,
-                        indicatorColor = GuardGreenContainer
-                    ) {
-                        Icon(Icons.Default.School, contentDescription = null)
                     }
                 }
             },
@@ -595,53 +473,12 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .padding(paddingValues)
             ) {
-                when (selectedTabIndex) {
-                    0 -> StatusScreen(
-                        status = currentStatus,
-                        isEnforcing = isEnforcing,
-                        lastResult = lastResult,
-                        onEnforceClicked = { triggerEnforceAll() }
-                    )
-                    else -> if (showTelegramInStudySites) {
-                        StudyPortalScreen(
-                            initialOpenTelegram = true,
-                            onExitTelegram = {
-                                showTelegramInStudySites = false
-                                isWebViewMode = false
-                            },
-                            onWebViewModeChanged = { inWebView -> isWebViewMode = inWebView }
-                        )
-                    } else {
-                        StudySitesScreen(
-                            websiteRegistry = studyWebsiteRegistry,
-                            onOpenWebsite = onOpenWebsite,
-                            onOpenTelegram = {
-                                val siteLockout = StudySiteLockoutManager.getInstance(this@MainActivity)
-                                if (siteLockout.isLocked()) {
-                                    val remaining = StudySiteLockoutManager.formatRemainingTime(siteLockout.getRemainingMillis())
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Study Sites locked ($remaining remaining) — Telegram is blocked.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    return@StudySitesScreen
-                                }
-                                val coolingOff = StudyCoolingOffManager.getInstance(this@MainActivity)
-                                if (coolingOff.isCoolingOffActive()) {
-                                    val remaining = formatCoolingOffTime(coolingOff.getRemainingMillis())
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Cooling-off active ($remaining remaining) — Telegram is blocked during Focus Block",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                } else {
-                                    showTelegramInStudySites = true
-                                    isWebViewMode = true
-                                }
-                            }
-                        )
-                    }
-                }
+                StatusScreen(
+                    status = currentStatus,
+                    isEnforcing = isEnforcing,
+                    lastResult = lastResult,
+                    onEnforceClicked = { triggerEnforceAll() }
+                )
             }
         }
     }

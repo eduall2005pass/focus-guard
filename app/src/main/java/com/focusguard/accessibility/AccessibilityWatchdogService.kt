@@ -25,7 +25,7 @@ import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.DowntimeManager
 import com.focusguard.policy.PolicyConfigRepository
-import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.filter.CoolingOffManager
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -206,7 +206,7 @@ class AccessibilityWatchdogService : Service() {
 
     private fun sweepUnauthorizedApps() {
         try {
-            StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive()
+            CoolingOffManager.getInstance(applicationContext).isCoolingOffActive()
         } catch (_: Exception) {}
 
         try {

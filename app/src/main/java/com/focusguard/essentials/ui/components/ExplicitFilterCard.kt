@@ -19,8 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusguard.accessibility.WhatsAppCommunityAccessibilityService
 import com.focusguard.essentials.ui.theme.*
-import com.focusguard.study.filter.AddFilterResult
-import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.filter.AddFilterResult
+import com.focusguard.filter.CustomBlockedFilterRepository
 
 @Composable
 fun ExplicitFilterCard(
@@ -30,12 +30,9 @@ fun ExplicitFilterCard(
     val context = LocalContext.current
     val actualRepo = customFilterRepository ?: remember(context) { CustomBlockedFilterRepository(context) }
     var blockedKeywordCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getTotalKeywordCount()) }
-    var blockedDomainCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getTotalDomainCount()) }
     var customKeywordCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getCustomKeywordCount()) }
-    var customDomainCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getCustomDomainCount()) }
 
     var showAddKeywordDialog by remember { mutableStateOf(false) }
-    var showAddDomainDialog by remember { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -89,40 +86,6 @@ fun ExplicitFilterCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Blocked Domains Metric
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = WarmIvorySubtle),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Blocked Domains",
-                            fontFamily = IslamicSansFont,
-                            style = MaterialTheme.typography.labelSmall.copy(color = MutedSlateText)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "$blockedDomainCount",
-                            fontFamily = IslamicSansFont,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = DeepEmerald
-                            )
-                        )
-                        if (customDomainCount > 0) {
-                            Text(
-                                text = "Custom: $customDomainCount",
-                                fontFamily = IslamicSansFont,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = SubtleGrayText)
-                            )
-                        }
-                    }
-                }
-
                 // Blocked Keywords Metric
                 Card(
                     shape = RoundedCornerShape(12.dp),
@@ -158,7 +121,6 @@ fun ExplicitFilterCard(
                 }
             }
 
-            // Action Buttons: + কি-ওয়ার্ড & + ডোমেইন (Zero PIN required!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -175,20 +137,6 @@ fun ExplicitFilterCard(
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFFFF8A80))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Keyword", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                OutlinedButton(
-                    onClick = { showAddDomainDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkForestText),
-                    border = ButtonDefaults.outlinedButtonBorder.copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(SageGreenBorder)
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = DeepEmerald)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Domain", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -273,93 +221,6 @@ fun ExplicitFilterCard(
             },
             dismissButton = {
                 TextButton(onClick = { showAddKeywordDialog = false }) {
-                    Text("Cancel", color = MutedSlateText)
-                }
-            },
-            containerColor = EssentialsDialogSurface,
-            shape = RoundedCornerShape(16.dp)
-        )
-    }
-
-    // Add Blocked Domain Dialog
-    if (showAddDomainDialog) {
-        DisposableEffect(Unit) {
-            WhatsAppCommunityAccessibilityService.enterFilterEntryDialog()
-            onDispose {
-                WhatsAppCommunityAccessibilityService.exitFilterEntryDialog()
-            }
-        }
-        var newDomain by remember { mutableStateOf("") }
-        var domainError by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showAddDomainDialog = false },
-            icon = { Icon(Icons.Default.Block, contentDescription = null, tint = Color(0xFFFF8A80)) },
-            title = {
-                Text(
-                    text = "Add Blocked Domain",
-                    fontFamily = IslamicSerifFont,
-                    fontWeight = FontWeight.Bold,
-                    color = DarkForestText
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter a domain to block from the study browser. Once added, it will remain permanently blocked.",
-                        fontFamily = IslamicSansFont,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MutedSlateText
-                    )
-                    OutlinedTextField(colors = essentialsFieldColors(),
-                        value = newDomain,
-                        onValueChange = {
-                            newDomain = it
-                            domainError = null
-                        },
-                        label = { Text("Domain or website address") },
-                        placeholder = { Text("e.g. badsite.com") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    domainError?.let { errorMsg ->
-                        Text(
-                            text = errorMsg,
-                            color = if (errorMsg.contains("Already")) Color(0xFFFFB74D) else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val result = actualRepo.addDomain(newDomain)
-                        when (result) {
-                            is AddFilterResult.AlreadyExists -> {
-                                domainError = result.message
-                                Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
-                            }
-                            is AddFilterResult.Error -> {
-                                domainError = result.message
-                            }
-                            is AddFilterResult.Success -> {
-                                blockedDomainCount = actualRepo.getTotalDomainCount()
-                                customDomainCount = actualRepo.getCustomDomainCount()
-                                showAddDomainDialog = false
-                                Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DeepEmerald),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("Block Permanently", color = Color(0xFFF3F7F5))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDomainDialog = false }) {
                     Text("Cancel", color = MutedSlateText)
                 }
             },

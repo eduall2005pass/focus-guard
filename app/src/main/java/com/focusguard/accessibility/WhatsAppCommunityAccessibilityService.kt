@@ -21,10 +21,10 @@ import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.ui.SleepTimeActivity
 import com.focusguard.policy.DowntimeManager
-import com.focusguard.study.filter.CoolingOffEvent
-import com.focusguard.study.filter.CustomBlockedFilterRepository
-import com.focusguard.study.filter.FocusInputFilter
-import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.filter.CoolingOffEvent
+import com.focusguard.filter.CustomBlockedFilterRepository
+import com.focusguard.filter.FocusInputFilter
+import com.focusguard.filter.CoolingOffManager
 import com.focusguard.ui.MainActivity
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -559,7 +559,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                         }
                         return
                     }
-                    val lockoutOrDowntimeActive = StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive() ||
+                    val lockoutOrDowntimeActive = CoolingOffManager.getInstance(applicationContext).isCoolingOffActive() ||
                         DowntimeManager.isDowntimeActive(applicationContext)
                     val exemptGeminiInPane = !lockoutOrDowntimeActive && panePkg == DevicePolicyController.GEMINI_BARD_PACKAGE
                     if (panePkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
@@ -625,7 +625,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         // 0.6. Instant Unauthorized App Interception
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val lockoutOrDowntimeActive = StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive() ||
+            val lockoutOrDowntimeActive = CoolingOffManager.getInstance(applicationContext).isCoolingOffActive() ||
                 DowntimeManager.isDowntimeActive(applicationContext)
             val exemptGemini = !lockoutOrDowntimeActive && pkg == DevicePolicyController.GEMINI_BARD_PACKAGE
             if (pkg != DevicePolicyController.GOOGLE_APP_PACKAGE &&
@@ -644,6 +644,11 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
+        // 0.65. Telegram / Nagram: close the global search screen
+        if (TelegramSearchGuard.isTelegramPackage(pkg)) {
+            blockTelegramGlobalSearch(event)
+        }
+
         // 0.7. Smart In-App Browser & Embedded WebView Guard (Option A)
         if (inspectAndBlockInAppBrowser(event, pkg, eventClassName)) {
             return
@@ -657,7 +662,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         // 2. Google App & Lens / Search Guard (also lock Gemini inside Google App during Cooling-Off / Downtime)
         if (pkg == DevicePolicyController.GOOGLE_APP_PACKAGE) {
-            val isCoolingOff = StudyCoolingOffManager.getInstance(applicationContext).isCoolingOffActive()
+            val isCoolingOff = CoolingOffManager.getInstance(applicationContext).isCoolingOffActive()
             val isDowntime = DowntimeManager.isDowntimeActive(applicationContext)
             if (isCoolingOff || isDowntime) {
                 Log.w(TAG, "Lockout/Downtime active — blocking Google App / Gemini access.")
@@ -1018,6 +1023,36 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         return true
     }
 
+    private var lastTelegramScan = 0L
+    private var lastTelegramBack = 0L
+    private val telegramSearchCheck = Runnable { closeTelegramGlobalSearchIfOpen() }
+
+    private fun blockTelegramGlobalSearch(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED
+        ) return
+        // Telegram emits many events; scan at most every 250 ms, plus once after they settle.
+        mainHandler.removeCallbacks(telegramSearchCheck)
+        mainHandler.postDelayed(telegramSearchCheck, 300L)
+        val now = System.currentTimeMillis()
+        if (now - lastTelegramScan >= 250L) {
+            lastTelegramScan = now
+            closeTelegramGlobalSearchIfOpen()
+        }
+    }
+
+    private fun closeTelegramGlobalSearchIfOpen() {
+        val root = rootInActiveWindow ?: return
+        if (!TelegramSearchGuard.isTelegramPackage(root.packageName?.toString() ?: return)) return
+        if (!TelegramSearchGuard.isGlobalSearchScreen(TelegramSearchGuard.visibleLabels(root))) return
+        val now = System.currentTimeMillis()
+        if (now - lastTelegramBack < 700L) return
+        lastTelegramBack = now
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        Toast.makeText(applicationContext, "Focus Guard: Telegram global search is blocked.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun handleGoogleAppEvent(event: AccessibilityEvent) {
         val className = event.className?.toString() ?: ""
 
@@ -1326,29 +1361,62 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun inspectTextForExplicitContent(event: AccessibilityEvent) {
+    private var pendingHeldText: String? = null
+    private val settledTextCheck = Runnable {
+        pendingHeldText = null
+        try {
+            inspectTextForExplicitContent(null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Settled text check failed: ${e.message}")
+        }
+    }
+
+    /** Re-checks a held-back word once typing has paused. */
+    private fun scheduleSettledCheck(text: String) {
+        if (text == pendingHeldText) return
+        pendingHeldText = text
+        mainHandler.removeCallbacks(settledTextCheck)
+        mainHandler.postDelayed(settledTextCheck, 2000L)
+    }
+
+    private fun cancelSettledCheck() {
+        pendingHeldText = null
+        mainHandler.removeCallbacks(settledTextCheck)
+    }
+
+    /** [event] is null for the delayed check after typing has paused. */
+    private fun inspectTextForExplicitContent(event: AccessibilityEvent?) {
         if (!PolicyConfigRepository.cachedConfig.inputFilterEnabled) return
-        if (event.packageName?.toString() == applicationContext.packageName && isFilterEntryDialogActive()) {
+        val sourcePackage = event?.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+        if (sourcePackage == applicationContext.packageName && isFilterEntryDialogActive()) {
             return
         }
 
         val candidateTexts = mutableListOf<String>()
 
         // 1. Text from event itself (zero IPC overhead)
-        event.text?.forEach { charSeq ->
+        event?.text?.forEach { charSeq ->
             val str = charSeq?.toString()
             if (!str.isNullOrBlank()) candidateTexts.add(str)
         }
 
         // 2. Text from event source (single IPC call)
-        val sourceNode = try { event.source } catch (_: Exception) { null }
+        val sourceNode = try { event?.source } catch (_: Exception) { null }
         val sourceText = try { sourceNode?.text?.toString() } catch (_: Exception) { null }
         if (!sourceText.isNullOrBlank()) candidateTexts.add(sourceText)
+
+        // Text that is being typed gets the lenient check; static screen text gets the full one.
+        val typing = event != null && (
+            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+                sourceNode?.isEditable == true
+            )
 
         // Fast check: did event or source text contain an explicit hit?
         var detectedHit: String? = null
         for (candidate in candidateTexts) {
-            val hit = FocusInputFilter.explicitHit(candidate)
+            val hit = FocusInputFilter.explicitHit(candidate, typing)
             if (hit != null) {
                 detectedHit = hit
                 break
@@ -1364,11 +1432,17 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             val focusedText = try { focusedInput?.text?.toString() } catch (_: Exception) { null }
             if (!focusedText.isNullOrBlank() && !candidateTexts.contains(focusedText)) {
                 candidateTexts.add(focusedText)
-                detectedHit = FocusInputFilter.explicitHit(focusedText)
+                detectedHit = FocusInputFilter.explicitHit(focusedText, event != null)
             }
         }
 
-        val explicitHit = detectedHit ?: return
+        if (detectedHit == null) {
+            val held = candidateTexts.firstOrNull { FocusInputFilter.explicitHit(it) != null }
+            if (held != null) scheduleSettledCheck(held) else cancelSettledCheck()
+            return
+        }
+        cancelSettledCheck()
+        val explicitHit: String = detectedHit
 
         val now = System.currentTimeMillis()
         val isDebouncedRepeat = now - lastExplicitDetectionTime < 1500L && explicitHit == lastExplicitHitWord
@@ -1377,7 +1451,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             lastExplicitHitWord = explicitHit
         }
 
-        Log.w(TAG, "EXPLICIT INPUT DETECTED on device in ${event.packageName}: '$explicitHit'")
+        Log.w(TAG, "EXPLICIT INPUT DETECTED on device in $sourcePackage: '$explicitHit'")
 
         // 1. Immediately wipe the explicit text ONLY from editable/focused nodes containing the violation
         val clearArgs = Bundle().apply {
@@ -1442,8 +1516,8 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_BACK)
         }
 
-        // 2. Record violation in StudyCoolingOffManager
-        val coolingOff = StudyCoolingOffManager.getInstance(applicationContext)
+        // 2. Record violation in CoolingOffManager
+        val coolingOff = CoolingOffManager.getInstance(applicationContext)
         when (val eventResult = coolingOff.recordViolation(explicitHit)) {
             is CoolingOffEvent.Warning -> {
                 Log.w(TAG, "Explicit input '$explicitHit' wiped silently. Violation count: ${eventResult.currentAttempts}/10")

@@ -7,7 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
-import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.filter.CoolingOffManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -138,7 +138,7 @@ class AppUsageLimitManager(private val context: Context) {
                     return@launch
                 }
                 val isCoolingOff = try {
-                    StudyCoolingOffManager.getInstance(appCtx).isCoolingOffActive()
+                    CoolingOffManager.getInstance(appCtx).isCoolingOffActive()
                 } catch (_: Exception) {
                     false
                 }

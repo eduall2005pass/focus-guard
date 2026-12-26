@@ -40,14 +40,12 @@ import com.focusguard.essentials.data.model.QazaSettings
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
 import com.focusguard.essentials.ui.components.ExplicitFilterCard
 import com.focusguard.essentials.ui.components.QazaBalanceDialog
-import com.focusguard.essentials.ui.components.StudyResourcesCard
 import com.focusguard.essentials.ui.components.EventTrackerCard
 import com.focusguard.essentials.ui.screens.DailyEssentialsScreen
 import com.focusguard.essentials.ui.screens.MonthlyReportScreen
 import com.focusguard.essentials.ui.screens.ReadingLibraryScreen
 import com.focusguard.streakreport.ui.StreakReportHost
 import com.focusguard.essentials.ui.theme.*
-import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.ui.components.SecurityThreeDotMenu
 import kotlinx.coroutines.Dispatchers
@@ -74,8 +72,6 @@ enum class EssentialsNavigationTab {
 fun DailyEssentialsMainHost(
     repository: DailyEssentialsRepository,
     onOpenFocusGuardStatus: () -> Unit,
-    onOpenStudyWebsite: (ApprovedWebsite) -> Unit = {},
-    onOpenStudySitesTab: () -> Unit = {},
     pinManager: SecurityPinManager? = null,
     modifier: Modifier = Modifier,
     initialTab: EssentialsNavigationTab = EssentialsNavigationTab.HOME,
@@ -188,8 +184,6 @@ fun DailyEssentialsMainHost(
                             repository = repository,
                             onOpenFocusGuardAdmin = onOpenFocusGuardStatus,
                             onOpenQazaSetup = { showQazaSetupDialog = true },
-                            onOpenStudyWebsite = onOpenStudyWebsite,
-                            onOpenAllStudySites = onOpenStudySitesTab,
                             onDataRestored = {
                                 coroutineScope.launch {
                                     qazaSettings = repository.getQazaSettings()
@@ -243,16 +237,6 @@ fun DailyEssentialsMainHost(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Adjust Starting Qaza Balances", color = DeepEmerald, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    TextButton(
-                        onClick = {
-                            showSettingsSheet = false
-                            currentTab = EssentialsNavigationTab.PROFILE
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Study Resources & Sites", color = DeepEmerald, fontWeight = FontWeight.SemiBold)
                     }
 
                     TextButton(
@@ -463,8 +447,6 @@ private fun EssentialsProfileScreen(
     repository: DailyEssentialsRepository,
     onOpenFocusGuardAdmin: () -> Unit,
     onOpenQazaSetup: () -> Unit,
-    onOpenStudyWebsite: (ApprovedWebsite) -> Unit,
-    onOpenAllStudySites: () -> Unit,
     onDataRestored: () -> Unit,
     pinManager: SecurityPinManager?
 ) {
@@ -508,7 +490,7 @@ private fun EssentialsProfileScreen(
                 lastBackupMillis = summary.timestampMillis
                 Toast.makeText(
                     context,
-                    "Backup saved (${summary.totalDatabaseRows} records, ${summary.studyWebsitesCount} sites)",
+                    "Backup saved (${summary.totalDatabaseRows} records)",
                     Toast.LENGTH_LONG
                 ).show()
             }.onFailure { err ->
@@ -535,7 +517,7 @@ private fun EssentialsProfileScreen(
                 onDataRestored()
                 Toast.makeText(
                     context,
-                    "Restored ${summary.totalDatabaseRows} records, ${summary.studyWebsitesCount} sites",
+                    "Restored ${summary.totalDatabaseRows} records",
                     Toast.LENGTH_LONG
                 ).show()
             }.onFailure { err ->
@@ -611,12 +593,6 @@ private fun EssentialsProfileScreen(
                 tint = DarkForestText
             )
         }
-
-        // 1. Study Resources Card (BoiMate, Medical Study, GTC, Approved Sites)
-        StudyResourcesCard(
-            onOpenWebsite = onOpenStudyWebsite,
-            onOpenAllSites = onOpenAllStudySites
-        )
 
         // 2. Explicit Filter & Blocklist Card (Zero PIN required!)
         EventTrackerCard(
