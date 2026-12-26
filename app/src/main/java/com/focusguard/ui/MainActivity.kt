@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import com.focusguard.accessibility.SpinBrowserGuard
 import com.focusguard.ui.components.CompactNavBar
 import com.focusguard.ui.components.CompactNavItem
 import com.focusguard.essentials.ui.EssentialsNavigationTab
@@ -301,6 +302,9 @@ class MainActivity : ComponentActivity() {
             ).show()
             initialSecurityTabIndex = 1
             currentScreenMode = AppScreenMode.DEVICE_SECURITY
+            return
+        }
+        if (SpinBrowserGuard.openInSpinBrowser(this, website.url)) {
             return
         }
         activeFullscreenWebsite = website

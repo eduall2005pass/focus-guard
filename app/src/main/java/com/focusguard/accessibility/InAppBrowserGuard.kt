@@ -38,7 +38,9 @@ object InAppBrowserGuard {
         "com.ihadis.ihadis",
         "com.hadithbd",
         "com.tos.namajtime",
-        "com.muslimbangla"
+        "com.muslimbangla",
+        // SPIN Safe Browser (allowed for approved Study Sites via SpinBrowserGuard)
+        "com.nationaledtech.spinbrowser"
     )
 
     /**

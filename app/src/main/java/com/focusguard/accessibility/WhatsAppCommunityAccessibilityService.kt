@@ -25,6 +25,7 @@ import com.focusguard.study.filter.CoolingOffEvent
 import com.focusguard.study.filter.CustomBlockedFilterRepository
 import com.focusguard.study.filter.FocusInputFilter
 import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.ui.MainActivity
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -58,6 +59,12 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
     private var lastInAppBrowserToastTime = 0L
     private var lastInAppBrowserScanTime = 0L
     private var lastInAppBrowserScanPkg: String? = null
+    private var lastSpinScanTime = 0L
+    private var lastSpinBlockTime = 0L
+    private var lastSpinBackTime = 0L
+    private var lastSpinToastTime = 0L
+    private var cachedStudyHosts: Set<String> = emptySet()
+    private var lastStudyHostsRefreshTime = 0L
     private var cachedImePackages: Set<String> = emptySet()
     private var lastImeCacheRefreshTime = 0L
 
@@ -658,6 +665,12 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             blockTelegramGlobalSearch(event)
         }
 
+        // 0.68. SPIN Safe Browser Guard: allow approved Study Sites, block all other domains
+        if (SpinBrowserGuard.isSpinBrowser(pkg)) {
+            inspectAndBlockSpinBrowser(event)
+            return
+        }
+
         // 0.7. Smart In-App Browser & Embedded WebView Guard (Option A)
         if (inspectAndBlockInAppBrowser(event, pkg, eventClassName)) {
             return
@@ -1047,6 +1060,110 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
         return true
+    }
+
+    private fun getCachedAllowedStudyHosts(): Set<String> {
+        val now = System.currentTimeMillis()
+        if (cachedStudyHosts.isEmpty() || now - lastStudyHostsRefreshTime > 5_000L) {
+            lastStudyHostsRefreshTime = now
+            cachedStudyHosts = try {
+                StudyWebsiteRegistry(applicationContext).getAllowedHosts()
+            } catch (_: Exception) {
+                cachedStudyHosts
+            }
+        }
+        return cachedStudyHosts
+    }
+
+    private fun inspectAndBlockSpinBrowser(event: AccessibilityEvent) {
+        val relevant = when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> true
+            else -> false
+        }
+        if (!relevant) return
+
+        val now = System.currentTimeMillis()
+        val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (!isWindowChange && now - lastSpinScanTime < 500L) {
+            return
+        }
+        lastSpinScanTime = now
+
+        val root = rootInActiveWindow ?: return
+        val urlTexts = mutableListOf<String>()
+
+        // Fast targeted lookup for Fenix / SPIN URL bar view IDs
+        for (viewId in SpinBrowserGuard.URL_BAR_VIEW_IDS) {
+            val nodes = try {
+                root.findAccessibilityNodeInfosByViewId(viewId)
+            } catch (_: Exception) {
+                null
+            }
+            if (!nodes.isNullOrEmpty()) {
+                for (node in nodes) {
+                    val text = try { node.text?.toString() } catch (_: Exception) { null }
+                    if (!text.isNullOrBlank()) {
+                        urlTexts.add(text)
+                    }
+                }
+            }
+        }
+
+        // Bounded fallback scan of top nodes if view IDs differ on this SPIN version
+        if (urlTexts.isEmpty()) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            val maxNodes = 40
+            while (queue.isNotEmpty() && visited < maxNodes) {
+                val node = queue.removeFirst()
+                visited++
+                val viewId = try { node.viewIdResourceName?.lowercase(Locale.ROOT) ?: "" } catch (_: Exception) { "" }
+                if (viewId.contains("url") || viewId.contains("toolbar") || viewId.contains("address")) {
+                    val t = try { node.text?.toString() } catch (_: Exception) { null }
+                    if (!t.isNullOrBlank() && t.length <= 200) {
+                        urlTexts.add(t)
+                    }
+                }
+                if (queue.size + visited < maxNodes) {
+                    val count = node.childCount
+                    for (i in 0 until count) {
+                        if (queue.size + visited >= maxNodes) break
+                        node.getChild(i)?.let { queue.add(it) }
+                    }
+                }
+            }
+        }
+
+        if (urlTexts.isEmpty()) return
+
+        val result = SpinBrowserGuard.shouldBlockScreen(urlTexts, getCachedAllowedStudyHosts())
+        if (!result.shouldBlock) return
+
+        if (now - lastSpinBlockTime < 700L) return
+        lastSpinBlockTime = now
+
+        Log.w(TAG, "SPIN Browser guard blocked: ${result.reason}")
+        if (now - lastSpinBackTime < 1600L) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        } else {
+            lastSpinBackTime = now
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+
+        if (now - lastSpinToastTime > 2000L) {
+            lastSpinToastTime = now
+            val hostLabel = result.blockedHost ?: "this site"
+            mainHandler.post {
+                Toast.makeText(
+                    applicationContext,
+                    "Focus Guard: '$hostLabel' is blocked. Only allowed study sites are permitted in SPIN Browser.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private var lastTelegramScan = 0L
