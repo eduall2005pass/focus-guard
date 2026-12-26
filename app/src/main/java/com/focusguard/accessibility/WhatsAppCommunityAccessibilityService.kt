@@ -56,6 +56,10 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
     private var lastInAppBrowserBlockTime = 0L
     private var lastInAppBrowserBackTime = 0L
     private var lastInAppBrowserToastTime = 0L
+    private var lastInAppBrowserScanTime = 0L
+    private var lastInAppBrowserScanPkg: String? = null
+    private var cachedImePackages: Set<String> = emptySet()
+    private var lastImeCacheRefreshTime = 0L
 
     private val limitCheckRunnable = object : Runnable {
         override fun run() {
@@ -409,12 +413,17 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             return true
         }
 
-        return try {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.enabledInputMethodList?.any { it.packageName == pkg } == true
-        } catch (_: Exception) {
-            false
+        val now = System.currentTimeMillis()
+        if (now - lastImeCacheRefreshTime > 30_000L) {
+            lastImeCacheRefreshTime = now
+            cachedImePackages = try {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.enabledInputMethodList?.mapNotNull { it.packageName }?.toSet() ?: emptySet()
+            } catch (_: Exception) {
+                emptySet()
+            }
         }
+        return pkg in cachedImePackages
     }
 
     private fun isTransientSystemOrImeWindow(event: AccessibilityEvent, pkg: String): Boolean {
@@ -945,19 +954,28 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         val result = if (fastResult.shouldBlock) {
             fastResult
         } else {
+            val nowMs = System.currentTimeMillis()
+            val isWindowChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            if (!isWindowChange && pkg == lastInAppBrowserScanPkg && nowMs - lastInAppBrowserScanTime < 600L) {
+                return false
+            }
+            lastInAppBrowserScanTime = nowMs
+            lastInAppBrowserScanPkg = pkg
+
             val root = rootInActiveWindow ?: return false
             val rootPkg = root.packageName?.toString()
             if (!rootPkg.isNullOrBlank() && rootPkg != pkg && InAppBrowserGuard.isExemptPackage(rootPkg)) {
                 return false
             }
 
+            val isStrictPkg = InAppBrowserGuard.STRICT_WEBVIEW_BLOCK_PACKAGES.contains(pkg)
             var hasWebView = false
             val viewIds = mutableListOf<String>()
             val texts = mutableListOf<String>()
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             var visited = 0
-            val maxNodes = 160
+            val maxNodes = 80
 
             while (queue.isNotEmpty() && visited < maxNodes) {
                 val node = queue.removeFirst()
@@ -966,21 +984,29 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
                 val cls = node.className?.toString()
                 if (!hasWebView && InAppBrowserGuard.isWebViewNodeClass(cls)) {
                     hasWebView = true
+                    if (isStrictPkg) {
+                        break
+                    }
                 }
-                node.viewIdResourceName?.let { id ->
-                    if (id.isNotBlank()) viewIds.add(id)
-                }
-                node.text?.toString()?.let { t ->
-                    if (t.isNotBlank() && t.length <= 80) texts.add(t)
-                }
-                node.contentDescription?.toString()?.let { d ->
-                    if (d.isNotBlank() && d.length <= 80) texts.add(d)
+                if (!isStrictPkg) {
+                    node.viewIdResourceName?.let { id ->
+                        if (id.isNotBlank()) viewIds.add(id)
+                    }
+                    node.text?.toString()?.let { t ->
+                        if (t.isNotBlank() && t.length <= 80) texts.add(t)
+                    }
+                    node.contentDescription?.toString()?.let { d ->
+                        if (d.isNotBlank() && d.length <= 80) texts.add(d)
+                    }
                 }
 
-                val childCount = node.childCount
-                for (i in 0 until childCount) {
-                    node.getChild(i)?.let { child ->
-                        queue.add(child)
+                if (queue.size + visited < maxNodes) {
+                    val childCount = node.childCount
+                    for (i in 0 until childCount) {
+                        if (queue.size + visited >= maxNodes) break
+                        node.getChild(i)?.let { child ->
+                            queue.add(child)
+                        }
                     }
                 }
             }
