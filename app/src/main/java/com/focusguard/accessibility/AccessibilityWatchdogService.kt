@@ -46,6 +46,7 @@ class AccessibilityWatchdogService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isSweepRunning = AtomicBoolean(false)
     private val isDowntimeSyncRunning = AtomicBoolean(false)
+    private val isEnsureEnabledRunning = AtomicBoolean(false)
     @Volatile
     private var lastDowntimeActive: Boolean? = null
     private var tickCount = 0
@@ -54,37 +55,45 @@ class AccessibilityWatchdogService : Service() {
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
             try {
-                AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
-                PolicyConfigRepository.getInstance(applicationContext).getConfig()
-                val isDowntimeNow = DowntimeManager.isDowntimeActive(applicationContext)
-                if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
-                    val prev = lastDowntimeActive
+                if (isEnsureEnabledRunning.compareAndSet(false, true)) {
                     serviceScope.launch {
                         try {
-                            val controller = DevicePolicyController(applicationContext)
-                            if (controller.isDeviceOwner()) {
-                                val customAllowed = if (isUserUnlocked()) {
-                                    AllowlistRepository(applicationContext)
-                                        .customAllowedPackagesFlow
-                                        .first()
-                                } else {
-                                    emptySet()
+                            AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
+                            PolicyConfigRepository.getInstance(applicationContext).getConfig()
+                            val isDowntimeNow = DowntimeManager.isDowntimeActive(applicationContext)
+                            if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
+                                val prev = lastDowntimeActive
+                                try {
+                                    val controller = DevicePolicyController(applicationContext)
+                                    if (controller.isDeviceOwner()) {
+                                        val customAllowed = if (isUserUnlocked()) {
+                                            AllowlistRepository(applicationContext)
+                                                .customAllowedPackagesFlow
+                                                .first()
+                                        } else {
+                                            emptySet()
+                                        }
+                                        controller.enforceNightlyDowntimePolicy(customAllowed)
+                                        lastDowntimeActive = isDowntimeNow
+                                        Log.i(TAG, "Watchdog enforced downtime transition ($prev -> $isDowntimeNow).")
+                                    } else {
+                                        lastDowntimeActive = isDowntimeNow
+                                    }
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Watchdog downtime sync error: ${e.message}")
+                                } finally {
+                                    isDowntimeSyncRunning.set(false)
                                 }
-                                controller.enforceNightlyDowntimePolicy(customAllowed)
-                                lastDowntimeActive = isDowntimeNow
-                                Log.i(TAG, "Watchdog enforced downtime transition ($prev -> $isDowntimeNow).")
-                            } else {
-                                lastDowntimeActive = isDowntimeNow
                             }
                         } catch (e: Exception) {
-                            Log.w(TAG, "Watchdog downtime sync error: ${e.message}")
+                            Log.w(TAG, "Watchdog background tick error: ${e.message}")
                         } finally {
-                            isDowntimeSyncRunning.set(false)
+                            isEnsureEnabledRunning.set(false)
                         }
                     }
                 }
                 tickCount++
-                if (tickCount % 6 == 0 && isSweepRunning.compareAndSet(false, true)) {
+                if (tickCount % 3 == 0 && isSweepRunning.compareAndSet(false, true)) {
                     serviceScope.launch {
                         try {
                             sweepUnauthorizedApps()
@@ -291,7 +300,7 @@ class AccessibilityWatchdogService : Service() {
         private const val TAG = "FocusGuard_Watchdog"
         private const val CHANNEL_ID = "focus_guard_watchdog"
         private const val NOTIFICATION_ID = 4109
-        private const val HEARTBEAT_INTERVAL_MS = 1500L
+        private const val HEARTBEAT_INTERVAL_MS = 5000L
         @Volatile
         private var isRunning = false
         private const val ALARM_INTERVAL_MS = 60_000L

@@ -15,8 +15,12 @@ object FocusInputFilter {
     // Zero-width characters to strip
     private val ZERO_WIDTH_REGEX = Pattern.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
-    // Letter matching regex (latin letters, digits, and Bengali script range \u0980-\u09FF)
-    private val LETTER_REGEX = Pattern.compile("[a-z0-9\u0980-\u09FF]")
+    // Precompiled non-word regex (latin letters, digits, and Bengali script range \u0980-\u09FF)
+    private val NON_WORD_REGEX = Regex("[^a-z0-9\u0980-\u09FF]+")
+
+    private fun isFilterLetter(ch: Char): Boolean {
+        return (ch in 'a'..'z') || (ch in '0'..'9') || (ch in '\u0980'..'\u09FF')
+    }
 
     // Tokens too risky for compact substring matching -> whole-word match only
     val BLOCK_WORD_ONLY: Set<String> = setOf(
@@ -165,7 +169,7 @@ object FocusInputFilter {
         for (w in allWords) {
             val isCustom = customSnapshot.contains(w)
             val n = inputNorm(w)
-            val cleaned = n.replace(Regex("[^a-z0-9\u0980-\u09FF]+"), " ").trim()
+            val cleaned = n.replace(NON_WORD_REGEX, " ").trim()
             normList.add(BlockNorm(w, cleaned))
 
             val (c1, _) = compactMap(w, collapse = false)
@@ -207,7 +211,7 @@ object FocusInputFilter {
 
         for (i in 0 until n.length) {
             val ch = n[i]
-            if (LETTER_REGEX.matcher(ch.toString()).matches()) {
+            if (isFilterLetter(ch)) {
                 chars.add(ch)
                 gaps.add(pendingGap)
                 pendingGap = false
@@ -267,8 +271,8 @@ object FocusInputFilter {
 
         val normalized = inputNorm(text)
         val unfinished = typing && normalized.isNotEmpty() &&
-            LETTER_REGEX.matcher(normalized.last().toString()).matches()
-        val spaced = " " + normalized.replace(Regex("[^a-z0-9\u0980-\u09FF]+"), " ").trim() + " "
+            isFilterLetter(normalized.last())
+        val spaced = " " + normalized.replace(NON_WORD_REGEX, " ").trim() + " "
         for (item in blockNormList) {
             val boundaryOnly = BLOCK_WORD_ONLY.contains(item.rawWord) ||
                 (customKeywords.contains(item.rawWord) && item.normWord.length <= 4)
