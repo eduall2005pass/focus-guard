@@ -289,6 +289,12 @@ fun MonthlyReportScreen(
             // ========================================================
             // 1. MONTHLY OVERVIEW
             // ========================================================
+            val currentYm = YearMonth.from(today)
+            val elapsedDays = when {
+                parsedYm.isBefore(currentYm) -> data.daysInMonth
+                parsedYm == currentYm -> today.dayOfMonth.coerceIn(1, data.daysInMonth)
+                else -> 0
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,15 +304,30 @@ fun MonthlyReportScreen(
                     .padding(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Monthly Overview",
-                        fontFamily = IslamicSerifFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = DarkForestText
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Monthly Overview",
+                            fontFamily = IslamicSerifFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = SageGreen
+                        )
+                        if (elapsedDays > 0) {
+                            Text(
+                                text = "$elapsedDays/${data.daysInMonth} days",
+                                fontFamily = IslamicSansFont,
+                                fontSize = 12.sp,
+                                color = SageGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
 
-                    // 2x3 Metric Grid
+                    // 2x4 Metric Grid
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -315,12 +336,14 @@ fun MonthlyReportScreen(
                             title = "Salah Completed",
                             value = "${data.totalSalahCompleted} / ${data.totalSalahPossible}",
                             subtitle = if (data.totalSalahPossible > 0) "${((data.totalSalahCompleted.toFloat() / data.totalSalahPossible) * 100f).toInt().coerceIn(0, 100)}%" else "0%",
+                            avgText = "${formatDailyAvg(data.totalSalahCompleted, elapsedDays)} avg / day",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
                             title = "Book Reading",
                             value = "${data.totalReadingPages} pgs",
                             subtitle = "${data.bookSummaries.size} books active",
+                            avgText = "${formatDailyAvg(data.totalReadingPages, elapsedDays)} pgs / day",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -333,12 +356,14 @@ fun MonthlyReportScreen(
                             title = "Quran Tilawat",
                             value = "${data.quranStudyAyahs} ayahs",
                             subtitle = "this month",
+                            avgText = "${formatDailyAvg(data.quranStudyAyahs, elapsedDays)} ayahs / day",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
                             title = "Quran Memorize",
                             value = "${data.quranMemoAyahs} ayahs",
                             subtitle = "this month",
+                            avgText = "${formatDailyAvg(data.quranMemoAyahs, elapsedDays)} ayahs / day",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -351,12 +376,14 @@ fun MonthlyReportScreen(
                             title = "Hadith Read",
                             value = "${data.hadithStudyCount}",
                             subtitle = "hadiths read",
+                            avgText = "${formatDailyAvg(data.hadithStudyCount, elapsedDays)} avg / day",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
                             title = "Hadith Memorize",
                             value = "${data.hadithMemoCount}",
                             subtitle = "hadiths memorized",
+                            avgText = "${formatDailyAvg(data.hadithMemoCount, elapsedDays)} avg / day",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -369,12 +396,14 @@ fun MonthlyReportScreen(
                             title = "Tafsir Pages",
                             value = "${data.quranStudyPages} pgs",
                             subtitle = "this month",
+                            avgText = "${formatDailyAvg(data.quranStudyPages, elapsedDays)} pgs / day",
                             modifier = Modifier.weight(1f)
                         )
                         MetricPill(
                             title = "Tafsir Ayahs",
                             value = "${data.quranMemoPages} ayahs",
                             subtitle = "this month",
+                            avgText = "${formatDailyAvg(data.quranMemoPages, elapsedDays)} ayahs / day",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -398,7 +427,7 @@ fun MonthlyReportScreen(
                         fontFamily = IslamicSerifFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
-                        color = DarkForestText
+                        color = DeepEmerald
                     )
 
                     data.salahConsistency.forEach { stat ->
@@ -460,7 +489,7 @@ fun MonthlyReportScreen(
                             fontFamily = IslamicSerifFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            color = DarkForestText
+                            color = Color(0xFF60A5FA)
                         )
                         Text(
                             text = "Total: ${data.totalReadingPages} pgs",
@@ -550,7 +579,7 @@ fun MonthlyReportScreen(
                                 fontFamily = IslamicSerifFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 18.sp,
-                                color = DarkForestText
+                                color = MutedGold
                             )
                             Text(
                                 text = "Remaining = Prior + Added - Completed",
@@ -778,7 +807,7 @@ fun MonthlyReportScreen(
                             fontFamily = IslamicSerifFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            color = DarkForestText
+                            color = SageGreen
                         )
                         Text(
                             text = "${data.sleepLoggedDays}/${data.daysInMonth} days logged",
@@ -843,7 +872,7 @@ fun MonthlyReportScreen(
                             fontFamily = IslamicSerifFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            color = DarkForestText
+                            color = MutedGold
                         )
                         Text(
                             text = "${data.wasteLoggedDays}/${data.daysInMonth} days logged",
@@ -973,11 +1002,18 @@ private fun AvgMetricPill(
     }
 }
 
+private fun formatDailyAvg(total: Int, days: Int): String {
+    if (days <= 0 || total <= 0) return "0"
+    val avg = total.toFloat() / days
+    return String.format(Locale.US, "%.1f", avg).removeSuffix(".0")
+}
+
 @Composable
 private fun MetricPill(
     title: String,
     value: String,
     subtitle: String,
+    avgText: String? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1007,6 +1043,16 @@ private fun MetricPill(
             fontSize = 11.sp,
             color = DeepEmerald
         )
+        if (avgText != null) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = avgText,
+                fontFamily = IslamicSansFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                color = SageGreen
+            )
+        }
     }
 }
 
@@ -1107,7 +1153,7 @@ private fun MonthlyStreakReportCard(
                 fontFamily = IslamicSerifFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
-                color = DarkForestText
+                color = Color(0xFFFB7185)
             )
 
             Row(

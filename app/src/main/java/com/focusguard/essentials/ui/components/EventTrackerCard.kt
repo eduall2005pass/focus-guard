@@ -815,7 +815,7 @@ fun MonthlyEventOverviewCard(
                 fontFamily = IslamicSerifFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
-                color = DarkForestText
+                color = Color(0xFFA78BFA)
             )
 
             Row(
