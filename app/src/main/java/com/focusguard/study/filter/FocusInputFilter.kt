@@ -250,7 +250,14 @@ object FocusInputFilter {
      * Checks if the text contains any explicit or blocked input keyword.
      * Returns the matched word, or null if clean.
      */
-    fun explicitHit(text: String?): String? {
+    fun explicitHit(text: String?): String? = explicitHit(text, typing = false)
+
+    /**
+     * [typing] = true while the person is still writing: a whole-word-only term that sits at the
+     * very end of the text is held back, because it may be the start of a longer word
+     * ("anal" in "analysis", "magi" in "magic"). It is caught once the word is finished.
+     */
+    fun explicitHit(text: String?, typing: Boolean): String? {
         if (text.isNullOrBlank()) return null
         val trimmed = text.trim()
         // Safety guard: 1-character and 2-character Latin inputs (e.g. 'x', 'xx', 'a') can NEVER be explicit hits
@@ -258,9 +265,15 @@ object FocusInputFilter {
             return null
         }
 
-        val spaced = " " + inputNorm(text).replace(Regex("[^a-z0-9\u0980-\u09FF]+"), " ").trim() + " "
+        val normalized = inputNorm(text)
+        val unfinished = typing && normalized.isNotEmpty() &&
+            LETTER_REGEX.matcher(normalized.last().toString()).matches()
+        val spaced = " " + normalized.replace(Regex("[^a-z0-9\u0980-\u09FF]+"), " ").trim() + " "
         for (item in blockNormList) {
-            if (item.normWord.isNotEmpty() && spaced.contains(" " + item.normWord + " ")) {
+            val boundaryOnly = BLOCK_WORD_ONLY.contains(item.rawWord) ||
+                (customKeywords.contains(item.rawWord) && item.normWord.length <= 4)
+            val haystack = if (unfinished && boundaryOnly) spaced.dropLast(1) else spaced
+            if (item.normWord.isNotEmpty() && haystack.contains(" " + item.normWord + " ")) {
                 return item.rawWord
             }
         }
@@ -292,7 +305,8 @@ object FocusInputFilter {
                     if (needsBoundary) {
                         val isLeftBoundary = (at == 0) || (at < gaps.size && gaps[at])
                         val isRightBoundary = (end >= comp.length) || (end < gaps.size && gaps[end])
-                        if (isLeftBoundary && isRightBoundary) {
+                        val stillTyping = unfinished && end >= comp.length
+                        if (isLeftBoundary && isRightBoundary && !stillTyping) {
                             return word
                         }
                     } else {

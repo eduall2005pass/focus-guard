@@ -1326,29 +1326,62 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun inspectTextForExplicitContent(event: AccessibilityEvent) {
+    private var pendingHeldText: String? = null
+    private val settledTextCheck = Runnable {
+        pendingHeldText = null
+        try {
+            inspectTextForExplicitContent(null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Settled text check failed: ${e.message}")
+        }
+    }
+
+    /** Re-checks a held-back word once typing has paused. */
+    private fun scheduleSettledCheck(text: String) {
+        if (text == pendingHeldText) return
+        pendingHeldText = text
+        mainHandler.removeCallbacks(settledTextCheck)
+        mainHandler.postDelayed(settledTextCheck, 2000L)
+    }
+
+    private fun cancelSettledCheck() {
+        pendingHeldText = null
+        mainHandler.removeCallbacks(settledTextCheck)
+    }
+
+    /** [event] is null for the delayed check after typing has paused. */
+    private fun inspectTextForExplicitContent(event: AccessibilityEvent?) {
         if (!PolicyConfigRepository.cachedConfig.inputFilterEnabled) return
-        if (event.packageName?.toString() == applicationContext.packageName && isFilterEntryDialogActive()) {
+        val sourcePackage = event?.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+        if (sourcePackage == applicationContext.packageName && isFilterEntryDialogActive()) {
             return
         }
 
         val candidateTexts = mutableListOf<String>()
 
         // 1. Text from event itself (zero IPC overhead)
-        event.text?.forEach { charSeq ->
+        event?.text?.forEach { charSeq ->
             val str = charSeq?.toString()
             if (!str.isNullOrBlank()) candidateTexts.add(str)
         }
 
         // 2. Text from event source (single IPC call)
-        val sourceNode = try { event.source } catch (_: Exception) { null }
+        val sourceNode = try { event?.source } catch (_: Exception) { null }
         val sourceText = try { sourceNode?.text?.toString() } catch (_: Exception) { null }
         if (!sourceText.isNullOrBlank()) candidateTexts.add(sourceText)
+
+        // Text that is being typed gets the lenient check; static screen text gets the full one.
+        val typing = event != null && (
+            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+                sourceNode?.isEditable == true
+            )
 
         // Fast check: did event or source text contain an explicit hit?
         var detectedHit: String? = null
         for (candidate in candidateTexts) {
-            val hit = FocusInputFilter.explicitHit(candidate)
+            val hit = FocusInputFilter.explicitHit(candidate, typing)
             if (hit != null) {
                 detectedHit = hit
                 break
@@ -1364,11 +1397,17 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             val focusedText = try { focusedInput?.text?.toString() } catch (_: Exception) { null }
             if (!focusedText.isNullOrBlank() && !candidateTexts.contains(focusedText)) {
                 candidateTexts.add(focusedText)
-                detectedHit = FocusInputFilter.explicitHit(focusedText)
+                detectedHit = FocusInputFilter.explicitHit(focusedText, event != null)
             }
         }
 
-        val explicitHit = detectedHit ?: return
+        if (detectedHit == null) {
+            val held = candidateTexts.firstOrNull { FocusInputFilter.explicitHit(it) != null }
+            if (held != null) scheduleSettledCheck(held) else cancelSettledCheck()
+            return
+        }
+        cancelSettledCheck()
+        val explicitHit: String = detectedHit
 
         val now = System.currentTimeMillis()
         val isDebouncedRepeat = now - lastExplicitDetectionTime < 1500L && explicitHit == lastExplicitHitWord
@@ -1377,7 +1416,7 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             lastExplicitHitWord = explicitHit
         }
 
-        Log.w(TAG, "EXPLICIT INPUT DETECTED on device in ${event.packageName}: '$explicitHit'")
+        Log.w(TAG, "EXPLICIT INPUT DETECTED on device in $sourcePackage: '$explicitHit'")
 
         // 1. Immediately wipe the explicit text ONLY from editable/focused nodes containing the violation
         val clearArgs = Bundle().apply {
