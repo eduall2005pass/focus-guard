@@ -630,27 +630,46 @@ private fun AppsAndInstallsTab(
                         fontSize = 11.5.sp
                     )
                     draft.blockedOverrides.sorted().forEach { pkg ->
+                        val resolvedName = scannedApps.firstOrNull { it.packageName == pkg }?.label
+                            ?: formatFriendlyAppName(pkg)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DarkSurfaceElevated)
+                                .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = scannedApps.firstOrNull { it.packageName == pkg }?.label ?: pkg,
-                                color = TextPrimary,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = resolvedName,
+                                    color = TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = pkg,
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
                                 text = "Remove",
-                                color = GuardGreenText,
+                                color = GuardRedText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clickable { onUpdate(draft.copy(blockedOverrides = draft.blockedOverrides - pkg)) }
-                                    .padding(8.dp)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -2047,4 +2066,64 @@ private fun AdminBlockedFiltersCard() {
             }
         }
     }
+}
+
+private val KNOWN_BLOCKED_APP_LABELS = mapOf(
+    "com.sec.android.app.sbrowser" to "Samsung Internet",
+    "com.sec.android.app.sbrowser.beta" to "Samsung Internet Beta",
+    "com.sec.android.app.sbrowser.lite" to "Samsung Internet Lite",
+    "com.android.chrome" to "Google Chrome",
+    "com.chrome.beta" to "Chrome Beta",
+    "com.chrome.dev" to "Chrome Dev",
+    "com.chrome.canary" to "Chrome Canary",
+    "com.brave.browser" to "Brave Browser",
+    "org.mozilla.firefox" to "Firefox",
+    "org.mozilla.firefox_beta" to "Firefox Beta",
+    "org.mozilla.fenix" to "Firefox Nightly",
+    "com.opera.browser" to "Opera Browser",
+    "com.opera.mini.native" to "Opera Mini",
+    "com.opera.gx" to "Opera GX",
+    "com.microsoft.emmx" to "Microsoft Edge",
+    "com.duckduckgo.mobile.android" to "DuckDuckGo Browser",
+    "com.kiwibrowser.browser" to "Kiwi Browser",
+    "com.vivaldi.browser" to "Vivaldi Browser",
+    "com.yandex.browser" to "Yandex Browser",
+    "com.uc.browser.en" to "UC Browser",
+    "com.mi.globalbrowser" to "Mi Browser",
+    "com.coloros.browser" to "OPPO Browser",
+    "com.vivo.browser" to "vivo Browser",
+    "com.alohamobile.browser" to "Aloha Browser",
+    "org.torproject.torbrowser" to "Tor Browser",
+    "com.nationaledtech.spinbrowser" to "SPIN Safe Browser",
+    "com.facebook.katana" to "Facebook",
+    "com.facebook.lite" to "Facebook Lite",
+    "com.facebook.orca" to "Messenger",
+    "com.instagram.android" to "Instagram",
+    "com.instagram.lite" to "Instagram Lite",
+    "com.zhiliaoapp.musically" to "TikTok",
+    "com.ss.android.ugc.trill" to "TikTok",
+    "com.google.android.youtube" to "YouTube",
+    "com.reddit.frontpage" to "Reddit",
+    "com.twitter.android" to "X (Twitter)",
+    "com.snapchat.android" to "Snapchat",
+    "com.pinterest" to "Pinterest",
+    "org.telegram.messenger" to "Telegram",
+    "com.discord" to "Discord",
+    "com.netflix.mediaclient" to "Netflix",
+    "com.android.vending" to "Google Play Store",
+    "com.sec.android.app.samsungapps" to "Galaxy Store"
+)
+
+private fun formatFriendlyAppName(packageName: String): String {
+    KNOWN_BLOCKED_APP_LABELS[packageName]?.let { return it }
+    val rawLast = packageName.substringAfterLast('.')
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .trim()
+    if (rawLast.isEmpty() || rawLast.length < 2) return packageName
+    return rawLast.split(' ')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part ->
+            part.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
 }
