@@ -1,5 +1,6 @@
 package com.focusguard.dpc
 
+import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.app.admin.SystemUpdatePolicy
 import android.content.ComponentName
@@ -1197,8 +1198,8 @@ class DevicePolicyController(private val context: Context) {
             ) {
                 try {
                     dpm.setUninstallBlocked(adminComponent, pkgName, false)
-                    val hidden = dpm.setApplicationHidden(adminComponent, pkgName, true)
                     val suspendFailed = dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), true)
+                    val hidden = dpm.setApplicationHidden(adminComponent, pkgName, true)
                     if (hidden) {
                         hiddenCount++
                     } else if (suspendFailed.isEmpty()) {
@@ -1636,16 +1637,26 @@ class DevicePolicyController(private val context: Context) {
             return
         }
 
+        val isSavedAsBlocked = cachedConfig.blockedOverrides.contains(packageName) ||
+            isExplicitlyBlocked ||
+            isRestrictedSystem
+
         if (isRestrictedSystem || baselineManager.isLegitimateBaselineUpdate(packageName)) {
-            Log.i(TAG, "Update to unapproved baseline package $packageName detected. Keeping hidden and suspended.")
+            Log.i(TAG, "Update to unapproved baseline package $packageName detected. Keeping suspended and hidden.")
             try {
+                val suspendFailed = dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
+                if (suspendFailed.isNotEmpty()) {
+                    Log.w(TAG, "setPackagesSuspended(true) rejected for $packageName: ${suspendFailed.joinToString()}")
+                }
                 val hidden = dpm.setApplicationHidden(adminComponent, packageName, true)
                 if (!hidden) {
                     Log.w(TAG, "setApplicationHidden(true) returned false for $packageName; relying on suspension.")
                 }
-                dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
             } catch (e: Exception) {
                 Log.w(TAG, "Error keeping unapproved baseline package hidden: ${e.message}")
+            }
+            if (isSavedAsBlocked) {
+                uninstallSilentlyIfBlocked(packageName)
             }
             return
         }
@@ -1666,6 +1677,10 @@ class DevicePolicyController(private val context: Context) {
             Log.i(TAG, "Suspended unauthorized package $packageName successfully.")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to suspend unauthorized package $packageName", e)
+        }
+
+        if (isSavedAsBlocked) {
+            uninstallSilentlyIfBlocked(packageName)
         }
 
         Handler(Looper.getMainLooper()).post {
@@ -1819,15 +1834,7 @@ class DevicePolicyController(private val context: Context) {
 
         return try {
             val isRestrictedSystem = RESTRICTED_SYSTEM_PACKAGES.contains(packageName)
-            if (isRestrictedSystem) {
-                try {
-                    val hidden = dpm.setApplicationHidden(adminComponent, packageName, true)
-                    if (!hidden) {
-                        Log.w(TAG, "FAST SUSPEND: setApplicationHidden(true) returned false for $packageName; relying on suspension.")
-                    }
-                } catch (_: Exception) {
-                }
-            } else {
+            if (!isRestrictedSystem) {
                 try {
                     dpm.setUninstallBlocked(adminComponent, packageName, false)
                 } catch (_: Exception) {
@@ -1836,9 +1843,23 @@ class DevicePolicyController(private val context: Context) {
                     dpm.setApplicationHidden(adminComponent, packageName, false)
                 } catch (_: Exception) {
                 }
+            } else {
+                try {
+                    dpm.setUninstallBlocked(adminComponent, packageName, false)
+                } catch (_: Exception) {
+                }
             }
 
             val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(packageName), true)
+            if (isRestrictedSystem) {
+                try {
+                    val hidden = dpm.setApplicationHidden(adminComponent, packageName, true)
+                    if (!hidden) {
+                        Log.w(TAG, "FAST SUSPEND: setApplicationHidden(true) returned false for $packageName; relying on suspension.")
+                    }
+                } catch (_: Exception) {
+                }
+            }
             if (failed.isEmpty()) {
                 Log.i(TAG, "FAST SUSPEND: Package $packageName suspended instantly (restrictedSystem=$isRestrictedSystem).")
                 true
@@ -1849,6 +1870,40 @@ class DevicePolicyController(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "FAST SUSPEND: Failed to suspend package $packageName", e)
             false
+        }
+    }
+
+    private fun uninstallSilentlyIfBlocked(packageName: String) {
+        if (!isDeviceOwner() || packageName.isBlank()) return
+        if (packageName == context.packageName ||
+            CRITICAL_SYSTEM_PACKAGES.contains(packageName) ||
+            SCHEDULED_STORE_PACKAGES.contains(packageName) ||
+            packageName == GOOGLE_APP_PACKAGE ||
+            packageName == GEMINI_BARD_PACKAGE ||
+            packageName == PARENTAL_CARE_PACKAGE ||
+            packageName == SECURE_FOLDER_PACKAGE
+        ) {
+            return
+        }
+        try {
+            val pm = context.packageManager
+            val appInfo = pm.getApplicationInfo(packageName, 0)
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            // Base system APKs cannot be uninstalled; they remain suspended and hidden.
+            if (isSystem && !isUpdatedSystem) return
+
+            dpm.setUninstallBlocked(adminComponent, packageName, false)
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                packageName.hashCode(),
+                Intent("com.focusguard.action.SILENT_UNINSTALL_RESULT").setPackage(context.packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            pm.packageInstaller.uninstall(packageName, pendingIntent.intentSender)
+            Log.w(TAG, "Silent auto-uninstall requested for explicitly blocked package: $packageName")
+        } catch (e: Exception) {
+            Log.w(TAG, "Silent auto-uninstall skipped/failed for $packageName: ${e.message}")
         }
     }
 }
