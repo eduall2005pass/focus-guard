@@ -251,6 +251,11 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(limitCheckRunnable)
         mainHandler.postDelayed(limitCheckRunnable, 5000L)
         FastInstallSuspender.getInstance(applicationContext).startWatching()
+        Thread {
+            try {
+                DevicePolicyController(applicationContext).syncAccessibilityDependentApps(true)
+            } catch (_: Exception) {}
+        }.start()
     }
 
     companion object {
@@ -1994,6 +1999,9 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(limitCheckRunnable)
         appUsageLimitManager?.onAppBackgrounded()
         AccessibilityServiceWatcher.startGlobal(applicationContext)
+        try {
+            DevicePolicyController(applicationContext).syncAccessibilityDependentApps(false)
+        } catch (_: Exception) {}
         AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
         mainHandler.postDelayed({ AccessibilityServiceWatcher.ensureEnabledNow(applicationContext) }, 150L)
         mainHandler.postDelayed({ AccessibilityServiceWatcher.ensureEnabledNow(applicationContext) }, 500L)

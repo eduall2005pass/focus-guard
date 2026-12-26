@@ -8,6 +8,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
+import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.policy.PolicyConfigRepository
 
 /**
@@ -74,6 +75,10 @@ class AccessibilityServiceWatcher(
         if (selfChange) return
         val wasRestored = ensureEnabled()
         if (wasRestored) {
+            // Instant fail-safe: suspend SPIN, Telegram & Nagram immediately while re-binding
+            try {
+                DevicePolicyController(context).syncAccessibilityDependentApps(false)
+            } catch (_: Exception) {}
             handler.removeCallbacks(retry150Runnable)
             handler.removeCallbacks(retry500Runnable)
             handler.removeCallbacks(showDialogRunnable)
@@ -204,6 +209,39 @@ class AccessibilityServiceWatcher(
                 if (candidate.isWatching) {
                     globalWatcher = candidate
                 }
+            }
+        }
+
+        fun isAccessibilityServiceActive(context: Context): Boolean {
+            val appCtx = context.applicationContext
+            val serviceComponent = "${appCtx.packageName}/com.focusguard.accessibility.WhatsAppCommunityAccessibilityService"
+            val shortComponent = "${appCtx.packageName}/.accessibility.WhatsAppCommunityAccessibilityService"
+            return try {
+                val enabledServices = Settings.Secure.getString(
+                    appCtx.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ) ?: ""
+                val servicesList = enabledServices.split(":").filter { it.isNotBlank() }
+                val hasOurService = servicesList.any { it == serviceComponent || it == shortComponent }
+                val masterEnabled = Settings.Secure.getInt(
+                    appCtx.contentResolver,
+                    Settings.Secure.ACCESSIBILITY_ENABLED,
+                    0
+                ) == 1
+                if (!hasOurService || !masterEnabled) return false
+                val am = appCtx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                    ?: return true
+                am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { info ->
+                    val id = info.id
+                    id == serviceComponent ||
+                        id == shortComponent ||
+                        info.resolveInfo?.serviceInfo?.let { si ->
+                            si.packageName == appCtx.packageName &&
+                                si.name == WhatsAppCommunityAccessibilityService::class.java.name
+                        } == true
+                }
+            } catch (_: Exception) {
+                false
             }
         }
 

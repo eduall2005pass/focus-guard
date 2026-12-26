@@ -60,7 +60,10 @@ class AccessibilityWatchdogService : Service() {
                         try {
                             AccessibilityServiceWatcher.ensureEnabledNow(applicationContext)
                             PolicyConfigRepository.getInstance(applicationContext).getConfig()
-                            DevicePolicyController(applicationContext).ensureSpinBrowserUninstallBlocked()
+                            val watchdogDpc = DevicePolicyController(applicationContext)
+                            watchdogDpc.ensureSpinBrowserUninstallBlocked()
+                            val a11yActive = AccessibilityServiceWatcher.isAccessibilityServiceActive(applicationContext)
+                            watchdogDpc.syncAccessibilityDependentApps(a11yActive)
                             val isDowntimeNow = DowntimeManager.isDowntimeActive(applicationContext)
                             if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
                                 val prev = lastDowntimeActive

@@ -294,6 +294,15 @@ class DevicePolicyController(private val context: Context) {
         )
 
         // Emergency Allowed Packages during 1-Hour Cooling-Off
+        val ACCESSIBILITY_DEPENDENT_PACKAGES: Set<String> = setOf(
+            SpinBrowserGuard.SPIN_BROWSER_PACKAGE,
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.telegram.messenger.beta",
+            "xyz.nextalone.nagram",
+            "nu.gpu.nagram"
+        )
+
         val EMERGENCY_ALLOWED_PACKAGES = setOf(
             // 1. Phone
             "com.samsung.android.dialer",
@@ -331,6 +340,56 @@ class DevicePolicyController(private val context: Context) {
             "com.greentech.quran",
             "com.quran.labs.androidquran"
         )
+    }
+
+    /**
+     * Fail-safe lock: if Focus Guard's Accessibility Service is disabled or unbound,
+     * immediately suspend SPIN Safe Browser, Telegram, and Nagram so they cannot be
+     * used unfiltered. When Accessibility is active again, restore only eligible apps.
+     */
+    fun syncAccessibilityDependentApps(accessibilityActive: Boolean) {
+        if (!isDeviceOwner()) return
+        try {
+            if (!accessibilityActive) {
+                val installed = ACCESSIBILITY_DEPENDENT_PACKAGES.filter { isPackageInstalled(it) }
+                if (installed.isNotEmpty()) {
+                    dpm.setPackagesSuspended(adminComponent, installed.toTypedArray(), true)
+                    Log.w(TAG, "Accessibility inactive — suspended fail-safe apps: $installed")
+                }
+                return
+            }
+
+            val downtimeActive = DowntimeManager.isDowntimeActive(context)
+            val coolingOffActive = try {
+                StudyCoolingOffManager.getInstance(context).isCoolingOffActive()
+            } catch (_: Exception) {
+                false
+            }
+            val usageManager = AppUsageLimitManager(context)
+            val toUnsuspend = mutableListOf<String>()
+            for (pkg in ACCESSIBILITY_DEPENDENT_PACKAGES) {
+                if (!isPackageInstalled(pkg)) continue
+                if (!isPackageAllowed(pkg)) continue
+                if (usageManager.isPackageLimitExceeded(pkg)) continue
+                if (coolingOffActive) continue
+                if (downtimeActive && !DowntimeManager.isPackageAllowedDuringDowntime(context, pkg)) continue
+                toUnsuspend.add(pkg)
+            }
+            if (toUnsuspend.isNotEmpty()) {
+                dpm.setPackagesSuspended(adminComponent, toUnsuspend.toTypedArray(), false)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "syncAccessibilityDependentApps error: ${e.message}")
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            context.packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun ensureSpinBrowserUninstallBlocked() {
