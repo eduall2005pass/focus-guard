@@ -44,5 +44,10 @@ class HighRiskHourGuardTest {
         )
         val locked = HighRiskHourGuard.computeLockedHours(makeAnalysis(stats, peakHour = 22))
         assertEquals(setOf(22, 21, 14), locked)
+        val previews = HighRiskHourGuard.computeLockedHourPreviews(makeAnalysis(stats, peakHour = 22))
+        assertEquals(14, previews[0].hour)
+        assertEquals(80, previews[0].riskPercent)
+        assertEquals("2 PM – 3 PM", HighRiskHourGuard.formatHourRange12h(14))
+        assertEquals("9 PM – 10 PM", HighRiskHourGuard.formatHourRange12h(21))
     }
 }

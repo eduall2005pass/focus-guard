@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.focusguard.essentials.data.repository.DailyEssentialsRepository
+import com.focusguard.policy.HighRiskHourGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.focusguard.streakreport.logic.*
@@ -101,6 +102,73 @@ fun InsightsScreen(
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("■ ${t(lang, "Happened", "হয়েছে")}", color = SrRed, fontSize = 12.sp)
                     Text("■ ${t(lang, "Handled", "সামলেছি")}", color = SrGreen, fontSize = 12.sp)
+                }
+
+                // Locked Hours Preview
+                val lockCtx = LocalContext.current
+                LaunchedEffect(Unit) { HighRiskHourGuard.ensureLoaded(lockCtx) }
+                val lockEnabled = HighRiskHourGuard.isEnabled()
+                val lockedPreviews = remember(hr) { HighRiskHourGuard.computeLockedHourPreviews(hr) }
+                HorizontalDivider(color = SrLine, modifier = Modifier.padding(vertical = 12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = t(lang, "Locked Hours Preview", "লক করা সময়ের প্রিভিউ"),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = SrText
+                    )
+                    SrPill(
+                        text = when {
+                            !lockEnabled -> t(lang, "Off", "বন্ধ")
+                            lockedPreviews.isEmpty() -> t(lang, "No data", "তথ্য নেই")
+                            else -> t(lang, "Active", "চালু")
+                        },
+                        color = if (lockEnabled && lockedPreviews.isNotEmpty()) SrRed else SrMute
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                if (lockedPreviews.isEmpty()) {
+                    Text(
+                        text = t(
+                            lang,
+                            "Log timed high-risk moments to automatically calculate your locked hours.",
+                            "সময়সহ হাই-রিস্ক ইভেন্ট লগ করলে অটোমেটিক লক করা সময় এখানে দেখাবে।"
+                        ),
+                        color = SrMute,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        lockedPreviews.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SrTile)
+                                    .border(1.dp, SrLine, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = HighRiskHourGuard.formatHourRange12h(item.hour),
+                                    color = SrText,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${item.riskPercent}% ${t(lang, "Risk", "ঝুঁকি")}",
+                                    color = if (item.riskPercent >= 80) SrRed else SrAmber,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = SrLine, modifier = Modifier.padding(vertical = 10.dp))

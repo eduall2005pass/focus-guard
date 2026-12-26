@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.focusguard.policy.HighRiskHourGuard
 import com.focusguard.streakreport.dangerzone.DangerZonePrefs
 import com.focusguard.streakreport.dangerzone.DangerZoneVibrateService
 import kotlinx.coroutines.delay
@@ -97,6 +98,57 @@ fun SettingsScreen(
                 rowBtn(Icons.Outlined.Download, t(lang, "Export backup", "ব্যাকআপ নামান"), t(lang, "Save days and notes to a file", "দিন ও নোট ফাইলে রাখুন"), onExportBackup)
                 HorizontalDivider(color = SrLine)
                 rowBtn(Icons.Outlined.Upload, t(lang, "Import backup", "ব্যাকআপ ফিরিয়ে আনুন"), t(lang, "Restore from a file", "ফাইল থেকে ফেরত আনুন"), onImportBackup)
+            }
+        }
+
+        item {
+            val ctx = LocalContext.current
+            LaunchedEffect(Unit) { HighRiskHourGuard.ensureLoaded(ctx) }
+            var highRiskEnabled by remember { mutableStateOf(HighRiskHourGuard.isEnabled()) }
+            val lockedHours = remember(highRiskEnabled) {
+                HighRiskHourGuard.getLockedHours().sorted()
+            }
+            SrCardBox(modifier = Modifier) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = t(lang, "High-Risk Hour Lock", "হাই-রিস্ক আওয়ার লক"),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = SrText
+                        )
+                        Text(
+                            text = t(
+                                lang,
+                                "Auto-suspend apps just like Downtime during peak risk hours",
+                                "সবচেয়ে ঝুঁকিপূর্ণ সময়ে ডাউনটাইমের মতো অ্যাপ অটো-সাসপেন্ড রাখবে"
+                            ),
+                            color = SrMute,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    Switch(
+                        checked = highRiskEnabled,
+                        onCheckedChange = { enabled ->
+                            highRiskEnabled = enabled
+                            HighRiskHourGuard.setEnabled(ctx, enabled)
+                        }
+                    )
+                }
+                if (highRiskEnabled && lockedHours.isNotEmpty()) {
+                    Text(
+                        text = t(lang, "Active locked hours: ", "লক থাকা সময়: ") +
+                            lockedHours.joinToString(", ") { HighRiskHourGuard.formatHourRange12h(it) },
+                        color = SrAmber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
             }
         }
 

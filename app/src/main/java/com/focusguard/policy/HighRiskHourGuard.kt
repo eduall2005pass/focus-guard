@@ -72,29 +72,62 @@ object HighRiskHourGuard {
 
     fun getLockedHours(): Set<Int> = cachedHours
 
+    data class LockedHourPreview(val hour: Int, val riskPercent: Int)
+
+    fun formatHour12h(hour: Int): String {
+        val h = ((hour % 24) + 24) % 24
+        return when {
+            h == 0 -> "12 AM"
+            h < 12 -> "$h AM"
+            h == 12 -> "12 PM"
+            else -> "${h - 12} PM"
+        }
+    }
+
+    fun formatHourRange12h(hour: Int): String {
+        return "${formatHour12h(hour)} – ${formatHour12h((hour + 1) % 24)}"
+    }
+
+    /**
+     * Pure helper: returns up to [MAX_LOCKED_HOURS] locked hours with normalized risk %
+     * ordered chronologically for display (e.g. "5 PM – 6 PM: 82% Risk").
+     */
+    fun computeLockedHourPreviews(analysis: HighRiskAnalysis): List<LockedHourPreview> {
+        val peak = analysis.peakHour ?: return emptyList()
+        val peakStat = analysis.hours.firstOrNull { it.hour == peak } ?: return emptyList()
+        if (peakStat.riskScore <= 0 && peakStat.happened <= 0 && peakStat.total <= 0) {
+            return emptyList()
+        }
+        val maxScore = maxOf(1, analysis.hours.maxOfOrNull { it.riskScore } ?: 1)
+        val threshold = (peakStat.riskScore * 0.75).toInt()
+        return analysis.hours
+            .filter {
+                it.hour in 0..23 && (
+                    it.hour == peak ||
+                        it.happened >= 2 ||
+                        (threshold > 0 && it.riskScore >= threshold)
+                    )
+            }
+            .sortedByDescending { it.riskScore }
+            .take(MAX_LOCKED_HOURS)
+            .sortedBy { it.hour }
+            .map { stat ->
+                val pct = if (maxScore <= 100) {
+                    stat.riskScore.coerceIn(0, 100)
+                } else {
+                    ((stat.riskScore * 100) / maxScore).coerceIn(1, 100)
+                }
+                LockedHourPreview(hour = stat.hour, riskPercent = pct)
+            }
+    }
+
     /**
      * Pure helper: picks up to [MAX_LOCKED_HOURS] highest-risk hours (0..23)
      * from a computed [HighRiskAnalysis]. Requires at least one logged event
      * with `riskScore > 0` or `happened > 0` so empty histories never lock the device.
      */
     fun computeLockedHours(analysis: HighRiskAnalysis): Set<Int> {
-        val peak = analysis.peakHour ?: return emptySet()
-        val peakStat = analysis.hours.firstOrNull { it.hour == peak } ?: return emptySet()
-        if (peakStat.riskScore <= 0 && peakStat.happened <= 0 && peakStat.total <= 0) {
-            return emptySet()
-        }
-        val threshold = (peakStat.riskScore * 0.75).toInt()
-        return analysis.hours
-            .filter {
-                it.hour == peak ||
-                    it.happened >= 2 ||
-                    (threshold > 0 && it.riskScore >= threshold)
-            }
-            .sortedByDescending { it.riskScore }
-            .take(MAX_LOCKED_HOURS)
-            .map { it.hour }
-            .filter { it in 0..23 }
-            .toSet()
+        return computeLockedHourPreviews(analysis).map { it.hour }.toSet()
     }
 
     fun isHighRiskHourActiveCached(calendar: Calendar = Calendar.getInstance()): Boolean {
