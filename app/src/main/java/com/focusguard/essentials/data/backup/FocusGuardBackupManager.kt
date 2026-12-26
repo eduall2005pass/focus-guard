@@ -55,9 +55,6 @@ object FocusGuardBackupManager {
     private const val KEY_STREAK_ORIGIN_DATE = "streak_origin_date"
 
     private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
-        "^(?:0x[0-9a-f]+|0[0-7]+|\\d+)(?:\\.(?:0x[0-9a-f]+|0[0-7]+|\\d+)){0,3}$",
-        RegexOption.IGNORE_CASE
-    )
 
     // Ordered parent-before-child for foreign-key-safe inserts
     private val ORDERED_TABLES = listOf(
