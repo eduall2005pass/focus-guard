@@ -11,7 +11,7 @@ import android.widget.Toast
 import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.policy.DowntimeManager
 import com.focusguard.receiver.FocusGuardDeviceAdminReceiver
-import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.filter.CoolingOffManager
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -129,7 +129,7 @@ class FastInstallSuspender private constructor(private val context: Context) {
         }
 
         val coolingOffBlocked = try {
-            StudyCoolingOffManager.getInstance(appContext).isCoolingOffActive() &&
+            CoolingOffManager.getInstance(appContext).isCoolingOffActive() &&
                 !DevicePolicyController.EMERGENCY_ALLOWED_PACKAGES.contains(packageName)
         } catch (_: Exception) {
             false

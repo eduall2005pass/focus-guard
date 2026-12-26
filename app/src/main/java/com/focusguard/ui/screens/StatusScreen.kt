@@ -34,7 +34,7 @@ import com.focusguard.data.security.SecurityPinManager
 import com.focusguard.ui.components.EnterSecurityPinDialog
 import com.focusguard.policy.AppUsageLimitManager
 import com.focusguard.policy.PolicyConfigRepository
-import com.focusguard.study.filter.StudyCoolingOffManager
+import com.focusguard.filter.CoolingOffManager
 import com.focusguard.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -73,7 +73,7 @@ fun StatusScreen(
     LaunchedEffect(context) {
         while (isActive) {
             val snapshot = withContext(Dispatchers.IO) {
-                val mgr = StudyCoolingOffManager.getInstance(context)
+                val mgr = CoolingOffManager.getInstance(context)
                 arrayOf<Any>(
                     mgr.getRecentAttemptsCount(),
                     mgr.getTotalViolationsCount(),
@@ -387,7 +387,7 @@ fun StatusScreen(
                                     isStartingBlock = true
                                     scope.launch {
                                         val (activated, actualRemaining) = withContext(Dispatchers.IO) {
-                                            val mgr = StudyCoolingOffManager.getInstance(context)
+                                            val mgr = CoolingOffManager.getInstance(context)
                                             mgr.activateManualFocusBlock(mins)
                                             mgr.isCoolingOffActive() to mgr.getRemainingMillis()
                                         }

@@ -1,6 +1,6 @@
 package com.focusguard.filter
 
-import com.focusguard.study.filter.FocusInputFilter
+import com.focusguard.filter.FocusInputFilter
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
