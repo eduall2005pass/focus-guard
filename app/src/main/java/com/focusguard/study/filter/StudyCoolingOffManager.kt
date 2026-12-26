@@ -1,4 +1,4 @@
-package com.focusguard.filter
+package com.focusguard.study.filter
 
 import android.content.Context
 import android.os.Looper
@@ -34,7 +34,7 @@ sealed class CoolingOffEvent {
  * - All other distraction and AI apps suspended via Device Policy Manager
  * - Persisted in device-protected storage across app restarts and reboots
  */
-class CoolingOffManager(
+class StudyCoolingOffManager(
     private val context: Context? = null,
     private val customStorageDir: File? = null
 ) {
@@ -69,11 +69,11 @@ class CoolingOffManager(
         private val pathVersions = ConcurrentHashMap<String, AtomicLong>()
 
         @Volatile
-        private var sharedInstance: CoolingOffManager? = null
+        private var sharedInstance: StudyCoolingOffManager? = null
 
-        fun getInstance(context: Context): CoolingOffManager {
+        fun getInstance(context: Context): StudyCoolingOffManager {
             return sharedInstance ?: synchronized(this) {
-                sharedInstance ?: CoolingOffManager(context.applicationContext).also {
+                sharedInstance ?: StudyCoolingOffManager(context.applicationContext).also {
                     sharedInstance = it
                 }
             }

@@ -1,9 +1,10 @@
-package com.focusguard.filter
+package com.focusguard.study
 
 import com.focusguard.dpc.DevicePolicyController
-import com.focusguard.filter.AddFilterResult
-import com.focusguard.filter.CustomBlockedFilterRepository
-import com.focusguard.filter.FocusInputFilter
+import com.focusguard.study.filter.AddFilterResult
+import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.study.filter.FocusInputFilter
+import com.focusguard.study.filter.StudyNavigationGuard
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -19,18 +20,22 @@ class CustomBlockedFilterVerificationTest {
     @Before
     fun setUp() {
         FocusInputFilter.clearCustomKeywords()
+        StudyNavigationGuard.clearCustomDomains()
     }
 
     @After
     fun tearDown() {
         FocusInputFilter.clearCustomKeywords()
+        StudyNavigationGuard.clearCustomDomains()
     }
 
     @Test
     fun testInitialCounts() {
         val repo = CustomBlockedFilterRepository(customStorageDir = tempFolder.root)
         assertEquals(0, repo.getCustomKeywordCount())
+        assertEquals(0, repo.getCustomDomainCount())
         assertEquals(FocusInputFilter.BLOCKED_INPUT_WORDS.size, repo.getTotalKeywordCount())
+        assertEquals(StudyNavigationGuard.STUDY_BLOCKED_HOSTS.size, repo.getTotalDomainCount())
     }
 
     @Test
@@ -98,22 +103,79 @@ class CustomBlockedFilterVerificationTest {
     }
 
     @Test
+    fun testAddDuplicatePredefinedDomain() {
+        val repo = CustomBlockedFilterRepository(customStorageDir = tempFolder.root)
+
+        // Predefined blocked adult host
+        val res1 = repo.addDomain("pornhub.com")
+        assertTrue("Predefined adult host must return AlreadyExists", res1 is AddFilterResult.AlreadyExists)
+        assertTrue((res1 as AddFilterResult.AlreadyExists).message.contains("Already added"))
+
+        // Predefined URL with https and path
+        val res2 = repo.addDomain("https://www.xvideos.com/video/test")
+        assertTrue("Predefined URL with path must return AlreadyExists", res2 is AddFilterResult.AlreadyExists)
+
+        // Predefined social media host
+        val res3 = repo.addDomain("facebook.com")
+        assertTrue("Predefined social host must return AlreadyExists", res3 is AddFilterResult.AlreadyExists)
+
+        // Wildcard match
+        val res4 = repo.addDomain("m.youtube.com")
+        assertTrue("Wildcard matched domain must return AlreadyExists", res4 is AddFilterResult.AlreadyExists)
+
+        assertEquals(0, repo.getCustomDomainCount())
+    }
+
+    @Test
+    fun testAddNewCustomDomainAndImmediateBlocking() {
+        val repo = CustomBlockedFilterRepository(customStorageDir = tempFolder.root)
+
+        val customDomain = "distractionportal.net"
+        assertFalse(StudyNavigationGuard.isHostBlocked(customDomain))
+
+        val res = repo.addDomain("https://$customDomain/feed?tab=explore")
+        assertTrue("Adding new custom domain must succeed", res is AddFilterResult.Success)
+        assertEquals(1, repo.getCustomDomainCount())
+        assertEquals(StudyNavigationGuard.STUDY_BLOCKED_HOSTS.size + 1, repo.getTotalDomainCount())
+
+        // Duplicate attempt must return AlreadyExists
+        val dup = repo.addDomain(customDomain)
+        assertTrue(dup is AddFilterResult.AlreadyExists)
+
+        // Verify immediate blocking by StudyNavigationGuard
+        assertTrue("Custom domain must be blocked", StudyNavigationGuard.isHostBlocked(customDomain))
+        assertTrue("Subdomain of custom domain must be blocked", StudyNavigationGuard.isHostBlocked("sub.$customDomain"))
+
+        // Approved study sites must remain unblocked
+        assertFalse(StudyNavigationGuard.isHostBlocked("guessthecase.eu.org"))
+        assertFalse(StudyNavigationGuard.isHostBlocked("eco.du.ac.bd"))
+        assertFalse(StudyNavigationGuard.isHostBlocked("du.ac.bd"))
+        assertFalse(StudyNavigationGuard.isHostBlocked("boimate.com"))
+        assertFalse(StudyNavigationGuard.isHostBlocked("medical-contents.abdursakib.workers.dev"))
+    }
+
+    @Test
     fun testPersistenceAcrossInstances() {
         val dir = tempFolder.root
         val repo1 = CustomBlockedFilterRepository(customStorageDir = dir)
 
         repo1.addKeyword("persistedbadword99")
+        repo1.addDomain("persisteddomain99.org")
 
         assertEquals(1, repo1.getCustomKeywordCount())
+        assertEquals(1, repo1.getCustomDomainCount())
 
         // Second instance reading the same directory
         val repo2 = CustomBlockedFilterRepository(customStorageDir = dir)
         assertEquals(1, repo2.getCustomKeywordCount())
+        assertEquals(1, repo2.getCustomDomainCount())
 
         // Duplicate checks must work across restarts
         val dupKw = repo2.addKeyword("persistedbadword99")
         assertTrue(dupKw is AddFilterResult.AlreadyExists)
 
+        val dupDm = repo2.addDomain("persisteddomain99.org")
+        assertTrue(dupDm is AddFilterResult.AlreadyExists)
     }
 
     @Test
