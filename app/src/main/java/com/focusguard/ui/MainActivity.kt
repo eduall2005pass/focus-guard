@@ -47,7 +47,6 @@ import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.study.model.ApprovedWebsite
 import com.focusguard.study.repository.StudyWebsiteRegistry
 import com.focusguard.study.ui.FullscreenStudyBrowser
-import com.focusguard.study.ui.StudyPortalScreen
 import com.focusguard.study.ui.StudySitesScreen
 import com.focusguard.study.ui.formatCoolingOffTime
 import com.focusguard.study.ui.isGtcWebsite
