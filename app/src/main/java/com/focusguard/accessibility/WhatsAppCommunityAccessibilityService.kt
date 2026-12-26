@@ -644,6 +644,11 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
 
+        // 0.65. Telegram / Nagram: close the global search screen
+        if (TelegramSearchGuard.isTelegramPackage(pkg)) {
+            blockTelegramGlobalSearch(event)
+        }
+
         // 0.7. Smart In-App Browser & Embedded WebView Guard (Option A)
         if (inspectAndBlockInAppBrowser(event, pkg, eventClassName)) {
             return
@@ -1016,6 +1021,36 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             }
         }
         return true
+    }
+
+    private var lastTelegramScan = 0L
+    private var lastTelegramBack = 0L
+    private val telegramSearchCheck = Runnable { closeTelegramGlobalSearchIfOpen() }
+
+    private fun blockTelegramGlobalSearch(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED
+        ) return
+        // Telegram emits many events; scan at most every 250 ms, plus once after they settle.
+        mainHandler.removeCallbacks(telegramSearchCheck)
+        mainHandler.postDelayed(telegramSearchCheck, 300L)
+        val now = System.currentTimeMillis()
+        if (now - lastTelegramScan >= 250L) {
+            lastTelegramScan = now
+            closeTelegramGlobalSearchIfOpen()
+        }
+    }
+
+    private fun closeTelegramGlobalSearchIfOpen() {
+        val root = rootInActiveWindow ?: return
+        if (!TelegramSearchGuard.isTelegramPackage(root.packageName?.toString() ?: return)) return
+        if (!TelegramSearchGuard.isGlobalSearchScreen(TelegramSearchGuard.visibleLabels(root))) return
+        val now = System.currentTimeMillis()
+        if (now - lastTelegramBack < 700L) return
+        lastTelegramBack = now
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        Toast.makeText(applicationContext, "Focus Guard: Telegram global search is blocked.", Toast.LENGTH_SHORT).show()
     }
 
     private fun handleGoogleAppEvent(event: AccessibilityEvent) {
