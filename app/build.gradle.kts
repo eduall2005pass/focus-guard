@@ -12,8 +12,8 @@ android {
         applicationId = "com.focusguard"
         minSdk = 29
         targetSdk = 35
-        versionCode = 69
-        versionName = "5.2.3"
+        versionCode = 70
+        versionName = "5.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -50,10 +50,7 @@ class DevicePolicyController(private val context: Context) {
     private val parentalControlPrefs: SharedPreferences = run {
         val appCtx = context.applicationContext
         val dpCtx = appCtx.createDeviceProtectedStorageContext()
-        try {
-            dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_PARENTAL_CONTROL)
-        } catch (_: Exception) {
-        }
+        ensureParentalPrefsMigrated(appCtx, dpCtx)
         dpCtx.getSharedPreferences(PREFS_PARENTAL_CONTROL, Context.MODE_PRIVATE)
     }
 
@@ -76,6 +73,23 @@ class DevicePolicyController(private val context: Context) {
 
     companion object {
         private const val TAG = "FocusGuard_DPC"
+
+        private val parentalPrefsMigrationLock = Any()
+
+        @Volatile
+        private var parentalPrefsMigrated = false
+
+        private fun ensureParentalPrefsMigrated(appCtx: Context, dpCtx: Context) {
+            if (parentalPrefsMigrated) return
+            synchronized(parentalPrefsMigrationLock) {
+                if (parentalPrefsMigrated) return
+                try {
+                    dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_PARENTAL_CONTROL)
+                } catch (_: Exception) {
+                }
+                parentalPrefsMigrated = true
+            }
+        }
         const val KAHF_GUARD_DNS_HOST = "high.kahfguard.com"
         const val GALAXY_STORE_PACKAGE = "com.sec.android.app.samsungapps"
         const val PLAY_STORE_PACKAGE = "com.android.vending"

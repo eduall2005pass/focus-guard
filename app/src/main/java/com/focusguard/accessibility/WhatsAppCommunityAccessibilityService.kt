@@ -515,11 +515,13 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> true
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                (event.contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT) != 0 ||
-                    (!event.text.isNullOrEmpty() && event.text.any { !it.isNullOrBlank() })
+                // Only inspect content-change events coming from an actual editable input field
+                // so static reading text (Quran, PDFs, Study Sites, chats, AI responses) never
+                // triggers false-positive GLOBAL_ACTION_BACK or Cooling-Off strikes.
+                try { event.source?.isEditable == true } catch (_: Exception) { false }
             }
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
-                !event.isPassword && (!event.text.isNullOrEmpty() || event.source?.isEditable == true)
+                !event.isPassword && (try { event.source?.isEditable == true } catch (_: Exception) { false })
             }
             else -> false
         }
@@ -1570,6 +1572,20 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(settledTextCheck)
     }
 
+    /**
+     * Quran & Islamic study apps display legitimate Tafsir/translations whose static text
+     * must never trigger explicit-input BACK presses or Cooling-Off strikes.
+     * Actual typing inside editable search fields in these apps is still filtered.
+     */
+    private val quranAndIslamicReadPackages = setOf(
+        "com.greentech.quran",
+        "com.quran.labs.androidquran",
+        "com.ihadis.ihadis",
+        "com.hadithbd",
+        "com.tos.namajtime",
+        "com.muslimbangla"
+    )
+
     /** [event] is null for the delayed check after typing has paused. */
     private fun inspectTextForExplicitContent(event: AccessibilityEvent?) {
         if (!PolicyConfigRepository.cachedConfig.inputFilterEnabled) return
@@ -1577,6 +1593,19 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
             ?: rootInActiveWindow?.packageName?.toString()
         if (sourcePackage == applicationContext.packageName && isFilterEntryDialogActive()) {
             return
+        }
+
+        // For Quran & Islamic study apps, ignore non-editable reading text so reading
+        // Surah/Tafsir/Dictionary never triggers false-positive GLOBAL_ACTION_BACK.
+        if (sourcePackage != null && sourcePackage in quranAndIslamicReadPackages) {
+            val isTypingEvent = event != null && (
+                event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+                )
+            val isEditableSource = try { event?.source?.isEditable == true } catch (_: Exception) { false }
+            if (!isTypingEvent && !isEditableSource) {
+                return
+            }
         }
 
         val candidateTexts = mutableListOf<String>()
@@ -1698,7 +1727,17 @@ class WhatsAppCommunityAccessibilityService : AccessibilityService() {
 
         if (isDebouncedRepeat) return
 
+        val hadEditableHit = targetsToClear.isNotEmpty() ||
+            (try { focusedInput?.isEditable == true } catch (_: Exception) { false }) ||
+            (try { sourceNode?.isEditable == true } catch (_: Exception) { false })
+        if (!hadEditableHit) {
+            // Never press BACK or record a strike for non-editable static screen content.
+            return
+        }
         if (!clearedAny) {
+            if (sourcePackage != null && sourcePackage in quranAndIslamicReadPackages) {
+                return
+            }
             performGlobalAction(GLOBAL_ACTION_BACK)
         }
 

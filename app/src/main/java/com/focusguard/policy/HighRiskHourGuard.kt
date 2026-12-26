@@ -34,12 +34,22 @@ object HighRiskHourGuard {
     @Volatile
     private var lastRefreshMs: Long = 0L
 
+    @Volatile
+    private var prefsMigrated: Boolean = false
+
     private fun getPrefs(context: Context): SharedPreferences {
         val appCtx = context.applicationContext
         val dpCtx = appCtx.createDeviceProtectedStorageContext()
-        try {
-            dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
-        } catch (_: Exception) {}
+        if (!prefsMigrated) {
+            synchronized(this) {
+                if (!prefsMigrated) {
+                    try {
+                        dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME)
+                    } catch (_: Exception) {}
+                    prefsMigrated = true
+                }
+            }
+        }
         return dpCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
