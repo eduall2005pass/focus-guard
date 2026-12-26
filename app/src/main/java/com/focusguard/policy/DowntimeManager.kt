@@ -54,6 +54,7 @@ object DowntimeManager {
     fun ensureConfigLoaded(context: Context) {
         try {
             PolicyConfigRepository.getInstance(context.applicationContext)
+            HighRiskHourGuard.ensureLoaded(context.applicationContext)
         } catch (_: Exception) {
         }
     }
@@ -63,7 +64,7 @@ object DowntimeManager {
         return isDowntimeActive(calendar)
     }
 
-    fun isDowntimeActive(calendar: Calendar = Calendar.getInstance()): Boolean {
+    fun isNightlyDowntimeActive(calendar: Calendar = Calendar.getInstance()): Boolean {
         val cfg = PolicyConfigRepository.cachedConfig
         if (!cfg.downtimeEnabled) {
             return false
@@ -76,6 +77,10 @@ object DowntimeManager {
         } else {
             nowMins >= startMins || nowMins < endMins
         }
+    }
+
+    fun isDowntimeActive(calendar: Calendar = Calendar.getInstance()): Boolean {
+        return isNightlyDowntimeActive(calendar) || HighRiskHourGuard.isHighRiskHourActiveCached(calendar)
     }
 
     fun isPackageAllowedDuringDowntime(pkg: String, isSystemApp: Boolean = false): Boolean {

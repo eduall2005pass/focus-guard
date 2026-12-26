@@ -24,6 +24,7 @@ import com.focusguard.data.repository.AllowlistRepository
 import com.focusguard.dpc.DevicePolicyController
 import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.DowntimeManager
+import com.focusguard.policy.HighRiskHourGuard
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.StudyCoolingOffManager
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,6 +66,7 @@ class AccessibilityWatchdogService : Service() {
                             watchdogDpc.ensureAccessibilityServicePermitted()
                             val a11yActive = AccessibilityServiceWatcher.isAccessibilityServiceActive(applicationContext)
                             watchdogDpc.syncAccessibilityDependentApps(a11yActive)
+                            HighRiskHourGuard.refreshIfStale(applicationContext)
                             val isDowntimeNow = DowntimeManager.isDowntimeActive(applicationContext)
                             if (lastDowntimeActive != isDowntimeNow && isDowntimeSyncRunning.compareAndSet(false, true)) {
                                 val prev = lastDowntimeActive

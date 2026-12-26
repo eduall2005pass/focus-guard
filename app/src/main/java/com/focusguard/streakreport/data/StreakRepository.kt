@@ -37,6 +37,7 @@ class StreakRepository(private val context: Context) {
         try {
             file.writeText(toJson(data, includePinAndPrefs = true))
             syncToStreakPrefs(data)
+            com.focusguard.policy.HighRiskHourGuard.refreshFromStreakData(context)
             com.focusguard.streakreport.widget.StreakWidgets.refreshAll(context)
         } catch (_: Exception) {}
     }
