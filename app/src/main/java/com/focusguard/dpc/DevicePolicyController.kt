@@ -1171,10 +1171,9 @@ class DevicePolicyController(private val context: Context) {
 
             if (SCHEDULED_STORE_PACKAGES.contains(pkgName)) {
                 try {
-                    dpm.setApplicationHidden(adminComponent, pkgName, false)
-                    val shouldSuspend = config.playStoreScheduleEnabled && !config.isPlayStoreAllowedNow()
-                    val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(pkgName), shouldSuspend)
-                    if (shouldSuspend && failed.isEmpty()) suspendedCount++
+                    val shouldBlock = shouldBlockScheduledStore(pkgName, config)
+                    val ok = applyStoreRestriction(pkgName, shouldBlock)
+                    if (shouldBlock && ok) suspendedCount++
                 } catch (_: Exception) {
                 }
                 continue
@@ -1751,9 +1750,7 @@ class DevicePolicyController(private val context: Context) {
         return false
     }
 
-    fun enforcePlayStoreSchedulePolicy(): Boolean {
-        if (!isDeviceOwner()) return false
-        val cfg = PolicyConfigRepository.getInstance(context).getConfig()
+    private fun shouldBlockScheduledStore(storePkg: String, cfg: PolicyConfig): Boolean {
         val coolingOffBlocked = try {
             StudyCoolingOffManager.getInstance(context).isCoolingOffActive()
         } catch (_: Exception) {
@@ -1764,24 +1761,49 @@ class DevicePolicyController(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+        val downtimeBlocked = try {
+            DowntimeManager.isDowntimeActive(context) && !cfg.downtimeAllowedPackages.contains(storePkg)
+        } catch (_: Exception) {
+            false
+        }
+        return downtimeBlocked || coolingOffBlocked || stopModeBlocked ||
+            (cfg.playStoreScheduleEnabled && !cfg.isPlayStoreAllowedNow())
+    }
+
+    private fun applyStoreRestriction(storePkg: String, shouldBlock: Boolean): Boolean {
+        return if (shouldBlock) {
+            val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(storePkg), true)
+            val hidden = dpm.setApplicationHidden(adminComponent, storePkg, true)
+            if (failed.isNotEmpty()) {
+                Log.w(TAG, "Store schedule suspend rejected for $storePkg: ${failed.joinToString()}")
+            }
+            if (!hidden) {
+                Log.w(TAG, "Store schedule hide rejected for $storePkg")
+            }
+            failed.isEmpty() || hidden
+        } else {
+            // Unhide first, then unsuspend so the store returns cleanly during allowed windows.
+            val unhidden = dpm.setApplicationHidden(adminComponent, storePkg, false)
+            val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(storePkg), false)
+            if (failed.isNotEmpty()) {
+                Log.w(TAG, "Store schedule unsuspend rejected for $storePkg: ${failed.joinToString()}")
+            }
+            unhidden && failed.isEmpty()
+        }
+    }
+
+    fun enforcePlayStoreSchedulePolicy(): Boolean {
+        if (!isDeviceOwner()) return false
+        val cfg = PolicyConfigRepository.getInstance(context).getConfig()
         var allOk = true
         for (storePkg in SCHEDULED_STORE_PACKAGES) {
-            val downtimeBlocked = try {
-                DowntimeManager.isDowntimeActive(context) && !cfg.downtimeAllowedPackages.contains(storePkg)
-            } catch (_: Exception) {
-                false
-            }
-            val shouldSuspend = downtimeBlocked || coolingOffBlocked || stopModeBlocked ||
-                (cfg.playStoreScheduleEnabled && !cfg.isPlayStoreAllowedNow())
+            val shouldBlock = shouldBlockScheduledStore(storePkg, cfg)
             try {
-                // Never hide stores; only suspend them so Play Services & OS update agents remain active.
-                dpm.setApplicationHidden(adminComponent, storePkg, false)
-                val failed = dpm.setPackagesSuspended(adminComponent, arrayOf(storePkg), shouldSuspend)
-                if (failed.isNotEmpty()) {
+                val ok = applyStoreRestriction(storePkg, shouldBlock)
+                if (!ok) {
                     allOk = false
-                    Log.w(TAG, "Store schedule suspend rejected for $storePkg: ${failed.joinToString()}")
                 } else {
-                    Log.i(TAG, "Store schedule enforced for $storePkg: suspended=$shouldSuspend")
+                    Log.i(TAG, "Store schedule enforced for $storePkg: blocked(hide+suspend)=$shouldBlock")
                 }
             } catch (e: Exception) {
                 allOk = false
