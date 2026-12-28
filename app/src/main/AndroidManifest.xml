@@ -123,26 +123,6 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
-        <!-- Thought & Gaze Guard Home Screen Widget -->
-        <receiver
-            android:name=".streakreport.widget.ThoughtGazeWidgetProvider"
-            android:label="@string/thought_gaze_widget_name"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/thought_gaze_widget_info" />
-        </receiver>
-
-        <!-- Widget button taps: explicit intents from this app only -->
-        <receiver
-            android:name=".streakreport.widget.ThoughtGazeActionReceiver"
-            android:exported="false" />
-
         <!-- Watchdog Alarm Receiver -->
         <receiver
             android:name=".accessibility.WatchdogAlarmReceiver"

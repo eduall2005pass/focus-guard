@@ -10,6 +10,4 @@
     <string name="todays_alert_widget_name">Today\'s Alert</string>
     <string name="streak_trend_widget_name">Streak Trend</string>
     <string name="streak_trend_widget_desc">Live 30-day streak trend chart on your home screen.</string>
-    <string name="thought_gaze_widget_name">Thought &amp; Gaze Guard</string>
-    <string name="thought_gaze_widget_desc">One-tap daily counter with undo for bad thoughts, gaze slips, and resisted moments.</string>
 </resources>
