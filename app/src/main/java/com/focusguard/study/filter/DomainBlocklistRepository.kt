@@ -35,8 +35,17 @@ data class FilterSource(
     val lastError: String
 )
 
+data class DomainCheckResult(
+    val queryDomain: String,
+    val blocked: Boolean,
+    val allowlisted: Boolean = false,
+    val matchedDomain: String = "",
+    val sourceName: String = ""
+)
+
 data class BlocklistUiState(
     val sources: List<FilterSource> = emptyList(),
+    val allowlistDomains: List<String> = emptyList(),
     val totalBlockedDomains: Int = 0,
     val isBusy: Boolean = false,
     val statusMessage: String = "",
@@ -68,6 +77,7 @@ class DomainBlocklistRepository private constructor(context: Context) {
         private const val TAG = "FocusGuard_Blocklist"
         private const val PREFS_NAME = "focus_guard_blocklist_prefs"
         private const val KEY_SEEDED_VERSION = "builtin_adult_seeded_version"
+        private const val KEY_SEED_PROGRESS_LINE = "builtin_adult_seed_progress_line"
         private const val KEY_LAST_UPDATE_ALL = "last_update_all_ms"
         private const val KEY_DEFAULTS_INIT = "default_sources_initialized"
 
@@ -220,15 +230,15 @@ class DomainBlocklistRepository private constructor(context: Context) {
      * Fast suffix-walk lookup against indexed SQLite.
      * e.g. "a.b.site.com" checks "a.b.site.com", "b.site.com", "site.com".
      */
-    fun isDomainBlocked(rawHost: String): Boolean {
-        val host = rawHost.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
-        if (host.isEmpty() || !host.contains('.')) return false
+    private fun normalizeDomainInput(raw: String): String {
+        var clean = raw.trim().lowercase(Locale.US)
+        clean = clean.removePrefix("https://").removePrefix("http://")
+        clean = clean.split("/")[0].split("?")[0].split("#")[0]
+        if (clean.contains("@")) clean = clean.substringAfterLast("@")
+        return clean.split(":")[0].trim().trimEnd('.')
+    }
 
-        val activeIds = enabledSourceIds
-        if (activeIds.isEmpty()) return false
-
-        recentLookupCache[host]?.let { return it }
-
+    private fun buildDomainCandidates(host: String): List<String> {
         val candidates = ArrayList<String>(4)
         var current = host
         while (current.contains('.')) {
@@ -238,21 +248,48 @@ class DomainBlocklistRepository private constructor(context: Context) {
             current = current.substring(dot + 1)
             if (!current.contains('.')) break
         }
+        return candidates
+    }
+
+    private fun findAllowlistMatch(db: SQLiteDatabase, candidates: List<String>): String? {
+        if (candidates.isEmpty()) return null
+        val placeholders = candidates.joinToString(",") { "?" }
+        val sql = "SELECT ${BlocklistDatabaseHelper.COL_DOMAIN} FROM ${BlocklistDatabaseHelper.TABLE_ALLOWLIST} " +
+            "WHERE ${BlocklistDatabaseHelper.COL_DOMAIN} IN ($placeholders) LIMIT 1"
+        return db.rawQuery(sql, candidates.toTypedArray()).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    fun isDomainBlocked(rawHost: String): Boolean {
+        val host = rawHost.trim().lowercase(Locale.US).split(":")[0].trimEnd('.')
+        if (host.isEmpty() || !host.contains('.')) return false
+
+        val activeIds = enabledSourceIds
+        if (activeIds.isEmpty()) return false
+
+        recentLookupCache[host]?.let { return it }
+
+        val candidates = buildDomainCandidates(host)
         if (candidates.isEmpty()) return false
 
         val blocked = try {
             val db = dbHelper.readableDatabase
-            val placeholders = candidates.joinToString(",") { "?" }
-            val sql = """
-                SELECT 1 FROM ${BlocklistDatabaseHelper.TABLE_DOMAINS} bd
-                INNER JOIN ${BlocklistDatabaseHelper.TABLE_SOURCES} fs
-                    ON bd.${BlocklistDatabaseHelper.COL_DOMAIN_SOURCE_ID} = fs.${BlocklistDatabaseHelper.COL_SOURCE_ID}
-                WHERE bd.${BlocklistDatabaseHelper.COL_DOMAIN} IN ($placeholders)
-                    AND fs.${BlocklistDatabaseHelper.COL_SOURCE_ENABLED} = 1
-                LIMIT 1
-            """.trimIndent()
-            db.rawQuery(sql, candidates.toTypedArray()).use { cursor ->
-                cursor.moveToFirst()
+            if (findAllowlistMatch(db, candidates) != null) {
+                false
+            } else {
+                val placeholders = candidates.joinToString(",") { "?" }
+                val sql = """
+                    SELECT 1 FROM ${BlocklistDatabaseHelper.TABLE_DOMAINS} bd
+                    INNER JOIN ${BlocklistDatabaseHelper.TABLE_SOURCES} fs
+                        ON bd.${BlocklistDatabaseHelper.COL_DOMAIN_SOURCE_ID} = fs.${BlocklistDatabaseHelper.COL_SOURCE_ID}
+                    WHERE bd.${BlocklistDatabaseHelper.COL_DOMAIN} IN ($placeholders)
+                        AND fs.${BlocklistDatabaseHelper.COL_SOURCE_ENABLED} = 1
+                    LIMIT 1
+                """.trimIndent()
+                db.rawQuery(sql, candidates.toTypedArray()).use { cursor ->
+                    cursor.moveToFirst()
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Lookup notice for $host: ${e.message}")
@@ -264,6 +301,113 @@ class DomainBlocklistRepository private constructor(context: Context) {
         }
         recentLookupCache[host] = blocked
         return blocked
+    }
+
+    fun checkDomainDetailAsync(rawInput: String, onResult: (DomainCheckResult) -> Unit) {
+        scope.launch {
+            val host = normalizeDomainInput(rawInput)
+            val result = if (host.isEmpty() || !host.contains('.')) {
+                DomainCheckResult(queryDomain = host, blocked = false)
+            } else {
+                try {
+                    val candidates = buildDomainCandidates(host)
+                    val db = dbHelper.readableDatabase
+                    val allowedMatch = findAllowlistMatch(db, candidates)
+                    if (allowedMatch != null) {
+                        DomainCheckResult(
+                            queryDomain = host,
+                            blocked = false,
+                            allowlisted = true,
+                            matchedDomain = allowedMatch,
+                            sourceName = "Allowlist"
+                        )
+                    } else {
+                        val placeholders = candidates.joinToString(",") { "?" }
+                        val sql = """
+                            SELECT bd.${BlocklistDatabaseHelper.COL_DOMAIN}, fs.${BlocklistDatabaseHelper.COL_SOURCE_NAME}
+                            FROM ${BlocklistDatabaseHelper.TABLE_DOMAINS} bd
+                            INNER JOIN ${BlocklistDatabaseHelper.TABLE_SOURCES} fs
+                                ON bd.${BlocklistDatabaseHelper.COL_DOMAIN_SOURCE_ID} = fs.${BlocklistDatabaseHelper.COL_SOURCE_ID}
+                            WHERE bd.${BlocklistDatabaseHelper.COL_DOMAIN} IN ($placeholders)
+                                AND fs.${BlocklistDatabaseHelper.COL_SOURCE_ENABLED} = 1
+                            LIMIT 1
+                        """.trimIndent()
+                        db.rawQuery(sql, candidates.toTypedArray()).use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                DomainCheckResult(
+                                    queryDomain = host,
+                                    blocked = true,
+                                    matchedDomain = cursor.getString(0),
+                                    sourceName = cursor.getString(1)
+                                )
+                            } else {
+                                DomainCheckResult(queryDomain = host, blocked = false)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Domain test error: ${e.message}")
+                    DomainCheckResult(queryDomain = host, blocked = false)
+                }
+            }
+            launch(Dispatchers.Main) { onResult(result) }
+        }
+    }
+
+    /**
+     * Adds a domain to the allowlist. Caller MUST verify Admin PIN first!
+     */
+    fun addAllowlistDomainAsync(rawInput: String, onDone: (Result<String>) -> Unit) {
+        scope.launch {
+            val clean = normalizeDomainInput(rawInput)
+            val res = if (clean.isEmpty() || !clean.contains('.')) {
+                Result.failure(IllegalArgumentException("Enter a valid domain (e.g. example.com)"))
+            } else {
+                try {
+                    val db = dbHelper.writableDatabase
+                    val values = ContentValues().apply {
+                        put(BlocklistDatabaseHelper.COL_DOMAIN, clean)
+                    }
+                    db.insertWithOnConflict(
+                        BlocklistDatabaseHelper.TABLE_ALLOWLIST,
+                        null,
+                        values,
+                        SQLiteDatabase.CONFLICT_IGNORE
+                    )
+                    recentLookupCache.clear()
+                    refreshState()
+                    Result.success(clean)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            launch(Dispatchers.Main) { onDone(res) }
+        }
+    }
+
+    /**
+     * Removes a domain from the allowlist. Caller MUST verify Admin PIN first!
+     */
+    fun removeAllowlistDomainAsync(domain: String, onDone: ((Boolean) -> Unit)? = null) {
+        scope.launch {
+            val ok = try {
+                val db = dbHelper.writableDatabase
+                val rows = db.delete(
+                    BlocklistDatabaseHelper.TABLE_ALLOWLIST,
+                    "${BlocklistDatabaseHelper.COL_DOMAIN} = ?",
+                    arrayOf(domain.trim().lowercase(Locale.US))
+                )
+                recentLookupCache.clear()
+                refreshState()
+                rows > 0
+            } catch (e: Exception) {
+                Log.w(TAG, "Allowlist remove error: ${e.message}")
+                false
+            }
+            if (onDone != null) {
+                launch(Dispatchers.Main) { onDone(ok) }
+            }
+        }
     }
 
     /**
@@ -280,12 +424,17 @@ class DomainBlocklistRepository private constructor(context: Context) {
             try {
                 val seededVersion = prefs.getInt(KEY_SEEDED_VERSION, 0)
                 val existingCount = getSourceDomainCount(BUILTIN_ID)
-                if (seededVersion == BUILTIN_VERSION && existingCount > 0) {
+                val resumeFromLine = prefs.getInt(KEY_SEED_PROGRESS_LINE, 0)
+                if (seededVersion == BUILTIN_VERSION && existingCount > 0 && resumeFromLine == 0) {
                     return
                 }
 
-                updateUiBusy(true, "Seeding built-in blocklist...")
-                val progressiveFirstSeed = existingCount == 0
+                updateUiBusy(
+                    true,
+                    if (resumeFromLine > 0) "Resuming built-in seed ($resumeFromLine done)..."
+                    else "Seeding built-in blocklist..."
+                )
+                val progressiveFirstSeed = existingCount == 0 || resumeFromLine > 0
                 val count = appContext.assets.open(BUILTIN_ASSET_PATH).use { rawStream ->
                     GZIPInputStream(rawStream).use { gzStream ->
                         if (progressiveFirstSeed) {
@@ -306,7 +455,7 @@ class DomainBlocklistRepository private constructor(context: Context) {
                     }
                 }
                 if (count > 0) {
-                    prefs.edit().putInt(KEY_SEEDED_VERSION, BUILTIN_VERSION).apply()
+                    prefs.edit().putInt(KEY_SEEDED_VERSION, BUILTIN_VERSION).putInt(KEY_SEED_PROGRESS_LINE, 0).apply()
                     updateUiBusy(false, "Built-in list ready ($count domains)")
                 } else {
                     updateUiBusy(false, "Built-in seed failed: 0 domains imported")
@@ -459,32 +608,37 @@ class DomainBlocklistRepository private constructor(context: Context) {
      */
     fun updateAllEnabledSourcesAsync() {
         scope.launch {
-            seedBuiltInIfNeeded()
-            writeMutex.withLock {
-                val urlSources = loadSources().filter { !it.isBuiltIn && it.enabled && it.url.isNotBlank() }
-                if (urlSources.isEmpty()) {
-                    updateUiBusy(false, "No enabled filter URLs to update.")
-                    return@withLock
-                }
+            updateAllEnabledSourcesBlocking()
+        }
+    }
 
-                var successCount = 0
-                var failCount = 0
-                urlSources.forEachIndexed { index, source ->
-                    updateUiBusy(true, "Updating ${index + 1}/${urlSources.size}: ${source.name}...")
-                    val ok = downloadAndUpdateSource(source)
-                    if (ok) successCount++ else failCount++
-                }
-
-                prefs.edit().putLong(KEY_LAST_UPDATE_ALL, System.currentTimeMillis()).apply()
-                recentLookupCache.clear()
-                val summary = if (failCount == 0) {
-                    "Updated $successCount filter list(s) successfully."
-                } else {
-                    "Updated $successCount list(s), $failCount failed."
-                }
-                updateUiBusy(false, summary)
-                refreshState()
+    suspend fun updateAllEnabledSourcesBlocking(): Boolean {
+        seedBuiltInIfNeeded()
+        return writeMutex.withLock {
+            val urlSources = loadSources().filter { !it.isBuiltIn && it.enabled && it.url.isNotBlank() }
+            if (urlSources.isEmpty()) {
+                updateUiBusy(false, "No enabled filter URLs to update.")
+                return@withLock true
             }
+
+            var successCount = 0
+            var failCount = 0
+            urlSources.forEachIndexed { index, source ->
+                updateUiBusy(true, "Updating ${index + 1}/${urlSources.size}: ${source.name}...")
+                val ok = downloadAndUpdateSource(source)
+                if (ok) successCount++ else failCount++
+            }
+
+            prefs.edit().putLong(KEY_LAST_UPDATE_ALL, System.currentTimeMillis()).apply()
+            recentLookupCache.clear()
+            val summary = if (failCount == 0) {
+                "Updated $successCount filter list(s) successfully."
+            } else {
+                "Updated $successCount list(s), $failCount failed."
+            }
+            updateUiBusy(false, summary)
+            refreshState()
+            failCount == 0
         }
     }
 
@@ -543,18 +697,26 @@ class DomainBlocklistRepository private constructor(context: Context) {
         progressLabel: String
     ): Int {
         val db = dbHelper.writableDatabase
-        var inserted = 0
+        val resumeLine = prefs.getInt(KEY_SEED_PROGRESS_LINE, 0)
+        var lineIndex = 0
+        var inserted = getSourceDomainCount(sourceId)
         val insertSql =
             "INSERT OR IGNORE INTO ${BlocklistDatabaseHelper.TABLE_DOMAINS} " +
                 "(${BlocklistDatabaseHelper.COL_DOMAIN}, ${BlocklistDatabaseHelper.COL_DOMAIN_SOURCE_ID}) VALUES (?, ?)"
 
         BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), 32 * 1024).use { reader ->
+            // Fast-skip already committed lines if resuming after a kill/reboot
+            while (lineIndex < resumeLine) {
+                if (reader.readLine() == null) break
+                lineIndex++
+            }
             val stmt = db.compileStatement(insertSql)
             var inBatch = 0
             db.beginTransaction()
             try {
                 while (true) {
                     val line = reader.readLine() ?: break
+                    lineIndex++
                     val domain = parseFilterLine(line) ?: continue
                     stmt.clearBindings()
                     stmt.bindString(1, domain)
@@ -565,6 +727,7 @@ class DomainBlocklistRepository private constructor(context: Context) {
                     if (inBatch >= BATCH_SIZE) {
                         db.setTransactionSuccessful()
                         db.endTransaction()
+                        prefs.edit().putInt(KEY_SEED_PROGRESS_LINE, lineIndex).apply()
                         val values = ContentValues().apply {
                             put(BlocklistDatabaseHelper.COL_SOURCE_COUNT, inserted)
                             put(BlocklistDatabaseHelper.COL_SOURCE_UPDATED, System.currentTimeMillis())
@@ -831,14 +994,35 @@ class DomainBlocklistRepository private constructor(context: Context) {
         _uiState.value = current.copy(isBusy = busy, statusMessage = message)
     }
 
+    private fun loadAllowlistDomains(): List<String> {
+        val list = ArrayList<String>()
+        try {
+            val db = dbHelper.readableDatabase
+            db.rawQuery(
+                "SELECT ${BlocklistDatabaseHelper.COL_DOMAIN} FROM ${BlocklistDatabaseHelper.TABLE_ALLOWLIST} " +
+                    "ORDER BY ${BlocklistDatabaseHelper.COL_DOMAIN} ASC",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    list.add(cursor.getString(0))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "loadAllowlistDomains notice: ${e.message}")
+        }
+        return list
+    }
+
     fun refreshState() {
         try {
             val sources = loadSources()
+            val allowlist = loadAllowlistDomains()
             enabledSourceIds = sources.filter { it.enabled && it.domainCount > 0 }.map { it.id }.toSet()
             val totalSum = sources.filter { it.enabled }.sumOf { it.domainCount }
             val current = _uiState.value
             _uiState.value = current.copy(
                 sources = sources,
+                allowlistDomains = allowlist,
                 totalBlockedDomains = totalSum,
                 lastUpdatedAll = prefs.getLong(KEY_LAST_UPDATE_ALL, 0L)
             )

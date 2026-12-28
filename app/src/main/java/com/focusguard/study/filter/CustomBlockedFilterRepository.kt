@@ -158,6 +158,11 @@ class CustomBlockedFilterRepository(
             return AddFilterResult.AlreadyExists("Already added to the blocklist")
         }
 
+        // 2b. Check SQLite 1.22M+ built-in and enabled URL blocklists
+        if (DomainBlocklistRepository.getInstanceOrNull()?.isDomainBlocked(cleanDomain) == true) {
+            return AddFilterResult.AlreadyExists("Already added to the blocklist")
+        }
+
         // 3. Check custom domains
         if (customDomains.contains(cleanDomain)) {
             return AddFilterResult.AlreadyExists("Already added to the blocklist")

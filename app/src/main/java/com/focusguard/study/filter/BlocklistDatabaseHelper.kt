@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 
 /**
- * Low-memory SQLite storage for large domain blocklists (1M+ domains).
+ * Low-memory SQLite storage for large domain blocklists (1M+ domains) and PIN-protected allowlist.
  * Lives in Device-Protected Storage (DE) so blocking works immediately on boot.
  */
 class BlocklistDatabaseHelper(context: Context) : SQLiteOpenHelper(
@@ -18,10 +18,11 @@ class BlocklistDatabaseHelper(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "FocusGuard_BlocklistDB"
         private const val DB_NAME = "focus_guard_blocklist.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         const val TABLE_SOURCES = "filter_sources"
         const val TABLE_DOMAINS = "blocked_domains"
+        const val TABLE_ALLOWLIST = "allowlist_domains"
 
         const val COL_SOURCE_ID = "id"
         const val COL_SOURCE_NAME = "name"
@@ -81,9 +82,22 @@ class BlocklistDatabaseHelper(context: Context) : SQLiteOpenHelper(
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_blocked_domains_domain ON $TABLE_DOMAINS($COL_DOMAIN)"
         )
+        createAllowlistTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Keep data safe across future migrations
+        if (oldVersion < 2) {
+            createAllowlistTable(db)
+        }
+    }
+
+    private fun createAllowlistTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_ALLOWLIST (
+                $COL_DOMAIN TEXT PRIMARY KEY
+            ) WITHOUT ROWID
+            """.trimIndent()
+        )
     }
 }
