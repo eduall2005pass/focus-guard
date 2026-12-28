@@ -9,6 +9,7 @@ import com.focusguard.installer.FastInstallSuspender
 import com.focusguard.policy.DowntimeScheduler
 import com.focusguard.policy.PolicyConfigRepository
 import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.study.filter.DomainBlocklistRepository
 
 class FocusGuardApp : Application() {
     override fun onCreate() {
@@ -27,6 +28,11 @@ class FocusGuardApp : Application() {
             CustomBlockedFilterRepository(this)
         } catch (e: Exception) {
             Log.w("FocusGuardApp", "CustomBlockedFilterRepository init notice: ${e.message}")
+        }
+        try {
+            DomainBlocklistRepository.getInstance(this).ensureBuiltInSeededAsync()
+        } catch (e: Exception) {
+            Log.w("FocusGuardApp", "DomainBlocklistRepository init notice: ${e.message}")
         }
         Log.i("FocusGuardApp", "Focus Guard initialized.")
         try {

@@ -321,6 +321,10 @@ object StudyNavigationGuard {
             }
         }
 
+        if (DomainBlocklistRepository.getInstanceOrNull()?.isDomainBlocked(host) == true) {
+            return true
+        }
+
         // Check Google country search domains while preserving NotebookLM, sign-in, and Drive download endpoints
         if (!GOOGLE_SERVICE_EXCEPTIONS.contains(host) &&
             !host.endsWith(".googleusercontent.com") &&

@@ -386,6 +386,10 @@ fun SettingsScreen(
         }
 
         item {
+            BlocklistFiltersCard(lang = lang)
+        }
+
+        item {
             Text(
                 t(lang, "Your data stays offline on this device only.", "আপনার তথ্য সম্পূর্ণ অফলাইনে এই ডিভাইসেই থাকে।"),
                 color = SrMute, fontSize = 12.5.sp
