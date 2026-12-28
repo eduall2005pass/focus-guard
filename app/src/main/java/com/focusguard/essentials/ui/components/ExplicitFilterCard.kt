@@ -21,6 +21,9 @@ import com.focusguard.accessibility.WhatsAppCommunityAccessibilityService
 import com.focusguard.essentials.ui.theme.*
 import com.focusguard.study.filter.AddFilterResult
 import com.focusguard.study.filter.CustomBlockedFilterRepository
+import com.focusguard.study.filter.DomainBlocklistRepository
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
 fun ExplicitFilterCard(
@@ -33,6 +36,11 @@ fun ExplicitFilterCard(
     var blockedDomainCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getTotalDomainCount()) }
     var customKeywordCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getCustomKeywordCount()) }
     var customDomainCount by remember(actualRepo) { mutableIntStateOf(actualRepo.getCustomDomainCount()) }
+    val blocklistRepo = remember(context) { DomainBlocklistRepository.getInstance(context) }
+    val blocklistState by blocklistRepo.uiState.collectAsState()
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val combinedDomainCount = blockedDomainCount + blocklistState.totalBlockedDomains
+    LaunchedEffect(Unit) { blocklistRepo.refreshStateAsync() }
 
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var showAddDomainDialog by remember { mutableStateOf(false) }
@@ -106,16 +114,21 @@ fun ExplicitFilterCard(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "$blockedDomainCount",
+                            text = numFmt.format(combinedDomainCount),
                             fontFamily = IslamicSansFont,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = DeepEmerald
                             )
                         )
-                        if (customDomainCount > 0) {
+                        val domainSub = when {
+                            blocklistState.isBusy -> "Syncing filters..."
+                            customDomainCount > 0 -> "Custom: $customDomainCount"
+                            else -> null
+                        }
+                        if (domainSub != null) {
                             Text(
-                                text = "Custom: $customDomainCount",
+                                text = domainSub,
                                 fontFamily = IslamicSansFont,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, color = SubtleGrayText)
                             )
@@ -140,7 +153,7 @@ fun ExplicitFilterCard(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "$blockedKeywordCount",
+                            text = numFmt.format(blockedKeywordCount),
                             fontFamily = IslamicSansFont,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
