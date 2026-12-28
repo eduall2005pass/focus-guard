@@ -86,11 +86,13 @@ class DomainBlocklistRepository private constructor(context: Context) {
             "reddit.com", "telegram.org", "t.me", "wikipedia.org", "wikimedia.org"
         )
 
+        // Verified free community blocklists; pre-loaded as disabled so user enables whichever they want
+        // (enabling is one-tap; disabling later requires Admin PIN).
         private val DEFAULT_URL_SOURCES = listOf(
             Triple(
-                "preset_stevenblack_porn",
-                "StevenBlack Porn Hosts",
-                "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"
+                "preset_hagezi_nsfw",
+                "HaGeZi NSFW List",
+                "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/nsfw.txt"
             ),
             Triple(
                 "preset_oisd_nsfw",
@@ -98,9 +100,34 @@ class DomainBlocklistRepository private constructor(context: Context) {
                 "https://nsfw.oisd.nl/domainswild"
             ),
             Triple(
-                "preset_hagezi_nsfw",
-                "HaGeZi NSFW List",
-                "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/nsfw.txt"
+                "preset_oisd_nsfw_small",
+                "OISD NSFW Small (Compact)",
+                "https://nsfw-small.oisd.nl/domainswild"
+            ),
+            Triple(
+                "preset_stevenblack_porn",
+                "StevenBlack Porn Hosts",
+                "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts"
+            ),
+            Triple(
+                "preset_blp_porn",
+                "Block List Project – Porn",
+                "https://blocklistproject.github.io/Lists/porn.txt"
+            ),
+            Triple(
+                "preset_blp_gambling",
+                "Block List Project – Gambling",
+                "https://blocklistproject.github.io/Lists/gambling.txt"
+            ),
+            Triple(
+                "preset_blp_abuse",
+                "Block List Project – Abuse",
+                "https://blocklistproject.github.io/Lists/abuse.txt"
+            ),
+            Triple(
+                "preset_oisd_big",
+                "OISD Big (Ads, Malware & Trackers)",
+                "https://big.oisd.nl/domainswild"
             )
         )
 
@@ -715,26 +742,24 @@ class DomainBlocklistRepository private constructor(context: Context) {
             SQLiteDatabase.CONFLICT_IGNORE
         )
 
-        if (!prefs.getBoolean(KEY_DEFAULTS_INIT, false)) {
-            DEFAULT_URL_SOURCES.forEach { (id, name, url) ->
-                val values = ContentValues().apply {
-                    put(BlocklistDatabaseHelper.COL_SOURCE_ID, id)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_NAME, name)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_URL, url)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_BUILTIN, 0)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_ENABLED, 1)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_COUNT, 0)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_UPDATED, 0L)
-                    put(BlocklistDatabaseHelper.COL_SOURCE_ERROR, "")
-                }
-                db.insertWithOnConflict(
-                    BlocklistDatabaseHelper.TABLE_SOURCES,
-                    null,
-                    values,
-                    SQLiteDatabase.CONFLICT_IGNORE
-                )
+        // Use CONFLICT_IGNORE per preset so newly added presets appear for existing installs too
+        DEFAULT_URL_SOURCES.forEach { (id, name, url) ->
+            val values = ContentValues().apply {
+                put(BlocklistDatabaseHelper.COL_SOURCE_ID, id)
+                put(BlocklistDatabaseHelper.COL_SOURCE_NAME, name)
+                put(BlocklistDatabaseHelper.COL_SOURCE_URL, url)
+                put(BlocklistDatabaseHelper.COL_SOURCE_BUILTIN, 0)
+                put(BlocklistDatabaseHelper.COL_SOURCE_ENABLED, 0)
+                put(BlocklistDatabaseHelper.COL_SOURCE_COUNT, 0)
+                put(BlocklistDatabaseHelper.COL_SOURCE_UPDATED, 0L)
+                put(BlocklistDatabaseHelper.COL_SOURCE_ERROR, "")
             }
-            prefs.edit().putBoolean(KEY_DEFAULTS_INIT, true).apply()
+            db.insertWithOnConflict(
+                BlocklistDatabaseHelper.TABLE_SOURCES,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
         }
     }
 
